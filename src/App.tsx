@@ -30,21 +30,7 @@ import {
   subscribeToVoiceLogs,
   updateEvaluationRecord,
 } from './lib/firebase';
-import {
-  archiveLocalEvaluation,
-  clearNativeDeviceUser,
-  createLocalEvaluation,
-  createLocalVoiceLog,
-  deleteLocalEvaluation,
-  loadLocalEvaluations,
-  loadLocalVoiceLogs,
-  loadNativeDeviceUser,
-  saveNativeDeviceUser,
-  seedLocalSampleEvaluations,
-  updateLocalEvaluation,
-  type NativeDeviceUser,
-} from './lib/localStore';
-import { isNativeMobileApp } from './lib/apiConfig';
+import { clearNativeDeviceUser } from './lib/localStore';
 import {
   getQualitativePresetForScore,
   type EvaluationDraftInput,
@@ -68,12 +54,8 @@ import {
 type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants';
 
 function QualityPortalApp() {
-  const isNative = isNativeMobileApp();
   const [user, setUser] = useState<User | null>(null);
-  const [nativeUser, setNativeUser] = useState<NativeDeviceUser | null>(() =>
-    isNative ? loadNativeDeviceUser() : null
-  );
-  const [authReady, setAuthReady] = useState<boolean>(isNative);
+  const [authReady, setAuthReady] = useState<boolean>(false);
 
   const [evaluations, setEvaluations] = useState<PerformanceEvaluation[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceInteractionLog[]>([]);
@@ -108,41 +90,29 @@ function QualityPortalApp() {
   };
 
   useEffect(() => {
+    // Clear any legacy local-only session so Google Firebase Auth is always required
+    clearNativeDeviceUser();
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser) {
-        // Clear fallback local session badge when real Google Firebase Cloud session is active
-        if (nativeUser) {
-          clearNativeDeviceUser();
-          setNativeUser(null);
-        }
         try {
           await ensureUserProfile(firebaseUser);
         } catch (err) {
           console.error('Profile sync error:', err);
         }
-      } else if (!nativeUser) {
+      } else {
         setEvaluations([]);
         setVoiceLogs([]);
         setDataLoading(false);
       }
     });
     return () => unsub();
-  }, [nativeUser]);
+  }, []);
 
-  // Load persistent local device storage in native APK mode, or Firestore subscriptions on Web
+  // Subscribe to real-time Cloud Firestore evaluations & voice logs
   useEffect(() => {
-    if (!authReady) return;
-
-    if (nativeUser) {
-      setEvaluations(loadLocalEvaluations());
-      setVoiceLogs(loadLocalVoiceLogs());
-      setDataLoading(false);
-      return;
-    }
-
-    if (!user) return;
+    if (!authReady || !user) return;
     setDataLoading(true);
 
     const unsubEvals = subscribeToEvaluations(
@@ -164,7 +134,7 @@ function QualityPortalApp() {
       unsubEvals();
       unsubLogs();
     };
-  }, [authReady, user, nativeUser]);
+  }, [authReady, user]);
 
   // Executive KPI Calculations (Live Firestore metrics)
   const kpis = useMemo(() => {
@@ -193,22 +163,7 @@ function QualityPortalApp() {
     };
   }, [evaluations]);
 
-  const activeSession = nativeUser ?? user;
-
-  const handleNativeEnter = (name: string) => {
-    const saved = saveNativeDeviceUser(name);
-    setNativeUser(saved);
-    setEvaluations(loadLocalEvaluations());
-    setVoiceLogs(loadLocalVoiceLogs());
-    setDataLoading(false);
-  };
-
   const handleSignOut = async () => {
-    if (nativeUser) {
-      clearNativeDeviceUser();
-      setNativeUser(null);
-      return;
-    }
     await signOutUser();
   };
 
@@ -216,27 +171,6 @@ function QualityPortalApp() {
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
   ) => {
-    if (nativeUser) {
-      let nextList = loadLocalEvaluations();
-      for (const item of items) {
-        nextList = createLocalEvaluation(nativeUser.uid, item);
-      }
-      setEvaluations(nextList);
-      setVoiceLogs(
-        createLocalVoiceLog(
-          nativeUser.uid,
-          meta.transcript,
-          meta.assistantReply,
-          items.length,
-          meta.inputMode
-        )
-      );
-      if (items.length > 0) {
-        showToast(`تم تسجيل وحفظ ${items.length} تقييم جديد على هاتفك بنجاح.`);
-      }
-      return;
-    }
-
     if (!user) return;
     for (const item of items) {
       await createEvaluationRecord(user.uid, item);
@@ -254,17 +188,6 @@ function QualityPortalApp() {
   };
 
   const handleManualSubmit = async (data: EvaluationDraftInput, editingId?: string) => {
-    if (nativeUser) {
-      if (editingId) {
-        setEvaluations(updateLocalEvaluation(editingId, data));
-        showToast('تم تحديث بيانات التقييم بنجاح.');
-      } else {
-        setEvaluations(createLocalEvaluation(nativeUser.uid, data));
-        showToast('تم اعتماد وإضافة التقييم الجديد وحفظه على الهاتف.');
-      }
-      return;
-    }
-
     if (!user) return;
     if (editingId) {
       await updateEvaluationRecord(editingId, data);
@@ -276,31 +199,16 @@ function QualityPortalApp() {
   };
 
   const handleArchiveRecord = async (id: string) => {
-    if (nativeUser) {
-      setEvaluations(archiveLocalEvaluation(id));
-      showToast('تم اعتماد وإغلاق السجل نهائياً.');
-      return;
-    }
     await archiveEvaluationRecord(id);
     showToast('تم اعتماد وإغلاق السجل نهائياً.');
   };
 
   const handleDeleteRecord = async (id: string) => {
-    if (nativeUser) {
-      setEvaluations(deleteLocalEvaluation(id));
-      showToast('تم حذف سجل التقييم.');
-      return;
-    }
     await deleteEvaluationRecord(id);
     showToast('تم حذف سجل التقييم.');
   };
 
   const handleSeedSamples = async () => {
-    if (nativeUser) {
-      setEvaluations(seedLocalSampleEvaluations(nativeUser.uid));
-      showToast('تمت إضافة 5 نماذج تقييم تجريبية لمعهد الجيزة على هاتفك بنجاح.');
-      return;
-    }
     if (!user) return;
     await seedSampleEvaluations(user.uid);
     showToast('تمت إضافة 5 نماذج تقييم تجريبية لمعهد الجيزة في قاعدة بيانات Firebase.');
@@ -316,7 +224,7 @@ function QualityPortalApp() {
       return;
     }
     const exporter =
-      activeSession?.displayName || activeSession?.email?.split('@')[0] || 'مسؤول وحدة الجودة';
+      user?.displayName || user?.email?.split('@')[0] || 'مسؤول وحدة الجودة';
     downloadEvaluationsBackupJson(evaluations, exporter);
     showToast(`تم تنزيل نسخة احتياطية مؤمّنة (${evaluations.length} تقييم) بصيغة JSON.`);
   };
@@ -340,13 +248,7 @@ function QualityPortalApp() {
         return;
       }
 
-      if (nativeUser) {
-        let nextList = loadLocalEvaluations();
-        for (const item of parsed.recordsToImport) {
-          nextList = createLocalEvaluation(nativeUser.uid, item);
-        }
-        setEvaluations(nextList);
-      } else if (user) {
+      if (user) {
         for (const item of parsed.recordsToImport) {
           await createEvaluationRecord(user.uid, item);
         }
@@ -377,11 +279,11 @@ function QualityPortalApp() {
     );
   }
 
-  if (!activeSession) {
+  if (!user) {
     return (
       <>
         <UpdateNotifier floating onNotify={showToast} />
-        <AuthGate onNativeEnter={handleNativeEnter} />
+        <AuthGate />
       </>
     );
   }
@@ -426,7 +328,7 @@ function QualityPortalApp() {
 
   const activeNavMeta = navItems.find((n) => n.id === activeTab) ?? navItems[0];
   const displayName =
-    activeSession.displayName || activeSession.email?.split('@')[0] || 'مسؤول وحدة الجودة';
+    user.displayName || user.email?.split('@')[0] || 'مسؤول وحدة الجودة';
 
   return (
     <>
@@ -447,11 +349,7 @@ function QualityPortalApp() {
         >
           <div>
             {/* Brand Header */}
-            <div
-              className={`px-5 pb-5 border-b border-white/14 flex items-center justify-between gap-2 ${
-                isNative ? 'pt-12' : 'pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))]'
-              }`}
-            >
+            <div className="px-5 pb-5 border-b border-white/14 flex items-center justify-between gap-2 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))]">
               <div className="flex items-center gap-3 min-w-0">
                 <InstituteCrest size={44} />
                 <div className="min-w-0">
@@ -514,9 +412,9 @@ function QualityPortalApp() {
           {/* Authenticated User Frosted Footer */}
           <div className="p-4 border-t border-white/14 bg-white/6 backdrop-blur-md">
             <div className="flex items-center gap-3 mb-3.5">
-              {activeSession.photoURL ? (
+              {user.photoURL ? (
                 <img
-                  src={activeSession.photoURL}
+                  src={user.photoURL}
                   alt={displayName}
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-full object-cover ring-2 ring-[#F1D78C]/75"
@@ -528,7 +426,7 @@ function QualityPortalApp() {
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-extrabold text-white truncate">{displayName}</p>
-                <p className="text-[11px] text-[#F3DC9B]/90 truncate">{activeSession.email}</p>
+                <p className="text-[11px] text-[#F3DC9B]/90 truncate">{user.email}</p>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2 mb-2">
@@ -576,11 +474,7 @@ function QualityPortalApp() {
         {/* Main Frosted Glass Workspace Viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Clean Frosted White Glass Top Header */}
-          <header
-            className={`sticky top-0 z-20 glass-header px-5 sm:px-8 flex items-center justify-between gap-4 ${
-              isNative ? 'pt-10 pb-3 min-h-[5.5rem]' : 'pt-[env(safe-area-inset-top)] min-h-17'
-            }`}
-          >
+          <header className="sticky top-0 z-20 glass-header px-5 sm:px-8 flex items-center justify-between gap-4 pt-[env(safe-area-inset-top)] min-h-17">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -656,7 +550,7 @@ function QualityPortalApp() {
                     {kpis.total}
                   </p>
                   <p className="text-[11px] text-[#5F7B70] mt-1.5">
-                    {nativeUser ? 'محفوظة محلياً على الهاتف' : 'محفوظة سحابياً في Firebase'}
+                    محفوظة سحابياً في Firebase
                   </p>
                 </div>
                 <GlassIcon variant="emerald-mist" size="md">
