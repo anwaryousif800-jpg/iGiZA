@@ -1,0 +1,391 @@
+export type AcademicCategory = 'faculty' | 'assistant';
+
+export type PerformanceGrade =
+  | 'ممتاز'
+  | 'جيد جداً'
+  | 'جيد'
+  | 'مقبول'
+  | 'يحتاج تحسين';
+
+export type EvaluationSource = 'voice_ai' | 'text_ai' | 'manual' | 'sample';
+export type EvaluationStatus = 'active' | 'archived';
+
+export interface PerformanceEvaluation {
+  id: string;
+  ownerId: string;
+  facultyName: string;
+  academicCategory: AcademicCategory;
+  academicTitle: string;
+  department: string;
+  courseName: string;
+  evaluationDate: string; // YYYY-MM-DD
+  performanceScore: number;
+  studentSatisfaction: number;
+  commitmentScore: number;
+  academicQuality: number;
+  performanceGrade: PerformanceGrade;
+  notes: string;
+  source: EvaluationSource;
+  voiceTranscript: string;
+  status: EvaluationStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface EvaluationDraftInput {
+  facultyName: string;
+  academicCategory: AcademicCategory;
+  academicTitle: string;
+  department: string;
+  courseName: string;
+  evaluationDate: string;
+  performanceScore: number;
+  studentSatisfaction: number;
+  commitmentScore: number;
+  academicQuality: number;
+  performanceGrade?: PerformanceGrade;
+  notes: string;
+  source: EvaluationSource;
+  voiceTranscript?: string;
+}
+
+export interface VoiceInteractionLog {
+  id: string;
+  ownerId: string;
+  transcript: string;
+  assistantReply: string;
+  extractedCount: number;
+  inputMode: 'voice' | 'text';
+  createdAt?: unknown;
+}
+
+export interface AssistantApiResponse {
+  transcript: string;
+  action: 'create_evaluations' | 'answer_query' | 'clarify';
+  assistantReply: string;
+  evaluations: Array<Omit<EvaluationDraftInput, 'source' | 'voiceTranscript'>>;
+  audioReplyBase64: string | null;
+}
+
+export interface MatrixFacultyRow {
+  facultyKey: string;
+  facultyName: string;
+  academicCategory: AcademicCategory;
+  academicTitle: string;
+  department: string;
+  scoresByDate: Record<
+    string,
+    {
+      performanceScore: number;
+      studentSatisfaction: number;
+      grade: PerformanceGrade;
+      count: number;
+    }
+  >;
+  avgPerformance: number;
+  avgSatisfaction: number;
+  avgCommitment: number;
+  avgQuality: number;
+  totalEvaluations: number;
+  overallGrade: PerformanceGrade;
+}
+
+// Synchronized verbatim with firebase-blueprint.json & firestore.rules
+export const FIELD_LIMITS = {
+  facultyName: { min: 2, max: 120 },
+  academicTitle: { min: 2, max: 60 },
+  department: { min: 2, max: 100 },
+  courseName: { min: 0, max: 120 },
+  notes: { min: 0, max: 1000 },
+  voiceTranscript: { min: 0, max: 1500 },
+  transcript: { min: 1, max: 1500 },
+  assistantReply: { min: 1, max: 1500 },
+} as const;
+
+export const DEPARTMENTS = [
+  'إدارة الأعمال',
+  'المحاسبة والمراجعة',
+  'نظم المعلومات الإدارية',
+  'الاقتصاد والعلوم السياسية',
+  'العلوم الإدارية',
+  'التسويق والتجارة الإلكترونية',
+] as const;
+
+export const FACULTY_TITLES = [
+  'أستاذ',
+  'أستاذ مساعد',
+  'مدرس',
+  'دكتور',
+] as const;
+
+export const ASSISTANT_TITLES = [
+  'مدرس مساعد',
+  'معيد',
+  'معيدة',
+] as const;
+
+export const GRADE_OPTIONS: PerformanceGrade[] = [
+  'ممتاز',
+  'جيد جداً',
+  'جيد',
+  'مقبول',
+  'يحتاج تحسين',
+];
+
+export const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function clampScore(val: unknown, fallback = 80): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+export interface QualitativeLevelPreset {
+  id: 'excellent' | 'very_good' | 'good' | 'average' | 'needs_improvement';
+  label: string;
+  colloquialHint: string;
+  grade: PerformanceGrade;
+  score: number;
+  tone: 'emerald' | 'emerald-soft' | 'gold' | 'amber' | 'red';
+}
+
+export const QUALITATIVE_LEVELS: readonly QualitativeLevelPreset[] = [
+  {
+    id: 'excellent',
+    label: 'ممتاز',
+    colloquialHint: 'هايل / رائع',
+    grade: 'ممتاز',
+    score: 95,
+    tone: 'emerald',
+  },
+  {
+    id: 'very_good',
+    label: 'جيد جداً',
+    colloquialHint: 'كويس جداً',
+    grade: 'جيد جداً',
+    score: 85,
+    tone: 'emerald-soft',
+  },
+  {
+    id: 'good',
+    label: 'جيد',
+    colloquialHint: 'كويس',
+    grade: 'جيد',
+    score: 76,
+    tone: 'gold',
+  },
+  {
+    id: 'average',
+    label: 'متوسط',
+    colloquialHint: 'مقبول / نص نص',
+    grade: 'مقبول',
+    score: 65,
+    tone: 'amber',
+  },
+  {
+    id: 'needs_improvement',
+    label: 'ضعيف',
+    colloquialHint: 'وحش / يحتاج تحسين',
+    grade: 'يحتاج تحسين',
+    score: 48,
+    tone: 'red',
+  },
+] as const;
+
+export function computePerformanceGrade(score: number): PerformanceGrade {
+  if (score >= 90) return 'ممتاز';
+  if (score >= 80) return 'جيد جداً';
+  if (score >= 70) return 'جيد';
+  if (score >= 60) return 'مقبول';
+  return 'يحتاج تحسين';
+}
+
+export function getQualitativePresetForScore(score: number): QualitativeLevelPreset {
+  if (score >= 90) return QUALITATIVE_LEVELS[0];
+  if (score >= 80) return QUALITATIVE_LEVELS[1];
+  if (score >= 70) return QUALITATIVE_LEVELS[2];
+  if (score >= 60) return QUALITATIVE_LEVELS[3];
+  return QUALITATIVE_LEVELS[4];
+}
+
+export function sanitizeEvaluationInput(input: EvaluationDraftInput): Required<EvaluationDraftInput> {
+  const cleanStr = (v: unknown, max: number, fallback = ''): string => {
+    const s = String(v ?? '').trim();
+    return (s || fallback).slice(0, max);
+  };
+
+  const category: AcademicCategory =
+    input.academicCategory === 'assistant' ? 'assistant' : 'faculty';
+
+  const defaultTitle = category === 'assistant' ? 'معيد' : 'دكتور';
+
+  let facultyName = cleanStr(input.facultyName, FIELD_LIMITS.facultyName.max, 'عضو هيئة تدريس');
+  if (facultyName.length < FIELD_LIMITS.facultyName.min) {
+    facultyName = `${defaultTitle} ${facultyName}`.trim();
+  }
+
+  let academicTitle = cleanStr(input.academicTitle, FIELD_LIMITS.academicTitle.max, defaultTitle);
+  if (academicTitle.length < FIELD_LIMITS.academicTitle.min) {
+    academicTitle = defaultTitle;
+  }
+
+  let department = cleanStr(input.department, FIELD_LIMITS.department.max, 'العلوم الإدارية');
+  if (department.length < FIELD_LIMITS.department.min) {
+    department = 'العلوم الإدارية';
+  }
+
+  const evaluationDate = DATE_REGEX.test(String(input.evaluationDate ?? ''))
+    ? String(input.evaluationDate)
+    : getTodayIsoDate();
+
+  const performanceScore = clampScore(input.performanceScore, 85);
+  const studentSatisfaction = clampScore(input.studentSatisfaction, performanceScore);
+  const commitmentScore = clampScore(input.commitmentScore, performanceScore);
+  const academicQuality = clampScore(input.academicQuality, performanceScore);
+
+  const validGrades = new Set<string>(GRADE_OPTIONS);
+  const performanceGrade: PerformanceGrade =
+    input.performanceGrade && validGrades.has(input.performanceGrade)
+      ? input.performanceGrade
+      : computePerformanceGrade(performanceScore);
+
+  const validSources = new Set<EvaluationSource>(['voice_ai', 'text_ai', 'manual', 'sample']);
+  const source: EvaluationSource = validSources.has(input.source) ? input.source : 'manual';
+
+  return {
+    facultyName,
+    academicCategory: category,
+    academicTitle,
+    department,
+    courseName: cleanStr(input.courseName, FIELD_LIMITS.courseName.max, ''),
+    evaluationDate,
+    performanceScore,
+    studentSatisfaction,
+    commitmentScore,
+    academicQuality,
+    performanceGrade,
+    notes: cleanStr(input.notes, FIELD_LIMITS.notes.max, ''),
+    source,
+    voiceTranscript: cleanStr(input.voiceTranscript, FIELD_LIMITS.voiceTranscript.max, ''),
+  };
+}
+
+export function buildPerformanceMatrix(evaluations: PerformanceEvaluation[]): {
+  dates: string[];
+  rows: MatrixFacultyRow[];
+} {
+  const dateSet = new Set<string>();
+  const map = new Map<
+    string,
+    {
+      facultyName: string;
+      academicCategory: AcademicCategory;
+      academicTitle: string;
+      department: string;
+      entries: PerformanceEvaluation[];
+    }
+  >();
+
+  for (const ev of evaluations) {
+    dateSet.add(ev.evaluationDate);
+    const key = `${ev.facultyName.trim()}__${ev.academicCategory}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.entries.push(ev);
+    } else {
+      map.set(key, {
+        facultyName: ev.facultyName.trim(),
+        academicCategory: ev.academicCategory,
+        academicTitle: ev.academicTitle,
+        department: ev.department,
+        entries: [ev],
+      });
+    }
+  }
+
+  const dates = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+  const rows: MatrixFacultyRow[] = [];
+
+  for (const [facultyKey, group] of map.entries()) {
+    const scoresByDate: MatrixFacultyRow['scoresByDate'] = {};
+    const dateGroups = new Map<string, PerformanceEvaluation[]>();
+
+    for (const ev of group.entries) {
+      const list = dateGroups.get(ev.evaluationDate) ?? [];
+      list.push(ev);
+      dateGroups.set(ev.evaluationDate, list);
+    }
+
+    for (const [date, list] of dateGroups.entries()) {
+      const avgPerf = Math.round(
+        list.reduce((s, item) => s + item.performanceScore, 0) / list.length
+      );
+      const avgSat = Math.round(
+        list.reduce((s, item) => s + item.studentSatisfaction, 0) / list.length
+      );
+      scoresByDate[date] = {
+        performanceScore: avgPerf,
+        studentSatisfaction: avgSat,
+        grade: computePerformanceGrade(avgPerf),
+        count: list.length,
+      };
+    }
+
+    const n = group.entries.length;
+    const avgPerformance = Math.round(
+      group.entries.reduce((s, e) => s + e.performanceScore, 0) / n
+    );
+    const avgSatisfaction = Math.round(
+      group.entries.reduce((s, e) => s + e.studentSatisfaction, 0) / n
+    );
+    const avgCommitment = Math.round(
+      group.entries.reduce((s, e) => s + e.commitmentScore, 0) / n
+    );
+    const avgQuality = Math.round(
+      group.entries.reduce((s, e) => s + e.academicQuality, 0) / n
+    );
+
+    rows.push({
+      facultyKey,
+      facultyName: group.facultyName,
+      academicCategory: group.academicCategory,
+      academicTitle: group.academicTitle,
+      department: group.department,
+      scoresByDate,
+      avgPerformance,
+      avgSatisfaction,
+      avgCommitment,
+      avgQuality,
+      totalEvaluations: n,
+      overallGrade: computePerformanceGrade(avgPerformance),
+    });
+  }
+
+  rows.sort((a, b) => b.avgPerformance - a.avgPerformance);
+  return { dates, rows };
+}
+
+export function getCategoryLabel(cat: AcademicCategory): string {
+  return cat === 'faculty' ? 'أعضاء هيئة التدريس' : 'الهيئة المعاونة';
+}
+
+export function getSourceLabel(source: EvaluationSource): string {
+  switch (source) {
+    case 'voice_ai':
+      return 'مساعد صوتي';
+    case 'text_ai':
+      return 'مساعد نصي';
+    case 'sample':
+      return 'نموذج معاينة';
+    default:
+      return 'إدخال يدوي';
+  }
+}

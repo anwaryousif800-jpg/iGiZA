@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Quality Assurance Unit evaluator profile isolated to its owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Authentication user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the authenticated evaluator."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from Google profile."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["evaluator"],
+          "description": "Fixed non-privileged user role."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Assigned unit or department name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "photoUrl", "role", "department", "createdAt", "updatedAt"]
+    },
+    "PerformanceEvaluation": {
+      "title": "PerformanceEvaluation",
+      "description": "Daily performance evaluation record for a faculty member or teaching assistant at Giza Higher Institute of Administrative Sciences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Quality Assurance evaluator who recorded this evaluation."
+        },
+        "facultyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Full Arabic name of the faculty member or teaching assistant."
+        },
+        "academicCategory": {
+          "type": "string",
+          "enum": ["faculty", "assistant"],
+          "description": "Classification: faculty (أعضاء هيئة التدريس) or assistant (الهيئة المعاونة)."
+        },
+        "academicTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Academic rank such as أستاذ، أستاذ مساعد، مدرس، مدرس مساعد، معيد."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Academic department within the institute."
+        },
+        "courseName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional course or lecture name evaluated."
+        },
+        "evaluationDate": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "minLength": 10,
+          "maxLength": 10,
+          "description": "ISO calendar date (YYYY-MM-DD) of the evaluation."
+        },
+        "performanceScore": {
+          "type": "number",
+          "description": "Overall teaching performance percentage (0-100)."
+        },
+        "studentSatisfaction": {
+          "type": "number",
+          "description": "Student satisfaction percentage (0-100)."
+        },
+        "commitmentScore": {
+          "type": "number",
+          "description": "Attendance and schedule commitment percentage (0-100)."
+        },
+        "academicQuality": {
+          "type": "number",
+          "description": "Course content and classroom interaction quality percentage (0-100)."
+        },
+        "performanceGrade": {
+          "type": "string",
+          "enum": ["ممتاز", "جيد جداً", "جيد", "مقبول", "يحتاج تحسين"],
+          "description": "Official qualitative rating grade."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Quality assurance observations and recommendations."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["voice_ai", "text_ai", "manual", "sample"],
+          "description": "How the record was captured."
+        },
+        "voiceTranscript": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Original dictated Arabic transcript when captured by voice AI."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Record lifecycle state; archived records are locked."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "facultyName",
+        "academicCategory",
+        "academicTitle",
+        "department",
+        "courseName",
+        "evaluationDate",
+        "performanceScore",
+        "studentSatisfaction",
+        "commitmentScore",
+        "academicQuality",
+        "performanceGrade",
+        "notes",
+        "source",
+        "voiceTranscript",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VoiceInteractionLog": {
+      "title": "VoiceInteractionLog",
+      "description": "Audit log of spoken or typed AI assistant sessions owned by the evaluator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator."
+        },
+        "transcript": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Transcribed Arabic speech or typed command."
+        },
+        "assistantReply": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Arabic confirmation or answer generated by Gemini."
+        },
+        "extractedCount": {
+          "type": "number",
+          "description": "Count of evaluation records extracted from this command (0-50)."
+        },
+        "inputMode": {
+          "type": "string",
+          "enum": ["voice", "text"],
+          "description": "Input modality used."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "transcript", "assistantReply", "extractedCount", "inputMode", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile documents for Quality Assurance Unit evaluators."
+    },
+    "/evaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/PerformanceEvaluation" },
+      "description": "Faculty and teaching assistant performance evaluation records."
+    },
+    "/voiceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/VoiceInteractionLog" },
+      "description": "History of voice and text AI assistant dictation sessions."
+    }
+  }
+}

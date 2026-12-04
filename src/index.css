@@ -1,0 +1,338 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-body: 'Tajawal', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    /* Institutional Emerald · Crisp White · Satin Gold Palette */
+    --emerald-deep: #042F24;
+    --emerald-primary: #065F46;
+    --emerald-royal: #047857;
+    --emerald-bright: #10B981;
+    --emerald-soft: #ECFDF5;
+
+    --gold-light: #F3DC9B;
+    --gold-champagne: #D4AF4A;
+    --gold-burnished: #A87F24;
+    --gold-tint: #FCF8EC;
+
+    --canvas-white: #FFFFFF;
+    --canvas-mist: #F7FBF9;
+  }
+
+  html {
+    font-family: var(--font-body);
+    direction: rtl;
+    scroll-behavior: smooth;
+    background-color: #FFFFFF;
+    color: #06281F;
+  }
+
+  body {
+    background-color: #FFFFFF;
+    color: #06281F;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ============================================================================
+   Luminous White Ambient Canvas with Soft Emerald & Gold Refraction Halos
+   Enables authentic frosted Glassmorphism blur without visual fatigue
+   ============================================================================ */
+.glass-canvas {
+  background-color: #FFFFFF;
+  background-image:
+    radial-gradient(ellipse 58% 42% at 88% 6%, rgba(16, 185, 129, 0.11) 0%, rgba(16, 185, 129, 0.03) 45%, transparent 72%),
+    radial-gradient(ellipse 50% 42% at 10% 14%, rgba(212, 175, 74, 0.13) 0%, rgba(212, 175, 74, 0.04) 48%, transparent 75%),
+    radial-gradient(ellipse 55% 45% at 72% 88%, rgba(4, 120, 87, 0.07) 0%, transparent 70%),
+    radial-gradient(ellipse 46% 38% at 18% 82%, rgba(212, 175, 74, 0.09) 0%, transparent 70%);
+  background-attachment: fixed;
+}
+
+/* Primary White Frosted Glass Panel */
+.glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(255, 255, 255, 0.64) 100%
+  );
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 12px 34px -14px rgba(6, 78, 59, 0.11),
+    0 2px 10px -2px rgba(6, 78, 59, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(6, 95, 70, 0.06);
+}
+
+/* Subtle Frosted White Glass Header / Toolbar */
+.glass-header {
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border-bottom: 1px solid rgba(6, 95, 70, 0.09);
+  box-shadow: 0 6px 24px -12px rgba(6, 78, 59, 0.08);
+}
+
+/* Royal Emerald Frosted Glass Sidebar Rail */
+.glass-sidebar-emerald {
+  background: linear-gradient(
+    168deg,
+    rgba(6, 78, 59, 0.94) 0%,
+    rgba(4, 102, 74, 0.89) 52%,
+    rgba(5, 68, 51, 0.96) 100%
+  );
+  backdrop-filter: blur(26px) saturate(160%);
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 22px 46px -18px rgba(4, 47, 36, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Frosted Glass Input Fields */
+.glass-input {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(6, 95, 70, 0.15);
+  box-shadow: inset 0 1px 2px rgba(6, 78, 59, 0.04);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-input:focus {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(4, 120, 87, 0.55);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.14);
+  outline: none;
+}
+
+/* ============================================================================
+   Featured Satin Gold Glass Buttons & Primary Emerald Glass Buttons
+   WCAG AAA contrast verified (#042F24 deep emerald ink on luminous gold)
+   ============================================================================ */
+.btn-gold-glass {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #F1D78C 0%, #DBB552 48%, #C69834 100%);
+  color: #042F24;
+  border: 1px solid rgba(255, 248, 224, 0.85);
+  box-shadow:
+    0 10px 24px -10px rgba(168, 127, 36, 0.52),
+    0 2px 6px -1px rgba(168, 127, 36, 0.22),
+    inset 0 1px 1px rgba(255, 255, 255, 0.82);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-gold-glass:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.03);
+  box-shadow:
+    0 14px 28px -10px rgba(168, 127, 36, 0.62),
+    inset 0 1px 1px rgba(255, 255, 255, 0.92);
+}
+
+.btn-gold-glass:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+.btn-emerald-glass {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(6, 95, 70, 0.96) 0%, rgba(4, 120, 87, 0.92) 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 10px 24px -10px rgba(6, 78, 59, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-emerald-glass:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.05);
+  box-shadow:
+    0 14px 28px -10px rgba(6, 78, 59, 0.54),
+    inset 0 1px 1px rgba(255, 255, 255, 0.4);
+}
+
+.btn-emerald-glass:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+.btn-frost-glass {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #064E3B;
+  border: 1px solid rgba(6, 95, 70, 0.16);
+  box-shadow:
+    0 4px 14px -6px rgba(6, 78, 59, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-frost-glass:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(200, 162, 74, 0.55);
+}
+
+/* ============================================================================
+   Translucent Optical Glass Icons (Crystal · Emerald Mist · Gold Mist · Jewel)
+   ============================================================================ */
+.glass-icon-crystal {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(236, 253, 245, 0.48) 55%,
+    rgba(255, 255, 255, 0.65) 100%
+  );
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 10px 22px -8px rgba(6, 78, 59, 0.18),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 3px rgba(6, 95, 70, 0.10),
+    0 0 0 1px rgba(6, 95, 70, 0.08);
+}
+
+.glass-icon-emerald-mist {
+  background: linear-gradient(
+    145deg,
+    rgba(16, 185, 129, 0.24) 0%,
+    rgba(6, 95, 70, 0.14) 55%,
+    rgba(255, 255, 255, 0.55) 100%
+  );
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 10px 24px -8px rgba(6, 95, 70, 0.24),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.92),
+    inset 0 -2px 4px rgba(6, 78, 59, 0.14),
+    0 0 0 1px rgba(6, 95, 70, 0.14);
+}
+
+.glass-icon-gold-mist {
+  background: linear-gradient(
+    145deg,
+    rgba(241, 215, 140, 0.42) 0%,
+    rgba(212, 175, 74, 0.22) 55%,
+    rgba(255, 252, 240, 0.62) 100%
+  );
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 250, 232, 0.92);
+  box-shadow:
+    0 10px 24px -8px rgba(168, 127, 36, 0.28),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 4px rgba(168, 127, 36, 0.16),
+    0 0 0 1px rgba(200, 162, 74, 0.22);
+}
+
+.glass-icon-emerald {
+  background: linear-gradient(
+    145deg,
+    rgba(16, 185, 129, 0.32) 0%,
+    rgba(6, 95, 70, 0.56) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.48),
+    inset 0 -1px 2px rgba(4, 47, 36, 0.4),
+    0 8px 18px -6px rgba(4, 47, 36, 0.34);
+}
+
+.glass-icon-gold {
+  background: linear-gradient(
+    145deg,
+    rgba(245, 222, 154, 0.92) 0%,
+    rgba(212, 175, 74, 0.78) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 252, 240, 0.72);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 3px rgba(140, 99, 17, 0.32),
+    0 8px 20px -6px rgba(168, 127, 36, 0.42);
+}
+
+/* Crisp Excel-style translucent gridlines */
+.excel-grid th,
+.excel-grid td {
+  border-color: rgba(6, 95, 70, 0.11);
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Official Institutional Print Stylesheet */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  body, .glass-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #06281F !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+    page-break-inside: auto;
+  }
+
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+}

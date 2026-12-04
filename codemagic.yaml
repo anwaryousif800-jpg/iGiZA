@@ -1,0 +1,74 @@
+workflows:
+  android-apk:
+    name: Giza Quality - Android APK
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      node: 22
+      java: 21
+      vars:
+        # Set VITE_API_BASE_URL in Codemagic Environment Variables to your backend AI URL
+        VITE_API_BASE_URL: ""
+    scripts:
+      - name: Install dependencies & Capacitor Android
+        script: |
+          npm install
+          npm install @capacitor/android
+      - name: Build frontend bundle
+        script: |
+          npm run build
+      - name: Add Android platform & sync Capacitor
+        script: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+      - name: Enable microphone permissions in AndroidManifest.xml
+        script: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <application|' "$MANIFEST"
+          fi
+      - name: Build APK
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+
+  ios-app:
+    name: Giza Quality - iOS Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      node: 22
+      xcode: latest
+      cocoapods: default
+      vars:
+        VITE_API_BASE_URL: ""
+    scripts:
+      - name: Install dependencies & Capacitor iOS
+        script: |
+          npm install
+          npm install @capacitor/ios
+      - name: Build frontend bundle
+        script: |
+          npm run build
+      - name: Add iOS platform & sync Capacitor
+        script: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+      - name: Add Arabic microphone usage description to Info.plist
+        script: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'يحتاج التطبيق إلى الميكروفون للتحدث مع المساعد الصوتي لوحدة الجودة.'" "$PLIST" || \
+          /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription 'يحتاج التطبيق إلى الميكروفون للتحدث مع المساعد الصوتي لوحدة الجودة.'" "$PLIST"
+      - name: Build unsigned iOS archive (add Apple signing in Codemagic UI for Store/TestFlight)
+        script: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+    artifacts:
+      - ios/App/build/**/*.app
