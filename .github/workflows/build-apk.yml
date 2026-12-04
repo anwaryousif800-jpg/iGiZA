@@ -154,6 +154,7 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.name }}
           name: "تحديث تطبيق وحدة الجودة v${{ steps.version.outputs.name }}"
+          make_latest: true
           body: |
             إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v${{ steps.version.outputs.name }}).
             يمكن تثبيت هذا الملف مباشرةً فوق النسخة السابقة بدون حذف التطبيق أو فقدان البيانات.

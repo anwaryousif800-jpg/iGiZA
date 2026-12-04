@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BellRing, Download, RefreshCw, Sparkles, X, CheckCircle2 } from 'lucide-react';
 import {
   checkForAppUpdate,
@@ -12,41 +12,47 @@ import { GlassIcon } from './GlassIcon';
 
 interface UpdateNotifierProps {
   onNotify?: (msg: string) => void;
+  floating?: boolean;
 }
 
-export function UpdateNotifier({ onNotify }: UpdateNotifierProps) {
+export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierProps) {
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [visible, setVisible] = useState(false);
 
-  useEffect(() => {
-    // Automatically check for newer APK releases inside the mobile app (and quietly on web)
-    let cancelled = false;
-    const runCheck = async () => {
-      const { update } = await checkForAppUpdate();
-      if (cancelled || !update || !update.hasUpdate) return;
-      if (isUpdateDismissed(update.latestVersion)) return;
-      setUpdateInfo(update);
-      setVisible(true);
-    };
-    const timer = window.setTimeout(() => void runCheck(), 1800);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+  const runCheck = useCallback(async () => {
+    const { update } = await checkForAppUpdate();
+    if (!update || !update.hasUpdate) return;
+    if (isUpdateDismissed(update.latestVersion)) return;
+    setUpdateInfo(update);
+    setVisible(true);
   }, []);
 
-  if (!visible || !updateInfo) return null;
+  useEffect(() => {
+    // 1. Check on launch
+    const initialTimer = window.setTimeout(() => void runCheck(), 1200);
 
-  const handleDownload = () => {
-    const link = document.createElement('a');
-    link.href = updateInfo.downloadUrl;
-    link.rel = 'noopener noreferrer';
-    link.download = `giza-quality-v${updateInfo.latestVersion}.apk`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    onNotify?.(`جارٍ تحميل الإصدار المحدث v${updateInfo.latestVersion} — افتح الملف بعد التحميل للتحديث مباشرةً.`);
-  };
+    // 2. Re-check automatically whenever user returns to the app from background on Android/iOS
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void runCheck();
+      }
+    };
+    const handleFocus = () => void runCheck();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    // 3. Periodic background check every 3 minutes while open
+    const interval = window.setInterval(() => void runCheck(), 180_000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [runCheck]);
+
+  if (!visible || !updateInfo) return null;
 
   const handleDismiss = () => {
     dismissUpdateVersion(updateInfo.latestVersion);
@@ -56,7 +62,11 @@ export function UpdateNotifier({ onNotify }: UpdateNotifierProps) {
   return (
     <div
       role="status"
-      className="glass-panel rounded-[22px] p-4 sm:p-5 border border-[#C8A24A]/45 bg-gradient-to-l from-[#FEF9E7]/92 via-white/90 to-[#ECFDF5]/88 shadow-[0_18px_40px_-18px_rgba(154,117,32,0.35)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      className={`${
+        floating
+          ? 'fixed top-[max(1rem,env(safe-area-inset-top))] inset-x-4 sm:inset-x-8 z-50 max-w-3xl mx-auto'
+          : ''
+      } glass-panel rounded-[22px] p-4 sm:p-5 border border-[#C8A24A]/55 bg-gradient-to-l from-[#FEF9E7]/95 via-white/95 to-[#ECFDF5]/92 shadow-[0_20px_44px_-16px_rgba(154,117,32,0.42)] flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
     >
       <div className="flex items-start gap-3.5 min-w-0">
         <GlassIcon variant="gold-mist" size="md">
@@ -79,14 +89,20 @@ export function UpdateNotifier({ onNotify }: UpdateNotifierProps) {
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <button
-          type="button"
-          onClick={handleDownload}
+        <a
+          href={updateInfo.downloadUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() =>
+            onNotify?.(
+              `جارٍ فتح تحميل الإصدار المحدث v${updateInfo.latestVersion} — اضغط على الملف بعد التحميل للتحديث مباشرةً.`
+            )
+          }
           className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
         >
           <Download className="w-4 h-4 text-[#042F24]" />
           <span>تحميل التحديث الآن</span>
-        </button>
+        </a>
         <button
           type="button"
           onClick={handleDismiss}
@@ -131,7 +147,7 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
     return (
       <a
         href={foundUpdate.downloadUrl}
-        download={`giza-quality-v${foundUpdate.latestVersion}.apk`}
+        target="_blank"
         rel="noopener noreferrer"
         className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer mb-2"
       >

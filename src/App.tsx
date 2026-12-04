@@ -316,7 +316,12 @@ function QualityPortalApp() {
   }
 
   if (!activeSession) {
-    return <AuthGate onNativeEnter={handleNativeEnter} />;
+    return (
+      <>
+        <UpdateNotifier floating onNotify={showToast} />
+        <AuthGate onNativeEnter={handleNativeEnter} />
+      </>
+    );
   }
 
   const navItems: Array<{

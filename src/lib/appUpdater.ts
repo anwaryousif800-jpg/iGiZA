@@ -72,34 +72,54 @@ export async function checkForAppUpdate(
   }
 
   try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    let res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
     });
 
-    if (res.status === 404) {
-      return {
-        update: null,
-        error:
-          'لم يتم العثور على إصدار منشور عام بعد. تأكد من جعل مستودع التحديثات عاماً (Public) أو نشر أول إصدار.',
-      };
-    }
+    type GhRelease = {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      html_url?: string;
+      published_at?: string;
+      draft?: boolean;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
 
-    if (!res.ok) {
+    let release: GhRelease | null = null;
+
+    if (res.ok) {
+      release = (await res.json()) as GhRelease;
+    } else if (res.status === 404) {
+      // Fallback: check /releases list in case no release was marked "latest"
+      const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      });
+      if (listRes.ok) {
+        const list = (await listRes.json()) as GhRelease[];
+        release = list.find((r) => !r.draft) ?? null;
+      } else if (listRes.status === 404) {
+        return {
+          update: null,
+          error:
+            'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
+        };
+      }
+    } else {
       return {
         update: null,
         error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
       };
     }
 
-    const release = (await res.json()) as {
-      tag_name?: string;
-      name?: string;
-      body?: string;
-      html_url?: string;
-      published_at?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
+    if (!release) {
+      return {
+        update: null,
+        error: 'لم يتم نشر أي إصدار APK في قسم Releases على GitHub بعد.',
+      };
+    }
 
     const tag = (release.tag_name || release.name || '').trim();
     if (!tag) return { update: null };
