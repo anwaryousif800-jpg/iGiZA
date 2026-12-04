@@ -169,14 +169,14 @@ export function EvaluationFormModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/38 backdrop-blur-md p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/48 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="eval-modal-title"
     >
-      <div className="glass-panel bg-white/92 rounded-[26px] w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-[0_28px_70px_-18px_rgba(4,47,36,0.36)]">
-        {/* Glass Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#065F46]/10 sticky top-0 bg-white/90 backdrop-blur-xl z-10">
+      <div className="glass-panel bg-white rounded-[26px] w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-[0_22px_54px_-16px_rgba(4,47,36,0.34)]">
+        {/* Crisp Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#065F46]/10 sticky top-0 bg-white z-10">
           <div className="flex items-center gap-3">
             <GlassIcon variant="gold-mist" size="sm">
               <ClipboardCheck className="w-4 h-4" />

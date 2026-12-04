@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   FileSpreadsheet,
   Download,
@@ -43,7 +43,7 @@ interface EvaluationMatrixViewProps {
   onNotify: (message: string) => void;
 }
 
-export function EvaluationMatrixView({
+export const EvaluationMatrixView = memo(function EvaluationMatrixView({
   evaluations,
   loading,
   forcedCategory = 'all',
@@ -528,19 +528,29 @@ export function EvaluationMatrixView({
                   </td>
                   <td className="border px-3 py-3">
                     <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-extrabold text-[#9A7520]">
+                      <span
+                        className={`font-extrabold ${
+                          ev.studentSatisfaction < 60 ? 'text-[#B91C1C]' : 'text-[#9A7520]'
+                        }`}
+                      >
                         {getQualitativePresetForScore(ev.studentSatisfaction).label}{' '}
                         <span className="font-tabular text-[11px] opacity-80">
                           {ev.studentSatisfaction}%
                         </span>
                       </span>
                       <span className="text-[10px] text-[#547166]">
-                        جودة {getQualitativePresetForScore(ev.academicQuality).label}
+                        محاضرات {getQualitativePresetForScore(ev.academicQuality).label}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-[#F5ECCF] overflow-hidden">
+                    <div
+                      className={`h-1.5 w-full rounded-full overflow-hidden ${
+                        ev.studentSatisfaction < 60 ? 'bg-[#FEE2E2]' : 'bg-[#F5ECCF]'
+                      }`}
+                    >
                       <div
-                        className="h-full rounded-full bg-[#D4AF4A]"
+                        className={`h-full rounded-full ${
+                          ev.studentSatisfaction < 60 ? 'bg-[#DC2626]' : 'bg-[#D4AF4A]'
+                        }`}
                         style={{ width: `${ev.studentSatisfaction}%` }}
                       />
                     </div>
@@ -601,4 +611,4 @@ export function EvaluationMatrixView({
       )}
     </div>
   );
-}
+});

@@ -48,8 +48,8 @@ const VOICE_PRISM_SRC = '/src/assets/images/voice_ai_prism_1796323980633.jpg';
 
 const SAMPLE_VOICE_PROMPTS = [
   'الدكتور طارق الشافعي النهارده أداؤه هايل وممتاز في محاضرة المحاسبة والطلاب مبسوطين منه جداً وكان ملتزم بالوقت',
+  'الدكتور أحمد محمود كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات في قسم إدارة الأعمال',
   'المعيدة سارة إبراهيم اليوم أداؤها كويس جداً ورضا الطلاب عنها عالي في سكشن الاقتصاد بقسم الاقتصاد والعلوم السياسية',
-  'الدكتور كريم عادل النهارده أداؤه متوسط شوية والطلاب مش راضيين أوي عن سرعة الشرح ومحتاج متابعة في قسم إدارة الأعمال',
 ];
 
 interface VoiceAssistantStudioProps {
@@ -81,7 +81,6 @@ export function VoiceAssistantStudio({
 }: VoiceAssistantStudioProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [audioLevels, setAudioLevels] = useState<number[]>(Array(16).fill(12));
   const [processing, setProcessing] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string>('');
   const [textInput, setTextInput] = useState('');
@@ -107,6 +106,16 @@ export function VoiceAssistantStudio({
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const speechTranscriptRef = useRef<string>('');
+  const visualizerBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
+
+  const applyVisualizerLevels = (levels: number[]) => {
+    for (let i = 0; i < 16; i++) {
+      const el = visualizerBarRefs.current[i];
+      if (!el) continue;
+      const pct = Math.max(0.18, Math.min(1, (levels[i] ?? 18) / 100));
+      el.style.transform = `scaleY(${pct.toFixed(2)})`;
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -144,7 +153,7 @@ export function VoiceAssistantStudio({
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
-    setAudioLevels(Array(16).fill(12));
+    applyVisualizerLevels(Array(16).fill(18));
   };
 
   const buildContextPayload = () => {
@@ -348,11 +357,11 @@ export function VoiceAssistantStudio({
       rec.start();
       setIsRecording(true);
       setRecordingSeconds(0);
-      setAudioLevels(Array.from({ length: 16 }, (_, idx) => 28 + ((idx * 17) % 58)));
+      applyVisualizerLevels(Array.from({ length: 16 }, (_, idx) => 28 + ((idx * 17) % 58)));
       timerRef.current = window.setInterval(() => {
         setRecordingSeconds((s) => s + 1);
-        setAudioLevels(Array.from({ length: 16 }, () => 22 + Math.floor(Math.random() * 68)));
-      }, 600);
+        applyVisualizerLevels(Array.from({ length: 16 }, () => 22 + Math.floor(Math.random() * 68)));
+      }, 650);
     } catch {
       setError('تعذر تشغيل الميكروفون المباشر. يمكنك الإملاء في خانة الكتابة أدناه.');
     }
@@ -441,17 +450,21 @@ export function VoiceAssistantStudio({
         analyser.fftSize = 64;
         source.connect(analyser);
         const freqData = new Uint8Array(analyser.frequencyBinCount);
+        let lastFrameTs = 0;
 
-        const updateBars = () => {
-          analyser.getByteFrequencyData(freqData);
-          const levels = Array.from({ length: 16 }, (_, i) => {
-            const raw = freqData[i + 1] ?? 0;
-            return Math.max(12, Math.min(100, Math.round((raw / 255) * 100)));
-          });
-          setAudioLevels(levels);
+        const updateBars = (ts: number) => {
+          if (ts - lastFrameTs >= 70) {
+            lastFrameTs = ts;
+            analyser.getByteFrequencyData(freqData);
+            const levels = Array.from({ length: 16 }, (_, i) => {
+              const raw = freqData[i + 1] ?? 0;
+              return Math.max(18, Math.min(100, Math.round((raw / 255) * 100)));
+            });
+            applyVisualizerLevels(levels);
+          }
           rafRef.current = window.requestAnimationFrame(updateBars);
         };
-        updateBars();
+        rafRef.current = window.requestAnimationFrame(updateBars);
       }
 
       recorder.start();
@@ -583,9 +596,9 @@ export function VoiceAssistantStudio({
         {/* Central Interactive Voice Orb Area */}
         <div className="p-6 sm:p-8">
           <div className="flex flex-col md:flex-row items-center gap-8 pb-7 border-b border-[#065F46]/10">
-            {/* Optical Emerald-Gold Frosted Glass Voice Orb */}
+            {/* Optical Emerald-Gold Voice Orb (GPU-fast, zero backdrop-blur jank) */}
             <div className="relative flex flex-col items-center shrink-0">
-              <div className="p-2.5 rounded-full bg-white/55 backdrop-blur-xl border border-white/90 shadow-[0_18px_40px_-14px_rgba(6,78,59,0.22)]">
+              <div className="p-2.5 rounded-full bg-white border border-[#065F46]/12 shadow-[0_14px_30px_-12px_rgba(6,78,59,0.20)]">
                 <button
                   type="button"
                   disabled={processing}
@@ -593,10 +606,10 @@ export function VoiceAssistantStudio({
                   aria-label={
                     isRecording ? 'إيقاف التسجيل وإرسال التقييم' : 'بدء التحدث مع المساعد الصوتي'
                   }
-                  className={`group relative w-36 h-36 rounded-full p-1.5 transition-transform duration-200 cursor-pointer disabled:opacity-60 ${
+                  className={`group relative w-36 h-36 rounded-full p-1.5 transition-transform duration-150 ease-out cursor-pointer disabled:opacity-60 ${
                     isRecording
-                      ? 'scale-105 ring-4 ring-[#D4AF4A]/70 shadow-[0_14px_34px_-8px_rgba(168,127,36,0.52)]'
-                      : 'hover:scale-[1.03] ring-2 ring-[#D4AF4A]/55 shadow-[0_12px_28px_-10px_rgba(6,78,59,0.3)]'
+                      ? 'scale-105 ring-4 ring-[#D4AF4A]/70 shadow-[0_12px_28px_-8px_rgba(168,127,36,0.48)]'
+                      : 'hover:scale-[1.03] ring-2 ring-[#D4AF4A]/55 shadow-[0_10px_24px_-10px_rgba(6,78,59,0.28)]'
                   }`}
                 >
                   <div className="relative w-full h-full rounded-full overflow-hidden bg-[#064E3B]">
@@ -612,9 +625,9 @@ export function VoiceAssistantStudio({
                       <div className="w-full h-full bg-gradient-to-br from-[#064E3B] via-[#047857] to-[#D4AF4A]" />
                     )}
 
-                    {/* Measured frosted overlay for crisp icon legibility */}
+                    {/* Measured overlay for crisp icon legibility */}
                     <div
-                      className={`absolute inset-0 flex flex-col items-center justify-center transition-colors duration-200 ${
+                      className={`absolute inset-0 flex flex-col items-center justify-center transition-colors duration-150 ${
                         isRecording
                           ? 'bg-[#042F24]/65'
                           : 'bg-[#042F24]/45 group-hover:bg-[#042F24]/56'
@@ -639,13 +652,16 @@ export function VoiceAssistantStudio({
                 </button>
               </div>
 
-              {/* Live Mic Level Visualizer */}
+              {/* GPU-Composited Mic Level Visualizer (Zero React re-renders) */}
               <div className="mt-4 h-7 flex items-end justify-center gap-1" aria-hidden="true">
-                {audioLevels.map((lvl, idx) => (
+                {Array.from({ length: 16 }).map((_, idx) => (
                   <span
                     key={idx}
-                    style={{ height: `${isRecording ? Math.max(18, lvl) : 18}%` }}
-                    className={`w-1 rounded-full transition-all duration-75 ${
+                    ref={(el) => {
+                      visualizerBarRefs.current[idx] = el;
+                    }}
+                    style={{ transform: 'scaleY(0.18)', transformOrigin: 'bottom' }}
+                    className={`w-1 h-full rounded-full transition-transform duration-100 will-change-transform ${
                       isRecording
                         ? idx % 3 === 0
                           ? 'bg-[#D4AF4A]'
@@ -788,15 +804,16 @@ export function VoiceAssistantStudio({
               </div>
 
               {lastResult.items.length > 0 && (
-                <div className="overflow-x-auto border border-[#065F46]/12 rounded-2xl bg-white/80">
+                <div className="overflow-x-auto border border-[#065F46]/12 rounded-2xl bg-white">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="bg-[#064E3B] text-white">
                         <th className="px-3 py-2.5 text-right font-semibold">الاسم المسجل</th>
                         <th className="px-3 py-2.5 text-right font-semibold">الفئة · القسم</th>
                         <th className="px-3 py-2.5 text-center font-semibold">التاريخ</th>
-                        <th className="px-3 py-2.5 text-center font-semibold">الأداء</th>
+                        <th className="px-3 py-2.5 text-center font-semibold">الأداء في العمل</th>
                         <th className="px-3 py-2.5 text-center font-semibold">رضا الطلاب</th>
+                        <th className="px-3 py-2.5 text-center font-semibold">جودة المحاضرات</th>
                         <th className="px-3 py-2.5 text-center font-semibold">التقدير</th>
                       </tr>
                     </thead>
@@ -812,11 +829,26 @@ export function VoiceAssistantStudio({
                           <td className="px-3 py-2.5 text-center font-tabular text-[#3E5C51]">
                             {item.evaluationDate}
                           </td>
-                          <td className="px-3 py-2.5 text-center font-extrabold font-tabular text-[#065F46]">
+                          <td
+                            className={`px-3 py-2.5 text-center font-extrabold font-tabular ${
+                              item.performanceScore < 60 ? 'text-[#B91C1C]' : 'text-[#065F46]'
+                            }`}
+                          >
                             {item.performanceScore}%
                           </td>
-                          <td className="px-3 py-2.5 text-center font-extrabold font-tabular text-[#9A7520]">
+                          <td
+                            className={`px-3 py-2.5 text-center font-extrabold font-tabular ${
+                              item.studentSatisfaction < 60 ? 'text-[#B91C1C]' : 'text-[#9A7520]'
+                            }`}
+                          >
                             {item.studentSatisfaction}%
+                          </td>
+                          <td
+                            className={`px-3 py-2.5 text-center font-extrabold font-tabular ${
+                              item.academicQuality < 60 ? 'text-[#B91C1C]' : 'text-[#047857]'
+                            }`}
+                          >
+                            {item.academicQuality}%
                           </td>
                           <td className="px-3 py-2.5 text-center font-bold text-[#06281F]">
                             {item.performanceGrade}

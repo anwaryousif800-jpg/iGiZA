@@ -56,19 +56,37 @@ const SPOKEN_ARABIC_NUMBERS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /(?:^|\s)(?:ميه|مائه|مئه)(?:\s+(?:في الميه|بالميه)|%)?(?=\s|$|[،,.])/, value: 100 },
 ];
 
-// Negation-first, high-precision Egyptian & MSA Arabic sentiment rules
+// Negation-first, high-precision Egyptian colloquial & MSA Arabic sentiment rules
 const STRONG_NEGATIVE_RE =
-  /(وحش جدا|ضعيف جدا|سيء جدا|سيئ جدا|مش كويس خالص|مش راضيين خالص|بيشتكوا منه|مقصر جدا|كارثه|فاشل|زفت|تعبان جدا|متدني جدا|غير ملتزم نهائيا|بيغيب كتير|مش فاهمين منه حاجه)/;
+  /(وحش جدا|وحشه جدا|ضعيف جدا|ضعيفه جدا|سيء جدا|سيئ جدا|سيئه جدا|مش كويس خالص|مش كويسه خالص|ليس كويس خالص|ليس جيدا ابدا|ليس جيد خالص|مش راضيين خالص|مش راضين خالص|بيشتكوا منه جدا|بيشتكوا منه كتير|بيشتكوا منه|مقصر جدا|مقصره جدا|كارثه|فاشل|فاشله|زفت|تعبان جدا|تعبانه جدا|متدني جدا|غير ملتزم نهائيا|غير ملتزمه نهائيا|بيغيب كتير|بتغيب كتير|مش فاهمين منه حاجه|مش فاهمين منها حاجه|الطلاب متضايقين جدا|مفيش تفاعل خالص|بيتعامل وحش جدا)/;
+
 const NEGATIVE_RE =
-  /(مش كويس|مش حلو|مش تمام|مش ممتاز|مش جيد|مش راضيين|مش راضين|مش مبسوطين|غير راض|غير ملتزم|مش ملتزم|مش قد كده|ضعيف|وحش|سيء|سيئ|متدني|مقصر|بيغيب|بيتأخر|بيتاخر|متأخر|متاخر|محتاج متابعه|محتاج تحسين|شكوي|شكاوي|تعبان|بطيء|سريع زياده|مش واضح)/;
+  /(ليس كويس|ليس كويسا|ليست كويسه|ليس جيد|ليس جيدا|ليست جيده|ليس ممتاز|ليس حلو|ليس مرضي|ليس مرضيا|ليس متعاون|ليس متعاونا|غير كويس|غير جيد|غير مرضي|غير مناسب|غير متعاون|غير متعاونه|غير متفاعل|غير متفاعله|مش كويس|مش كويسه|مش حلو|مش حلوه|مش تمام|مش ممتاز|مش ممتازه|مش جيد|مش جيده|مش شاطر|مش مريح|مش لطيف|مش محبوب|مش متعاون|مش متعاونه|مش متفاعل|مش راضيين|مش راضين|مش مبسوطين|مش مرتاحين|مش فاهمين|مش حابين|غير راض|غير راضين|غير راضيين|غير ملتزم|غير ملتزمه|مش ملتزم|مش ملتزمه|لا يتعامل جيد|لا تتعامل جيد|لا يشرح جيد|لا تشرح جيد|مش قد كده|ضعيف|ضعيفه|وحش|وحشه|سيء|سيئ|سيئه|متدني|متدنيه|مقصر|مقصره|بيغيب|بتغيب|بيتأخر|بيتاخر|بتتاخر|متأخر|متاخر|متاخره|محتاج متابعه|محتاجه متابعه|محتاج تحسين|محتاجه تحسين|شكوي|شكاوي|تعبان|تعبانه|بطيء|سريع زياده|مش واضح|مش واضحه|قاسي|عصبي|عصبيه|صعب التعامل|اسلوبه وحش|اسلوبها وحش|معاملته وحشه|معاملتها وحشه|معاملته سيئه|تعامله وحش|تعامله سيئ|الطلاب متضايقين|الطلاب مش مرتاحين)/;
+
 const AVERAGE_RE =
-  /(متوسط|نص نص|عادي|مقبول|معقول|ماشي حاله|شويه|الي حد ما|لا باس|لاباس|مش بطال|يمشي الحال|متذبذب)/;
+  /(متوسط|متوسطه|نص نص|عادي|عاديه|مقبول|مقبوله|معقول|معقوله|ماشي حاله|ماشي حالها|شويه|الي حد ما|لا باس|لاباس|مش بطال|يمشي الحال|متذبذب|متذبذبه)/;
+
 const EXCELLENT_RE =
-  /(ممتاز|هايل|رائع|روعه|عظيم|فوق الممتاز|متميز جدا|متميز|توب|خرافي|مبهر|فوق الرائع|زي الفل|مبسوطين منه جدا|راضيين عنه تماما|اعلي مستوي|التزام كامل|ممتازه|هايله|رائعه)/;
+  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|روعه|عظيم|عظيمه|فوق الممتاز|متميز جدا|متميزه جدا|متميز|متميزه|توب|خرافي|مبهر|فوق الرائع|زي الفل|مبسوطين منه جدا|مبسوطين منها جدا|راضيين عنه تماما|راضين عنه تماما|اعلي مستوي|التزام كامل)/;
+
 const VERY_GOOD_RE =
-  /(جيد جدا|كويس جدا|كويسه جدا|حلو جدا|حلوه جدا|عالي جدا|عالي|مرتفع|محترم جدا|شاطر جدا|مبسوطين جدا|مبسوطين منه|راضيين جدا|راضين جدا|مظبوط جدا|قوي جدا|تفاعل عالي|تفاعل ممتاز)/;
+  /(جيد جدا|جيده جدا|كويس جدا|كويسه جدا|حلو جدا|حلوه جدا|عالي جدا|عالي|عاليه|مرتفع|مرتفعه|محترم جدا|محترمه جدا|شاطر جدا|شاطره جدا|مبسوطين جدا|مبسوطين منه|مبسوطين منها|راضيين جدا|راضين جدا|مظبوط جدا|قوي جدا|تفاعل عالي|تفاعل ممتاز|ممتاز في|كويس اوي|كويسه اوي)/;
+
 const GOOD_RE =
-  /(كويس|كويسه|جيد|جيده|حلو|حلوه|مرضي|راضيين|راضين|مبسوطين|ملتزم|منتظم|شاطر|واضح|منظم|تفاعل كويس|شرحه حلو|شرحه واضح|محترم)/;
+  /(كويس|كويسه|جيد|جيده|حلو|حلوه|مرضي|مرضيه|راضيين|راضين|مبسوطين|مرتاحين|ملتزم|ملتزمه|منتظم|منتظمه|شاطر|شاطره|واضح|واضحه|منظم|منظمه|تفاعل كويس|شرحه حلو|شرحه واضح|شرحها حلو|شرحها واضح|محترم|محترمه|متعاون|متعاونه|تمام|شغال كويس)/;
+
+// Domain-axis classifiers for multi-criterion clause separation
+const STUDENT_AXIS_RE =
+  /(الطلاب|الطلبه|طلاب|طلبه|تلاميذ|رضا الطلاب|مع الطلاب|مع الطلبه|اسلوبه مع|اسلوبها مع|معاملته|معاملتها|تعامله|تعاملها|متعاون مع|متعاونه مع|بيشتكوا|مبسوطين|راضيين|راضين|مرتاحين|فاهمين منه|فاهمين منها|متضايقين|حابين)/;
+
+const LECTURE_AXIS_RE =
+  /(المحاضرات|المحاضره|محاضرات|محاضره|السكشن|السكاشن|سكشن|سكاشن|شرحه|شرحها|الشرح|شرح|اسلوب الشرح|التدريس|تفاعل|عرض الماده|توصيل المعلومه|القاء)/;
+
+const COMMITMENT_AXIS_RE =
+  /(التزام|ملتزم|ملتزمه|غير ملتزم|غير ملتزمه|مش ملتزم|مش ملتزمه|مواعيد|الوقت|متاخر|متاخره|بيتاخر|بتتاخر|بيغيب|بتغيب|حضور|انضباط|منضبط|منضبطه|منتظم|منتظمه)/;
+
+const WORK_AXIS_RE =
+  /(في الشغل|الشغل|شغله|شغلها|شغل|في العمل|العمل|عمله|عملها|عمل|الاداء|اداء|اداؤه|ادائه|اداؤها|ادائها|مهني|مهنيا|اداريا|كفاءه|كفاءته|كفاءتها|مستواه|مستواها|تقييمه|تقييمها)/;
 
 function extractExplicitPercent(normText: string): number | null {
   const digitMatch = normText.match(
@@ -91,17 +109,57 @@ function extractExplicitPercent(normText: string): number | null {
   return null;
 }
 
+function hasSentimentOrScore(normText: string): boolean {
+  return (
+    extractExplicitPercent(normText) !== null ||
+    STRONG_NEGATIVE_RE.test(normText) ||
+    NEGATIVE_RE.test(normText) ||
+    AVERAGE_RE.test(normText) ||
+    EXCELLENT_RE.test(normText) ||
+    VERY_GOOD_RE.test(normText) ||
+    GOOD_RE.test(normText)
+  );
+}
+
 function calibrateQualitativeScore(normText: string, fallback = 80): number {
   const explicit = extractExplicitPercent(normText);
   if (explicit !== null) return explicit;
 
-  if (STRONG_NEGATIVE_RE.test(normText)) return 44;
-  if (NEGATIVE_RE.test(normText)) return 54;
+  if (STRONG_NEGATIVE_RE.test(normText)) return 42;
+  if (NEGATIVE_RE.test(normText)) return 50;
   if (AVERAGE_RE.test(normText)) return 66;
   if (EXCELLENT_RE.test(normText)) return 95;
   if (VERY_GOOD_RE.test(normText)) return 86;
-  if (GOOD_RE.test(normText)) return 77;
+  if (GOOD_RE.test(normText)) return 78;
   return fallback;
+}
+
+/**
+ * Split a single person's spoken evaluation into independent clauses at punctuation,
+ * contrast conjunctions (لكن / بس / غير أنه / مع ذلك / إلا أن), and cross-criterion
+ * coordination (" و" followed by a new criterion or negation like "والطلاب" / "وليس" / "ومش").
+ */
+function splitIntoEvaluationClauses(normSeg: string): string[] {
+  const primaryParts = normSeg.split(
+    /(?:[،,.;؛]+|\s+(?:ولكنه|ولكنها|ولكن|لكنه|لكنها|لكن|بس|انما|الا انه|الا انها|الا ان|غير انه|غير انها|غير ان|مع انه|مع انها|مع ان|مع ذلك|رغم انه|رغم انها|رغم ان|في حين ان|بينما|اما|وبالنسبه ل|بالنسبه ل)\s+)/
+  );
+
+  const clauses: string[] = [];
+  for (const part of primaryParts) {
+    const subParts = part.split(
+      /\s+و(?=(?:الطلاب|الطلبه|رضا|التعامل|مع الطلاب|مع الطلبه|معاملته|معاملتها|تعامله|تعاملها|اسلوبه|اسلوبها|الشرح|شرحه|شرحها|الالتزام|التزامه|التزامها|ملتزم|ملتزمه|غير ملتزم|مش ملتزم|كان ملتزم|كانت ملتزمه|بيتاخر|متاخر|بيغيب|في المحاضرات|المحاضرات|المحاضره|السكشن|السكاشن|في الشغل|الشغل|شغله|شغلها|في العمل|العمل|عمله|عملها|الاداء|اداؤه|ادائه|اداؤها|ادائها|مش |ليس |ليست |غير |لا |وحش |وحشه |سيء |سيئ |ضعيف |محتاج ))/
+    );
+    for (const s of subParts) {
+      const clean = s.trim();
+      if (clean) clauses.push(clean);
+    }
+  }
+
+  return clauses.length > 0 ? clauses : [normSeg];
+}
+
+function averageScores(scores: number[]): number {
+  return Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length);
 }
 
 function extractDate(rawText: string, normText: string): string {
@@ -165,7 +223,7 @@ function extractCategoryAndTitle(normText: string): {
 
 function extractDepartment(rawText: string, normText: string): string {
   const explicitDept = rawText.match(
-    /(?:بقسم|في قسم|قسم)\s+([\u0600-\u06FF\s]{3,40}?)(?=\s+(?:في|عن|بتاريخ|النهارده|اليوم|أداؤه|ادائه|والطلاب|والمادة|بمادة|وكان|وكانت)|$|[،,.])/
+    /(?:بقسم|في قسم|قسم)\s+([\u0600-\u06FF\s]{3,40}?)(?=\s+(?:في|عن|بتاريخ|النهارده|اليوم|أداؤه|ادائه|والطلاب|والمادة|بمادة|وكان|وكانت|لكن|بس)|$|[،,.])/
   );
   if (explicitDept && explicitDept[1].trim().length >= 3) {
     return explicitDept[1].trim();
@@ -178,10 +236,17 @@ function extractDepartment(rawText: string, normText: string): string {
 
 function extractCourse(rawText: string): string {
   const courseMatch = rawText.match(
-    /(?:محاضرة|محاضره|سكشن|مادة|ماده|مقرر|كورس)\s+([\u0600-\u06FF0-9\s]{2,42}?)(?=\s+(?:بقسم|في قسم|قسم|والطلاب|وكان|وكانت|النهارده|اليوم|بتاريخ|أداؤه|اداؤه|أداؤها)|$|[،,.])/
+    /(?:^|\s)(?:محاضرة|محاضره|سكشن|مادة|ماده|مقرر|كورس)\s+([\u0600-\u06FF0-9\s]{2,42}?)(?=\s+(?:بقسم|في قسم|قسم|والطلاب|وكان|وكانت|النهارده|اليوم|بتاريخ|أداؤه|اداؤه|أداؤها|الأداء|الاداء|لكن|بس|مش|ليس|ليست|غير)|$|[،,.])/
   );
-  if (courseMatch && courseMatch[1].trim().length >= 2) {
-    return courseMatch[1].trim();
+  if (courseMatch) {
+    const candidate = courseMatch[1].trim();
+    const normCandidate = normalizeArabic(candidate);
+    if (
+      candidate.length >= 2 &&
+      !/^(مش|ليس|ليست|غير|كويس|وحش|ممتاز|جيد|ضعيف|متوسط|مع|في|عن)/.test(normCandidate)
+    ) {
+      return candidate;
+    }
   }
   return 'محاضرة أكاديمية';
 }
@@ -195,22 +260,65 @@ const NAME_STOP_WORDS = new Set([
   'ادائه',
   'اداؤها',
   'ادائها',
+  'الاداء',
   'شرحه',
   'شرحها',
+  'شغله',
+  'شغلها',
+  'الشغل',
+  'عمله',
+  'عملها',
+  'العمل',
+  'اسلوبه',
+  'اسلوبها',
+  'تعامله',
+  'تعاملها',
+  'معاملته',
+  'معاملتها',
   'في',
   'عن',
+  'مع',
   'كان',
   'كانت',
+  'ليس',
+  'ليست',
+  'مش',
+  'غير',
+  'لا',
+  'بس',
+  'لكن',
+  'ولكن',
   'ممتاز',
   'ممتازه',
   'هايل',
+  'هايله',
+  'رائع',
+  'رائعه',
+  'متميز',
+  'متميزه',
   'كويس',
   'كويسه',
   'جيد',
   'جيده',
+  'حلو',
+  'حلوه',
+  'شاطر',
+  'شاطره',
+  'محترم',
+  'محترمه',
   'متوسط',
+  'متوسطه',
   'ضعيف',
+  'ضعيفه',
   'وحش',
+  'وحشه',
+  'سيئ',
+  'سيء',
+  'سيئه',
+  'تعبان',
+  'تعبانه',
+  'مقصر',
+  'مقصره',
   'بقسم',
   'قسم',
   'بتاريخ',
@@ -219,10 +327,14 @@ const NAME_STOP_WORDS = new Set([
   'ملتزم',
   'ملتزمه',
   'محاضره',
+  'المحاضره',
+  'المحاضرات',
   'سكشن',
   'ماده',
   'تقييمه',
   'تقييمها',
+  'الشخص',
+  'شخص',
 ]);
 
 function extractFacultyName(rawText: string, existingNames: string[]): string {
@@ -358,7 +470,8 @@ function handleRichQuery(
 /**
  * High-precision Arabic evaluation engine (Egyptian colloquial + MSA) supporting:
  * - Multi-person evaluations in a single spoken sentence
- * - Negation-aware per-criterion scoring (performance, student satisfaction, commitment, teaching quality)
+ * - Clause-level contrast & negation separation (e.g., "كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات")
+ *   so work performance, student satisfaction, lecture quality, and commitment are each scored independently
  * - Spoken Arabic numerals, relative weekdays/dates, fuzzy existing-name matching, and live summary queries.
  */
 export function parseArabicCommandLocally(
@@ -386,63 +499,122 @@ export function parseArabicCommandLocally(
     const courseName = extractCourse(seg);
     const evaluationDate = extractDate(seg, normSeg) || sharedDate;
 
-    // Clause-level precision: isolate performance vs student satisfaction vs commitment vs teaching quality
-    const studentClause = normSeg.match(/(?:والطلاب|الطلاب|رضا الطلاب|الطلبه)[^،.]*/)?.[0] ?? '';
-    const commitClause =
-      normSeg.match(/(?:التزام|ملتزم|غير ملتزم|مش ملتزم|مواعيد|الوقت|متاخر|بيتاخر|بيغيب|حضور)[^،.]*/)?.[0] ??
-      '';
-    const explainClause =
-      normSeg.match(/(?:شرحه|شرحها|الشرح|الاسلوب|تفاعل|عرض|التدريس)[^،.]*/)?.[0] ?? '';
+    // Split segment into independent clauses so contrast phrases like
+    // "كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات" never bleed into each other
+    const clauses = splitIntoEvaluationClauses(normSeg);
 
-    const corePerfClause = normSeg
-      .replace(studentClause, ' ')
-      .replace(commitClause, ' ')
-      .trim();
+    const workScores: number[] = [];
+    const genericScores: number[] = [];
+    const studentScores: number[] = [];
+    const lectureScores: number[] = [];
+    const commitScores: number[] = [];
+    let explicitWorkPercent: number | null = null;
 
-    const basePerf = calibrateQualitativeScore(corePerfClause || normSeg, 80);
-    const studentSatisfaction = studentClause
-      ? calibrateQualitativeScore(studentClause, basePerf)
-      : Math.max(40, Math.min(98, basePerf));
+    for (const clause of clauses) {
+      if (!hasSentimentOrScore(clause)) continue;
 
-    const commitmentScore = commitClause
-      ? /(غير ملتزم|مش ملتزم|متاخر|بيتاخر|بيغيب)/.test(commitClause)
-        ? 50
-        : /(التزام كامل|ملتزم جدا|منتظم تماما)/.test(commitClause)
-          ? 96
-          : /(ملتزم|منتظم|في موعد|بالوقت)/.test(commitClause)
-            ? Math.max(88, basePerf)
-            : calibrateQualitativeScore(commitClause, basePerf)
-      : basePerf;
+      const isStudent = STUDENT_AXIS_RE.test(clause);
+      const isLecture = LECTURE_AXIS_RE.test(clause);
+      const isCommit = COMMITMENT_AXIS_RE.test(clause);
+      const isWork = WORK_AXIS_RE.test(clause);
 
-    const academicQuality = explainClause
-      ? calibrateQualitativeScore(explainClause, basePerf)
-      : Math.max(40, Math.min(98, Math.round((basePerf + studentSatisfaction) / 2)));
+      const score = calibrateQualitativeScore(clause, 78);
+      const explicitInClause = extractExplicitPercent(clause);
 
-    // Keep explicit performance score faithful to the performance clause while letting
-    // commitment and teaching quality gently adjust it only when explicitly mentioned.
-    const explicitPerfPercent = extractExplicitPercent(corePerfClause);
-    const hasExplicitPerfText =
-      explicitPerfPercent !== null ||
-      STRONG_NEGATIVE_RE.test(corePerfClause) ||
-      NEGATIVE_RE.test(corePerfClause) ||
-      AVERAGE_RE.test(corePerfClause) ||
-      EXCELLENT_RE.test(corePerfClause) ||
-      VERY_GOOD_RE.test(corePerfClause) ||
-      GOOD_RE.test(corePerfClause);
+      if (isWork) {
+        workScores.push(score);
+        if (explicitInClause !== null && explicitWorkPercent === null) {
+          explicitWorkPercent = explicitInClause;
+        }
+      }
 
-    const rawWeightedPerf = hasExplicitPerfText
-      ? explicitPerfPercent !== null
-        ? explicitPerfPercent
-        : Math.round(basePerf * 0.8 + commitmentScore * 0.1 + academicQuality * 0.1)
-      : Math.round(
-          basePerf * 0.45 +
-            studentSatisfaction * 0.25 +
-            commitmentScore * 0.15 +
-            academicQuality * 0.15
-        );
+      if (isStudent) {
+        studentScores.push(score);
+      }
 
-    const performanceScore = Math.max(35, Math.min(100, rawWeightedPerf));
+      if (isLecture) {
+        lectureScores.push(score);
+      }
+
+      if (isCommit) {
+        const calibratedCommit = /(غير ملتزم|غير ملتزمه|مش ملتزم|مش ملتزمه|متاخر|متاخره|بيتاخر|بتتاخر|بيغيب|بتغيب)/.test(
+          clause
+        )
+          ? 50
+          : /(التزام كامل|ملتزم جدا|ملتزمه جدا|منتظم تماما)/.test(clause)
+            ? 96
+            : /(ملتزم|ملتزمه|منتظم|منتظمه|في موعد|بالوقت)/.test(clause)
+              ? Math.max(88, score)
+              : score;
+        commitScores.push(calibratedCommit);
+      }
+
+      // Generic praise/criticism not explicitly tagged with a specific axis
+      if (!isWork && !isStudent && !isLecture && !isCommit) {
+        genericScores.push(score);
+        if (explicitInClause !== null && explicitWorkPercent === null) {
+          explicitWorkPercent = explicitInClause;
+        }
+      }
+    }
+
+    // Resolve Work / General Performance Score independently from Student Satisfaction
+    const hasExplicitWork = workScores.length > 0 || genericScores.length > 0;
+    const rawWorkScore =
+      explicitWorkPercent !== null
+        ? explicitWorkPercent
+        : workScores.length > 0
+          ? averageScores(workScores)
+          : genericScores.length > 0
+            ? averageScores(genericScores)
+            : null;
+
+    const studentSatisfaction =
+      studentScores.length > 0
+        ? averageScores(studentScores)
+        : rawWorkScore ?? (lectureScores.length > 0 ? averageScores(lectureScores) : 78);
+
+    const commitmentScore =
+      commitScores.length > 0
+        ? averageScores(commitScores)
+        : rawWorkScore ?? (studentScores.length > 0 ? averageScores(studentScores) : 78);
+
+    const academicQuality =
+      lectureScores.length > 0
+        ? averageScores(lectureScores)
+        : studentScores.length > 0 && rawWorkScore !== null && Math.abs(rawWorkScore - studentSatisfaction) >= 15
+          ? Math.round((rawWorkScore + studentSatisfaction) / 2)
+          : rawWorkScore ?? studentSatisfaction;
+
+    // When the speaker explicitly describes work/general performance (e.g., "كويس في الشغل"),
+    // keep performanceScore faithful to work performance so student-interaction contrasts stay crystal clear!
+    let performanceScore: number;
+    if (explicitWorkPercent !== null) {
+      performanceScore = explicitWorkPercent;
+    } else if (hasExplicitWork && rawWorkScore !== null) {
+      performanceScore =
+        commitScores.length > 0
+          ? Math.round(rawWorkScore * 0.85 + commitmentScore * 0.15)
+          : rawWorkScore;
+    } else {
+      performanceScore = Math.round(
+        studentSatisfaction * 0.4 + academicQuality * 0.35 + commitmentScore * 0.25
+      );
+    }
+
+    performanceScore = Math.max(35, Math.min(100, performanceScore));
+    const clampedSat = Math.max(35, Math.min(100, studentSatisfaction));
+    const clampedCommit = Math.max(35, Math.min(100, commitmentScore));
+    const clampedAcademic = Math.max(35, Math.min(100, academicQuality));
     const grade = computePerformanceGrade(performanceScore);
+
+    // Build structured notes highlighting contrast clearly when dimensions diverge
+    const hasNotableContrast =
+      Math.abs(performanceScore - clampedSat) >= 15 ||
+      Math.abs(performanceScore - clampedAcademic) >= 15;
+    const structuredNotes = hasNotableContrast
+      ? `الأداء في العمل: ${grade} (${performanceScore}%) | التعامل ورضا الطلاب: ${computePerformanceGrade(clampedSat)} (${clampedSat}%) | جودة المحاضرات: ${computePerformanceGrade(clampedAcademic)} (${clampedAcademic}%) — ${seg}`
+      : seg;
 
     extracted.push({
       facultyName,
@@ -452,11 +624,11 @@ export function parseArabicCommandLocally(
       courseName,
       evaluationDate,
       performanceScore,
-      studentSatisfaction,
-      commitmentScore,
-      academicQuality,
+      studentSatisfaction: clampedSat,
+      commitmentScore: clampedCommit,
+      academicQuality: clampedAcademic,
       performanceGrade: grade,
-      notes: seg.slice(0, 950),
+      notes: structuredNotes.slice(0, 950),
     });
   }
 
@@ -465,7 +637,7 @@ export function parseArabicCommandLocally(
       action: 'clarify',
       transcript: trimmed,
       assistantReply:
-        'من فضلك اذكر اسم الدكتور أو المعيد مع وصف الأداء (مثال: «الدكتور طارق الشافعي النهارده أداؤه ممتاز والطلاب مبسوطين منه جداً في محاضرة المحاسبة»).',
+        'من فضلك اذكر اسم الدكتور أو المعيد مع وصف الأداء (مثال: «الدكتور أحمد كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات»).',
       evaluations: [],
       audioReplyBase64: null,
     };
@@ -473,17 +645,23 @@ export function parseArabicCommandLocally(
 
   if (extracted.length === 1) {
     const item = extracted[0];
+    const satGrade = computePerformanceGrade(item.studentSatisfaction);
+    const hasContrast = Math.abs(item.performanceScore - item.studentSatisfaction) >= 15;
+    const assistantReply = hasContrast
+      ? `تم تسجيل تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate}: الأداء في العمل «${item.performanceGrade}» (${item.performanceScore}%)، بينما التعامل ورضا الطلاب في المحاضرات «${satGrade}» (${item.studentSatisfaction}%)، وتم حفظ التفاصيل والملاحظات بدقة.`
+      : `تم تسجيل تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate} بتقدير «${item.performanceGrade}» (${item.performanceScore}%)، ورضا طلاب «${satGrade}» (${item.studentSatisfaction}%).`;
+
     return {
       action: 'create_evaluations',
       transcript: trimmed,
-      assistantReply: `تم تسجيل تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate} بتقدير «${item.performanceGrade}» (${item.performanceScore}%)، ورضا طلاب «${computePerformanceGrade(item.studentSatisfaction)}» (${item.studentSatisfaction}%).`,
+      assistantReply,
       evaluations: extracted,
       audioReplyBase64: null,
     };
   }
 
   const namesSummary = extracted
-    .map((e) => `${e.facultyName} (${e.performanceGrade})`)
+    .map((e) => `${e.facultyName} (العمل: ${e.performanceGrade} · الطلاب: ${computePerformanceGrade(e.studentSatisfaction)})`)
     .join('، و');
   return {
     action: 'create_evaluations',

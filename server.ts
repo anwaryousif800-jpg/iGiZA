@@ -79,20 +79,20 @@ const EVALUATION_RESPONSE_SCHEMA = {
           performanceScore: {
             type: Type.NUMBER,
             description:
-              'Overall performance percentage 0-100. Map qualitative Arabic levels if no exact number is given: ممتاز=95, جيد جداً=85, جيد=75, مقبول=65, ضعيف/يحتاج تحسين=50.',
+              'Professional/work performance percentage 0-100. Reflect work quality independently from student interaction when contrasted (e.g., good at work=78-85 even if poor with students). Map qualitative Arabic levels if no exact number is given: ممتاز=95, جيد جداً=85, جيد=78, مقبول=66, ضعيف/يحتاج تحسين=48.',
           },
           studentSatisfaction: {
             type: Type.NUMBER,
             description:
-              'Student satisfaction percentage 0-100. Map qualitative Arabic levels if no exact number is given; if not mentioned at all, infer reasonably close to performanceScore.',
+              'Student satisfaction and interaction quality percentage 0-100 inside lectures/sections. Score strictly from what the speaker said about students (e.g., "ليس كويس مع الطلاب" => 44-52 even if work performance is high). Only infer close to performanceScore if students are not mentioned at all.',
           },
           commitmentScore: {
             type: Type.NUMBER,
-            description: 'Attendance and punctuality commitment score 0-100. Default reasonably from context or performanceScore.',
+            description: 'Attendance, punctuality, and job commitment score 0-100. Default reasonably from work/context.',
           },
           academicQuality: {
             type: Type.NUMBER,
-            description: 'Teaching delivery and academic interaction quality score 0-100. Default reasonably from context or performanceScore.',
+            description: 'Lecture delivery, explanation clarity, and classroom teaching quality score 0-100. Drop independently if speaker notes weakness in lectures/explanation.',
           },
           performanceGrade: {
             type: Type.STRING,
@@ -100,7 +100,7 @@ const EVALUATION_RESPONSE_SCHEMA = {
           },
           notes: {
             type: Type.STRING,
-            description: 'Structured, professional Arabic summary of observations, strengths, or recommendations mentioned by the speaker.',
+            description: 'Structured, professional Arabic summary explicitly stating both strengths (e.g. work performance) and weaknesses (e.g. student interaction in lectures) mentioned by the speaker.',
           },
         },
         required: [
@@ -141,14 +141,24 @@ ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
    - كويس جداً / جيد جداً / شاطر / حلو جداً / أداء عالي / رضا الطلاب عالي => 83 إلى 88 (التقدير: جيد جداً)
    - كويس / جيد / شغال كويس / معقول / رضا الطلاب كويس => 74 إلى 79 (التقدير: جيد)
    - متوسط / عادي / نص نص / مقبول / مش قد كده => 62 إلى 68 (التقدير: مقبول)
-   - وحش / ضعيف / سيئ / مش كويس / مقصّر / الطلاب مش راضيين عنه / بيشتكوا منه => 40 إلى 54 (التقدير: يحتاج تحسين)
+   - وحش / ضعيف / سيئ / مش كويس / ليس كويس / مقصّر / الطلاب مش راضيين عنه / بيشتكوا منه => 42 إلى 52 (التقدير: يحتاج تحسين)
    * إذا ذكر المستخدم رقماً صريحاً (سواء بالأرقام أو منطوقاً مثل «خمسة وتمانين» أو «تمانية من عشرة»)، فالتزم برقمه بدقة.
-   * انتبه جيداً للنفي والتناقض داخل نفس الجملة: مثلاً («شرحه ممتاز بس بيتأخر في المواعيد» أو «أداؤه كويس لكن الطلاب مش راضيين عن سرعة الشرح») — اعكس هذا الفرق بدقة في كل معيار على حدة (مثل academicQuality = 94 و commitmentScore = 52، واحسب performanceScore كمتوسط موزون يعكس الصورة الحقيقية).
+   * قاعدة الفصل الصارم عند التناقض أو الاستدراك (مهم جداً جداً):
+     لا تخلط أبداً بين «الأداء في العمل/الشغل» و«التعامل ورضا الطلاب في المحاضرات»!
+     - مثال 1: إذا قال المتحدث «الدكتور أحمد كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات» (أو «شغله كويس بس وحش مع الطلاب»):
+       • performanceScore = 78 إلى 82 (يعكس كفاءته في الشغل — لا تخفضه بسبب الطلاب!)
+       • commitmentScore = 78 إلى 82 (يعكس التزامه في العمل)
+       • studentSatisfaction = 44 إلى 50 (يحتاج تحسين — يعكس ضعف تعامله مع الطلاب بوضوح!)
+       • academicQuality = 46 إلى 52 (يحتاج تحسين — يعكس ضعفه داخل المحاضرات!)
+       • notes = «الأداء في العمل جيد، ولكن يوجد ضعف واضح في التعامل مع الطلاب وتقديم المحاضرات، ويوصى بالمتابعة والتوجيه.»
+     - مثال 2 (العكس): «المعيدة سارة ممتازة مع الطلاب في السكاشن بس غير ملتزمة في الشغل والمواعيد»:
+       • studentSatisfaction = 94، academicQuality = 92
+       • commitmentScore = 48، performanceScore = 52
 3. إذا ذكر المستخدم تقييماً لواحد أو أكثر من أعضاء هيئة التدريس أو الهيئة المعاونة في جملة واحدة، اجعل action = "create_evaluations" واستخرج كل شخص كتقييم مستقل ودقيق داخل مصفوفة evaluations دون دمج أو فقدان أي شخص.
 4. إذا ذكر المستخدم "النهارده" أو "اليوم" أو لم يذكر تاريخاً، استخدم تاريخ اليوم ${todayDate}. وإذا ذكر "أمس" أو "امبارح" أو "أول امبارح" أو يوم أسبوع سابق، احسب التاريخ الدقيق بصيغة YYYY-MM-DD.
 5. حدد performanceGrade بدقة من هذه القيم فقط: 'ممتاز' (>=90)، 'جيد جداً' (80-89)، 'جيد' (70-79)، 'مقبول' (60-69)، 'يحتاج تحسين' (<60).
 6. صنّف academicCategory بدقة: 'assistant' إذا ذُكر معيد / معيدة / مدرس مساعد / هيئة معاونة / سكشن، و'faculty' إذا ذُكر دكتور / دكتورة / أستاذ / أستاذ مساعد / مدرس / هيئة تدريس / محاضرة.
-7. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى) يؤكد الاسم والتقدير الوصفي الذي تم تسجيله ويطمئن المستخدم أنه تم تحديث الجداول والرسوم البيانية تلقائياً.`;
+7. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى). عند وجود تباين (مثل كويس في الشغل لكن ليس كويس مع الطلاب)، اذكر الجانبين بوضوح في الرد ليطمئن المسؤول أن النظام فصل بين الأداء في العمل ورضا الطلاب في المحاضرات بدقة.`;
 }
 
 async function generateArabicTts(text: string): Promise<string | null> {

@@ -79,6 +79,37 @@ runTest('Parser splits multi-person command into separate evaluations', () => {
   assert.equal(res.evaluations[1].academicCategory, 'assistant');
 });
 
+runTest('Parser separates good work performance from poor student interaction in lectures', () => {
+  const res = parseArabicCommandLocally(
+    'الدكتور أحمد محمود كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات',
+    sampleHistory
+  );
+  assert.equal(res.action, 'create_evaluations');
+  assert.equal(res.evaluations.length, 1);
+  const ev = res.evaluations[0];
+  assert.match(ev.facultyName, /أحمد محمود/);
+  assert.ok(ev.performanceScore >= 75, `Expected good work performance >=75, got ${ev.performanceScore}`);
+  assert.ok(ev.studentSatisfaction <= 55, `Expected low student satisfaction <=55, got ${ev.studentSatisfaction}`);
+  assert.ok(ev.academicQuality <= 55, `Expected low lecture quality <=55, got ${ev.academicQuality}`);
+  assert.match(res.assistantReply, /الأداء في العمل/);
+  assert.match(res.assistantReply, /الطلاب/);
+});
+
+runTest('Parser handles reverse contrast (great with students, poor commitment at work)', () => {
+  const res = parseArabicCommandLocally(
+    'المعيدة سارة إبراهيم ممتازة مع الطلاب في السكاشن بس غير ملتزمة في الشغل والمواعيد',
+    sampleHistory
+  );
+  assert.equal(res.action, 'create_evaluations');
+  assert.equal(res.evaluations.length, 1);
+  const ev = res.evaluations[0];
+  assert.equal(ev.academicCategory, 'assistant');
+  assert.ok(ev.studentSatisfaction >= 90, `Expected high student satisfaction >=90, got ${ev.studentSatisfaction}`);
+  assert.ok(ev.academicQuality >= 90, `Expected high section quality >=90, got ${ev.academicQuality}`);
+  assert.ok(ev.commitmentScore <= 55, `Expected low commitment <=55, got ${ev.commitmentScore}`);
+  assert.ok(ev.performanceScore <= 60, `Expected low work performance <=60, got ${ev.performanceScore}`);
+});
+
 runTest('Parser answers live summary queries without creating phantom records', () => {
   const res = parseArabicCommandLocally('كم عدد التقييمات المسجلة حتى الآن؟', sampleHistory);
   assert.equal(res.action, 'answer_query');

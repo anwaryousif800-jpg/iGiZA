@@ -42,17 +42,17 @@ export function GlassIcon({
 }: GlassIconProps) {
   return (
     <span
-      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden transition-transform duration-200 ease-out hover:-translate-y-0.5 ${SIZE_MAP[size]} ${VARIANT_MAP[variant]} ${className}`}
+      className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden transition-transform duration-150 ease-out hover:-translate-y-0.5 ${SIZE_MAP[size]} ${VARIANT_MAP[variant]} ${className}`}
     >
       {/* Top optical specular glaze */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[52%] bg-gradient-to-b from-white/55 via-white/15 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[50%] bg-gradient-to-b from-white/55 via-white/10 to-transparent"
       />
-      {/* Diagonal glass refraction glint */}
+      {/* Pure gradient corner glint (zero blur filter overhead) */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute -top-4 -right-4 w-8 h-8 rounded-full bg-white/40 blur-md"
+        className="pointer-events-none absolute -top-2 -right-2 w-7 h-7 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.65)_0%,transparent_72%)]"
       />
       <span className="relative z-10 flex items-center justify-center">{children}</span>
     </span>

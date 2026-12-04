@@ -336,14 +336,14 @@ function QualityPortalApp() {
         {/* Mobile Backdrop */}
         {mobileMenuOpen && (
           <div
-            className="fixed inset-0 z-30 bg-[#042F24]/40 backdrop-blur-xs lg:hidden"
+            className="fixed inset-0 z-30 bg-[#042F24]/45 lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           />
         )}
 
-        {/* Floating Royal Emerald Frosted Glass Sidebar Rail */}
+        {/* Floating Royal Emerald Sidebar Rail */}
         <aside
-          className={`fixed lg:sticky top-0 lg:top-4 right-0 z-40 h-screen lg:h-[calc(100vh-2rem)] lg:my-4 lg:mr-4 w-[278px] shrink-0 glass-sidebar-emerald lg:rounded-[26px] text-white flex flex-col justify-between overflow-hidden transition-transform duration-200 lg:translate-x-0 ${
+          className={`fixed lg:sticky top-0 lg:top-4 right-0 z-40 h-screen lg:h-[calc(100vh-2rem)] lg:my-4 lg:mr-4 w-[278px] shrink-0 glass-sidebar-emerald lg:rounded-[26px] text-white flex flex-col justify-between overflow-hidden transition-transform duration-150 ease-out lg:translate-x-0 ${
             mobileMenuOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
           }`}
         >
@@ -409,8 +409,8 @@ function QualityPortalApp() {
             </nav>
           </div>
 
-          {/* Authenticated User Frosted Footer */}
-          <div className="p-4 border-t border-white/14 bg-white/6 backdrop-blur-md">
+          {/* Authenticated User Footer */}
+          <div className="p-4 border-t border-white/14 bg-[#04392B]/90">
             <div className="flex items-center gap-3 mb-3.5">
               {user.photoURL ? (
                 <img
@@ -527,7 +527,7 @@ function QualityPortalApp() {
 
           {/* Toast Feedback Banner */}
           {toast && (
-            <div className="fixed bottom-5 left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#064E3B]/95 backdrop-blur-xl text-white text-xs font-bold shadow-[0_18px_36px_-10px_rgba(4,47,36,0.45)] border border-[#F1D78C]/55">
+            <div className="fixed bottom-5 left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#064E3B] text-white text-xs font-bold shadow-[0_14px_28px_-10px_rgba(4,47,36,0.45)] border border-[#F1D78C]/55">
               <CheckCircle2 className="w-4 h-4 text-[#F3DC9B] shrink-0" />
               <span>{toast}</span>
             </div>
@@ -612,35 +612,39 @@ function QualityPortalApp() {
                   voiceLogs={voiceLogs}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
                 />
-                <PerformanceChartsView
-                  evaluations={evaluations}
-                  loading={dataLoading}
-                  mode="compact"
-                  onOpenFullAnalytics={() => setActiveTab('analytics')}
-                  onGoToVoice={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                  onSeedSamples={handleSeedSamples}
-                />
-                <EvaluationMatrixView
-                  evaluations={evaluations}
-                  loading={dataLoading}
-                  forcedCategory="all"
-                  viewMode={matrixViewMode}
-                  onViewModeChange={setMatrixViewMode}
-                  onAddManual={() => {
-                    setEditingRecord(null);
-                    setModalOpen(true);
-                  }}
-                  onEditRecord={(rec) => {
-                    setEditingRecord(rec);
-                    setModalOpen(true);
-                  }}
-                  onArchiveRecord={handleArchiveRecord}
-                  onDeleteRecord={handleDeleteRecord}
-                  onSeedSamples={handleSeedSamples}
-                  onGoToVoice={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                  onPrintReport={handlePrintReport}
-                  onNotify={showToast}
-                />
+                <div className="perf-section">
+                  <PerformanceChartsView
+                    evaluations={evaluations}
+                    loading={dataLoading}
+                    mode="compact"
+                    onOpenFullAnalytics={() => setActiveTab('analytics')}
+                    onGoToVoice={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                    onSeedSamples={handleSeedSamples}
+                  />
+                </div>
+                <div className="perf-section">
+                  <EvaluationMatrixView
+                    evaluations={evaluations}
+                    loading={dataLoading}
+                    forcedCategory="all"
+                    viewMode={matrixViewMode}
+                    onViewModeChange={setMatrixViewMode}
+                    onAddManual={() => {
+                      setEditingRecord(null);
+                      setModalOpen(true);
+                    }}
+                    onEditRecord={(rec) => {
+                      setEditingRecord(rec);
+                      setModalOpen(true);
+                    }}
+                    onArchiveRecord={handleArchiveRecord}
+                    onDeleteRecord={handleDeleteRecord}
+                    onSeedSamples={handleSeedSamples}
+                    onGoToVoice={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                    onPrintReport={handlePrintReport}
+                    onNotify={showToast}
+                  />
+                </div>
               </div>
             )}
 

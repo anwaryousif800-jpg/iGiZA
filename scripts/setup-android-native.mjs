@@ -52,6 +52,11 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', `${missingPerms.join('\n')}\n\n    <application`);
   }
 
+  // Ensure hardware GPU acceleration is explicitly enabled for smooth 60/120fps WebView scrolling
+  if (!xml.includes('android:hardwareAccelerated')) {
+    xml = xml.replace('<application', '<application\n        android:hardwareAccelerated="true"');
+  }
+
   // Register BootUpdateReceiver & UpdateAlarmReceiver so background checks survive app kill, Doze & reboot
   if (!xml.includes('BootUpdateReceiver')) {
     const receiversXml = `
@@ -550,6 +555,8 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -568,6 +575,17 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Enforce GPU hardware acceleration on the Capacitor WebView for fluid 60/120fps scrolling
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            WebSettings settings = webView.getSettings();
+            if (settings != null) {
+                settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+            }
+        }
 
         // Keep WebView cleanly below the Android status bar & above navigation bar on all Android versions
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);

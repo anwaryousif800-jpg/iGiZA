@@ -228,7 +228,7 @@ export function AuthGate() {
 
         {/* Floating Frosted Glass Institutional Card */}
         <div className="absolute bottom-6 inset-x-6 sm:bottom-8 sm:inset-x-8">
-          <div className="max-w-xl rounded-[24px] p-6 sm:p-8 bg-[#042F24]/56 backdrop-blur-2xl border border-white/25 shadow-[0_18px_40px_-14px_rgba(4,47,36,0.48)] text-white">
+          <div className="max-w-xl rounded-[24px] p-6 sm:p-8 bg-[#042F24]/86 border border-white/22 shadow-[0_14px_32px_-12px_rgba(4,47,36,0.45)] text-white">
             <p className="text-xs font-bold text-[#F3DC9B] mb-2">
               الجودة الشاملة · التحول الرقمي المؤسسي
             </p>

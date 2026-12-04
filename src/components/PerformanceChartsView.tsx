@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   BarChart,
@@ -74,7 +74,7 @@ function GlassChartTooltip({
   return (
     <div
       dir="rtl"
-      className="rounded-2xl bg-white/95 backdrop-blur-xl border border-[#065F46]/15 shadow-[0_14px_34px_-10px_rgba(4,47,36,0.25)] px-4 py-3 text-xs min-w-[170px]"
+      className="rounded-2xl bg-white border border-[#065F46]/15 shadow-[0_12px_26px_-10px_rgba(4,47,36,0.22)] px-4 py-3 text-xs min-w-[170px]"
     >
       {label && <p className="font-extrabold text-[#064E3B] mb-2 border-b border-[#065F46]/10 pb-1.5">{label}</p>}
       <div className="space-y-1.5">
@@ -102,7 +102,7 @@ function GlassChartTooltip({
   );
 }
 
-export function PerformanceChartsView({
+export const PerformanceChartsView = memo(function PerformanceChartsView({
   evaluations,
   loading,
   mode = 'full',
@@ -448,6 +448,7 @@ export function PerformanceChartsView({
                   fill="#065F46"
                   radius={[8, 8, 0, 0]}
                   maxBarSize={26}
+                  isAnimationActive={false}
                 />
                 <Bar
                   dataKey="رضا الطلاب"
@@ -455,6 +456,7 @@ export function PerformanceChartsView({
                   fill="#D4AF4A"
                   radius={[8, 8, 0, 0]}
                   maxBarSize={26}
+                  isAnimationActive={false}
                 />
               </BarChart>
             </ResponsiveContainer>
@@ -490,6 +492,7 @@ export function PerformanceChartsView({
                     paddingAngle={3}
                     stroke="rgba(255,255,255,0.9)"
                     strokeWidth={2}
+                    isAnimationActive={false}
                   >
                     {gradeDistribution.map((entry) => (
                       <Cell key={entry.name} fill={entry.color} />
@@ -592,6 +595,7 @@ export function PerformanceChartsView({
                       stroke="#065F46"
                       strokeWidth={2.5}
                       fill="url(#emeraldAreaFill)"
+                      isAnimationActive={false}
                     />
                     <Area
                       type="monotone"
@@ -600,6 +604,7 @@ export function PerformanceChartsView({
                       stroke="#C69834"
                       strokeWidth={2.5}
                       fill="url(#goldAreaFill)"
+                      isAnimationActive={false}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -643,6 +648,7 @@ export function PerformanceChartsView({
                       strokeWidth={2}
                       fill="#065F46"
                       fillOpacity={0.22}
+                      isAnimationActive={false}
                     />
                     <Radar
                       name="الهيئة المعاونة"
@@ -651,6 +657,7 @@ export function PerformanceChartsView({
                       strokeWidth={2}
                       fill="#D4AF4A"
                       fillOpacity={0.28}
+                      isAnimationActive={false}
                     />
                   </RadarChart>
                 </ResponsiveContainer>
@@ -661,4 +668,4 @@ export function PerformanceChartsView({
       </div>
     </section>
   );
-}
+});
