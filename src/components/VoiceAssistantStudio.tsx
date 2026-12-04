@@ -283,20 +283,28 @@ export function VoiceAssistantStudio({
     try {
       const rec = new SpeechRecCtor();
       rec.lang = 'ar-EG';
-      rec.continuous = true;
+      rec.continuous = false;
       rec.interimResults = true;
       speechTranscriptRef.current = '';
       speechRecRef.current = rec;
 
       rec.onresult = (event) => {
-        let combined = '';
+        let finalPart = '';
+        let interimPart = '';
         for (let i = 0; i < event.results.length; i++) {
-          combined += event.results[i][0]?.transcript ?? '';
-          combined += ' ';
+          const piece = (event.results[i][0]?.transcript ?? '').trim();
+          if (!piece) continue;
+          if (event.results[i].isFinal) {
+            finalPart += (finalPart ? ' ' : '') + piece;
+          } else {
+            interimPart += (interimPart ? ' ' : '') + piece;
+          }
         }
-        const cleaned = combined.trim();
-        speechTranscriptRef.current = cleaned;
-        setTextInput(cleaned);
+        const cleaned = [finalPart, interimPart].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+        if (cleaned) {
+          speechTranscriptRef.current = cleaned;
+          setTextInput(cleaned);
+        }
       };
 
       rec.onerror = (evt) => {

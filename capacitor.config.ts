@@ -9,6 +9,12 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     iosScheme: 'capacitor',
   },
+  plugins: {
+    FirebaseAuthentication: {
+      skipNativeAuth: false,
+      providers: ['google.com'],
+    },
+  },
   android: {
     allowMixedContent: false,
     backgroundColor: '#FFFFFF',

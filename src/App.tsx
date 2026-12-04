@@ -100,27 +100,28 @@ function QualityPortalApp() {
   };
 
   useEffect(() => {
-    if (isNative) {
-      setAuthReady(true);
-      return;
-    }
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser) {
+        // Clear fallback local session badge when real Google Firebase Cloud session is active
+        if (nativeUser) {
+          clearNativeDeviceUser();
+          setNativeUser(null);
+        }
         try {
           await ensureUserProfile(firebaseUser);
         } catch (err) {
           console.error('Profile sync error:', err);
         }
-      } else {
+      } else if (!nativeUser) {
         setEvaluations([]);
         setVoiceLogs([]);
         setDataLoading(false);
       }
     });
     return () => unsub();
-  }, [isNative]);
+  }, [nativeUser]);
 
   // Load persistent local device storage in native APK mode, or Firestore subscriptions on Web
   useEffect(() => {

@@ -15,6 +15,7 @@
     "mobile:ios": "npx cap open ios"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
     "@capacitor/cli": "^9.0.0",
     "@capacitor/core": "^9.0.0",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

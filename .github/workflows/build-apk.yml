@@ -48,7 +48,7 @@ jobs:
           path: ~/.android/debug.keystore
           key: giza-android-signing-keystore-v1
 
-      - name: Ensure consistent Android signing keystore exists
+      - name: Ensure consistent Android signing keystore exists & print SHA-1
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -66,6 +66,13 @@ jobs:
               -validity 10000 \
               -dname "CN=Giza Quality Unit, OU=Quality Assurance, O=Giza Higher Institute, L=Giza, C=EG"
           fi
+          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep -m1 "SHA1:" | awk '{print $2}')
+          echo "Android Signing SHA-1: $SHA1"
+          {
+            echo "### Android Signing Certificate (for Firebase Native Google Sign-In)"
+            echo "- **Package Name:** \`edu.giza.quality.assistant\`"
+            echo "- **SHA-1 Fingerprint:** \`$SHA1\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install dependencies & Capacitor Android
         run: |
@@ -80,10 +87,21 @@ jobs:
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Initialize Android project & sync Capacitor
+      - name: Initialize Android project, inject google-services.json & sync Capacitor
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
+          fi
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            echo "Injected google-services.json from GitHub Secret."
+          elif [ -f "google-services.json" ]; then
+            cp google-services.json android/app/google-services.json
+            echo "Copied google-services.json from repository root."
+          else
+            echo "No google-services.json found yet — building APK with direct on-device sign-in mode."
           fi
           npx cap sync android
 

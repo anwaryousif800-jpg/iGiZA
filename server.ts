@@ -141,13 +141,13 @@ ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
    - كويس / جيد / شغال كويس / معقول / رضا الطلاب كويس => 74 إلى 79 (التقدير: جيد)
    - متوسط / عادي / نص نص / مقبول / مش قد كده => 62 إلى 68 (التقدير: مقبول)
    - وحش / ضعيف / سيئ / مش كويس / مقصّر / الطلاب مش راضيين عنه / بيشتكوا منه => 40 إلى 54 (التقدير: يحتاج تحسين)
-   * إذا ذكر المستخدم رقماً صريحاً، فالتزم برقمه بدقة.
-   * إذا وصف أحد المعايير بشكل مختلف (مثلاً: شرحه كويس بس بيتأخر في المواعيد أو الطلاب مش راضيين)، اعكس هذا الفرق بوضوح في كل درجة (مثل academicQuality = 78 و commitmentScore = 52).
-3. إذا ذكر المستخدم تقييماً لواحد أو أكثر من أعضاء هيئة التدريس أو الهيئة المعاونة، اجعل action = "create_evaluations" واستخرج كل تقييم بدقة داخل مصفوفة evaluations.
-4. إذا ذكر المستخدم "النهارده" أو "اليوم" أو لم يذكر تاريخاً، استخدم تاريخ اليوم ${todayDate}. وإذا ذكر "أمس" أو "امبارح" احسب تاريخ اليوم السابق بصيغة YYYY-MM-DD.
+   * إذا ذكر المستخدم رقماً صريحاً (سواء بالأرقام أو منطوقاً مثل «خمسة وتمانين» أو «تمانية من عشرة»)، فالتزم برقمه بدقة.
+   * انتبه جيداً للنفي والتناقض داخل نفس الجملة: مثلاً («شرحه ممتاز بس بيتأخر في المواعيد» أو «أداؤه كويس لكن الطلاب مش راضيين عن سرعة الشرح») — اعكس هذا الفرق بدقة في كل معيار على حدة (مثل academicQuality = 94 و commitmentScore = 52، واحسب performanceScore كمتوسط موزون يعكس الصورة الحقيقية).
+3. إذا ذكر المستخدم تقييماً لواحد أو أكثر من أعضاء هيئة التدريس أو الهيئة المعاونة في جملة واحدة، اجعل action = "create_evaluations" واستخرج كل شخص كتقييم مستقل ودقيق داخل مصفوفة evaluations دون دمج أو فقدان أي شخص.
+4. إذا ذكر المستخدم "النهارده" أو "اليوم" أو لم يذكر تاريخاً، استخدم تاريخ اليوم ${todayDate}. وإذا ذكر "أمس" أو "امبارح" أو "أول امبارح" أو يوم أسبوع سابق، احسب التاريخ الدقيق بصيغة YYYY-MM-DD.
 5. حدد performanceGrade بدقة من هذه القيم فقط: 'ممتاز' (>=90)، 'جيد جداً' (80-89)، 'جيد' (70-79)، 'مقبول' (60-69)، 'يحتاج تحسين' (<60).
-6. صنّف academicCategory بدقة: 'assistant' إذا ذُكر معيد / معيدة / مدرس مساعد / هيئة معاونة، و'faculty' إذا ذُكر دكتور / دكتورة / أستاذ / أستاذ مساعد / مدرس / هيئة تدريس.
-7. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى) يؤكد التقدير الوصفي الذي تم تسجيله (مثل: ممتاز / جيد جداً / يحتاج تحسين) ويطمئن المستخدم أنه تم تحديث الجداول والرسوم البيانية تلقائياً.`;
+6. صنّف academicCategory بدقة: 'assistant' إذا ذُكر معيد / معيدة / مدرس مساعد / هيئة معاونة / سكشن، و'faculty' إذا ذُكر دكتور / دكتورة / أستاذ / أستاذ مساعد / مدرس / هيئة تدريس / محاضرة.
+7. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى) يؤكد الاسم والتقدير الوصفي الذي تم تسجيله ويطمئن المستخدم أنه تم تحديث الجداول والرسوم البيانية تلقائياً.`;
 }
 
 async function generateArabicTts(text: string): Promise<string | null> {
@@ -265,7 +265,15 @@ function formatAssistantError(error: unknown, fallbackMessage: string): {
   };
 }
 
-async function transcribeArabicAudio(audioBase64: string, mimeType: string): Promise<string> {
+async function transcribeArabicAudio(
+  audioBase64: string,
+  mimeType: string,
+  existingNames: string[] = []
+): Promise<string> {
+  const namesHint =
+    existingNames.length > 0
+      ? ` الأسماء الأكاديمية المتوقعة في السياق: ${existingNames.slice(0, 40).join('، ')}.`
+      : '';
   const audioContents = {
     parts: [
       {
@@ -275,7 +283,7 @@ async function transcribeArabicAudio(audioBase64: string, mimeType: string): Pro
         },
       },
       {
-        text: 'قم بتفريغ هذا التسجيل الصوتي باللغة العربية بدقة تامة كما نطقه المتحدث دون أي إضافات أو شروحات.',
+        text: `قم بتفريغ هذا التسجيل الصوتي باللغة العربية (المصرية أو الفصحى) بدقة شديدة كما نطقه المتحدث دون أي إضافات أو شروحات. السياق: تقييم جودة أعضاء هيئة التدريس والهيئة المعاونة في معهد الجيزة العالي للعلوم الإدارية (أقسام: المحاسبة والمراجعة، إدارة الأعمال، نظم المعلومات الإدارية، الاقتصاد والعلوم السياسية).${namesHint}`,
       },
     ],
   };
@@ -418,8 +426,9 @@ async function startServer() {
         return;
       }
 
-      // Step 1: High-accuracy Arabic audio transcription with retry & fallback
-      const transcript = await transcribeArabicAudio(audioBase64, mimeType);
+      // Step 1: High-accuracy domain-guided Arabic audio transcription with retry & fallback
+      const safeNames = Array.isArray(existingNames) ? existingNames.slice(0, 100) : [];
+      const transcript = await transcribeArabicAudio(audioBase64, mimeType, safeNames);
 
       if (!transcript) {
         res.status(422).json({

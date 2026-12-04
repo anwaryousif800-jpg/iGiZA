@@ -18,13 +18,6 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
   const [evaluatorName, setEvaluatorName] = useState('مسؤول وحدة ضمان الجودة');
 
   const handleGoogleSignIn = async () => {
-    if (isNative) {
-      setError(
-        'تسجيل الدخول المباشر بحساب جوجل داخل تطبيق الهاتف يتطلب ربط ملف google-services.json وبصمة SHA-1 في Firebase Console. يمكنك الدخول مباشرةً الآن باستخدام زر «الدخول المباشر إلى التطبيق» أعلاه مع حفظ تلقائي على الهاتف.'
-      );
-      return;
-    }
-
     setLoading(true);
     setError(null);
     try {
@@ -32,10 +25,27 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'تعذر إتمام تسجيل الدخول عبر حساب جوجل.';
-      if (msg.includes('popup-closed-by-user')) {
+      const lower = msg.toLowerCase();
+      if (lower.includes('popup-closed-by-user') || lower.includes('cancel')) {
         setError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يُرجى المحاولة مرة أخرى.');
+      } else if (
+        isNative &&
+        (lower.includes('native_google_config_missing') ||
+          lower.includes('default firebaseapp') ||
+          lower.includes('developer_error') ||
+          lower.includes('10:') ||
+          lower.includes('google-services') ||
+          lower.includes('no credential'))
+      ) {
+        setError(
+          'لتفعيل دخول جوجل الأصلي داخل الـ APK: انسخ بصمة SHA-1 من GitHub Actions وأضفها في Firebase Console ثم ارفع ملف google-services.json للمستودع. وحتى تفعل ذلك يمكنك الدخول فوراً بالزر الذهبي أعلاه.'
+        );
       } else {
-        setError('تعذر تسجيل الدخول بحساب جوجل حالياً. تأكد من السماح بالنوافذ المنبثقة ثم أعد المحاولة.');
+        setError(
+          isNative
+            ? `تعذر إتمام تسجيل الدخول بحساب جوجل على الهاتف (${msg.slice(0, 90)}). يمكنك استخدام «الدخول المباشر إلى التطبيق» أعلاه الآن.`
+            : 'تعذر تسجيل الدخول بحساب جوجل حالياً. تأكد من السماح بالنوافذ المنبثقة ثم أعد المحاولة.'
+        );
       }
     } finally {
       setLoading(false);
