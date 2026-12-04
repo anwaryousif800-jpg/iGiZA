@@ -1,11 +1,13 @@
 /**
  * Configures the generated Capacitor Android project with:
- * 1. Official microphone, notification (Android 13+), wake-lock, and boot-completed permissions.
- * 2. Native AndroidX WorkManager background update checker (UpdateCheckWorker + BootUpdateReceiver)
- *    that polls GitHub Releases every 15 minutes and posts high-priority lock-screen notifications
- *    even when the app is completely closed or the phone screen is locked.
- * 3. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + default_web_client_id injection).
- * 4. Proper status bar insets (prevents Android 15 edge-to-edge overlap behind clock/battery icons).
+ * 1. Official microphone, notification (Android 13+), wake-lock, boot-completed & battery-exemption permissions.
+ * 2. 3-Layer Native Android Background & Lock-Screen Notification Engine:
+ *    - AlarmManager (setAndAllowWhileIdle every 5 min) -> wakes briefly even in Doze/locked screen & closed app
+ *    - AndroidX WorkManager (expedited OneTimeWorkRequest + 15-min PeriodicWorkRequest safety net)
+ *    - BootUpdateReceiver (re-arms automatically after phone reboot or app update)
+ *    - First-run Battery Optimization Exemption prompt (critical for Xiaomi/HyperOS/Samsung/Oppo)
+ * 3. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + fallback default_web_client_id).
+ * 4. Proper status bar insets (prevents Android 15/16 edge-to-edge overlap behind clock/battery icons).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,6 +41,7 @@ function updateAndroidManifest() {
     'android.permission.RECEIVE_BOOT_COMPLETED',
     'android.permission.WAKE_LOCK',
     'android.permission.VIBRATE',
+    'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   ];
 
   const missingPerms = permissions
@@ -49,9 +52,9 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', `${missingPerms.join('\n')}\n\n    <application`);
   }
 
-  // Register BootUpdateReceiver so background notifications survive device reboots & app updates
+  // Register BootUpdateReceiver & UpdateAlarmReceiver so background checks survive app kill, Doze & reboot
   if (!xml.includes('BootUpdateReceiver')) {
-    const receiverXml = `
+    const receiversXml = `
         <receiver
             android:name=".BootUpdateReceiver"
             android:enabled="true"
@@ -63,12 +66,16 @@ function updateAndroidManifest() {
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".UpdateAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
     </application>`;
-    xml = xml.replace('</application>', receiverXml);
+    xml = xml.replace('</application>', receiversXml);
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');
-  console.log('Updated AndroidManifest.xml with audio, notification & boot-receiver permissions.');
+  console.log('Updated AndroidManifest.xml with audio, notification, alarm & battery-exemption permissions.');
 }
 
 function updateGradleFiles() {
@@ -107,8 +114,6 @@ function updateStringsXml() {
   const webClientId = typeof fbConfig.oAuthClientId === 'string' ? fbConfig.oAuthClientId.trim() : '';
   const hasGoogleServicesJson = fs.existsSync(path.join('android', 'app', 'google-services.json'));
 
-  // Only inject fallback default_web_client_id if google-services.json isn't generating it
-  // (avoids duplicate resource merge error when google-services.json IS present)
   if (!hasGoogleServicesJson && webClientId) {
     let xml = fs.readFileSync(stringsPath, 'utf8');
     if (!xml.includes('default_web_client_id')) {
@@ -140,7 +145,7 @@ function updateStylesXml() {
 function writeNativeBackgroundNotificationClasses() {
   fs.mkdirSync(PACKAGE_DIR, { recursive: true });
 
-  // 1. UpdateCheckWorker.java — Native Android WorkManager worker that runs even when app is closed / screen locked
+  // 1. UpdateCheckWorker.java — Checks GitHub Releases natively in background & posts Lock-Screen High-Priority Notification
   const workerJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -172,7 +177,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public class UpdateCheckWorker extends Worker {
-    public static final String CHANNEL_ID = "giza_quality_updates_high_v1";
+    public static final String CHANNEL_ID = "giza_quality_updates_high_v2";
     private static final String PREFS_NAME = "giza_quality_updater_prefs";
     private static final String KEY_LAST_NOTIFIED_TAG = "last_notified_tag";
     private static final String GITHUB_REPO = "${GITHUB_REPO}";
@@ -192,9 +197,10 @@ public class UpdateCheckWorker extends Worker {
                 "تحديثات تطبيق وحدة الجودة",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("إشعارات فورية عند توفر إصدار جديد لتطبيق وحدة ضمان الجودة حتى عند إغلاق التطبيق أو قفل الشاشة.");
+            channel.setDescription("إشعارات فورية على شاشة القفل وعند إغلاق التطبيق عند توفر إصدار محدث.");
             channel.enableVibration(true);
-            channel.setVibrationPattern(new long[]{0, 300, 200, 300});
+            channel.enableLights(true);
+            channel.setVibrationPattern(new long[]{0, 350, 180, 350});
             channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_PUBLIC);
             channel.setShowBadge(true);
             manager.createNotificationChannel(channel);
@@ -204,9 +210,11 @@ public class UpdateCheckWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
+        Context context = getApplicationContext();
         try {
-            Context context = getApplicationContext();
             ensureNotificationChannel(context);
+            // Always keep the 5-minute Doze-safe alarm chain alive
+            UpdateAlarmReceiver.scheduleNextAlarm(context);
 
             JSONObject release = fetchLatestRelease();
             if (release == null) {
@@ -376,8 +384,8 @@ public class UpdateCheckWorker extends Worker {
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
@@ -389,7 +397,78 @@ public class UpdateCheckWorker extends Worker {
 }
 `;
 
-  // 2. BootUpdateReceiver.java — Schedules periodic WorkManager task + re-arms automatically after phone reboot
+  // 2. UpdateAlarmReceiver.java — Fires every 5 minutes even in Doze mode / locked screen / closed app
+  const alarmReceiverJava = `package ${PACKAGE_NAME};
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+import androidx.annotation.NonNull;
+import androidx.work.Constraints;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.OutOfQuotaPolicy;
+import androidx.work.WorkManager;
+
+public class UpdateAlarmReceiver extends BroadcastReceiver {
+    private static final int ALARM_REQUEST_CODE = 202655;
+    private static final long CHECK_INTERVAL_MS = 5L * 60L * 1000L; // 5 minutes
+    private static final String EXPEDITED_WORK_NAME = "giza_quality_alarm_update_check";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null) return;
+        UpdateCheckWorker.ensureNotificationChannel(context);
+
+        // Immediately schedule the next 5-minute Doze-safe wake check
+        scheduleNextAlarm(context);
+
+        // Dispatch an expedited WorkManager job to check GitHub Releases right now
+        Constraints constraints = new Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build();
+
+        OneTimeWorkRequest expeditedWork = new OneTimeWorkRequest.Builder(UpdateCheckWorker.class)
+            .setConstraints(constraints)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build();
+
+        WorkManager.getInstance(context.getApplicationContext())
+            .enqueueUniqueWork(EXPEDITED_WORK_NAME, ExistingWorkPolicy.REPLACE, expeditedWork);
+    }
+
+    public static void scheduleNextAlarm(@NonNull Context context) {
+        AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return;
+
+        Intent intent = new Intent(context.getApplicationContext(), UpdateAlarmReceiver.class);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent pendingIntent = PendingIntent.getBroadcast(
+            context.getApplicationContext(),
+            ALARM_REQUEST_CODE,
+            intent,
+            flags
+        );
+
+        long triggerAtMillis = System.currentTimeMillis() + CHECK_INTERVAL_MS;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
+        } else {
+            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
+        }
+    }
+}
+`;
+
+  // 3. BootUpdateReceiver.java — Arms both AlarmManager (5 min) + WorkManager (15 min) & survives device reboot
   const receiverJava = `package ${PACKAGE_NAME};
 
 import android.content.BroadcastReceiver;
@@ -402,6 +481,7 @@ import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.OutOfQuotaPolicy;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
@@ -419,11 +499,14 @@ public class BootUpdateReceiver extends BroadcastReceiver {
     }
 
     public static void scheduleBackgroundUpdateWorker(@NonNull Context context, boolean runImmediate) {
+        // 1. Arm Doze-safe 5-minute AlarmManager check (works even when screen is locked & app is closed)
+        UpdateAlarmReceiver.scheduleNextAlarm(context);
+
+        // 2. Arm 15-minute WorkManager PeriodicWorkRequest as OS-managed safety net
         Constraints constraints = new Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build();
 
-        // Android OS runs this reliably every 15 minutes even when the app is closed or phone is locked
         PeriodicWorkRequest periodicRequest = new PeriodicWorkRequest.Builder(
             UpdateCheckWorker.class,
             15,
@@ -442,6 +525,7 @@ public class BootUpdateReceiver extends BroadcastReceiver {
         if (runImmediate) {
             OneTimeWorkRequest immediate = new OneTimeWorkRequest.Builder(UpdateCheckWorker.class)
                 .setConstraints(constraints)
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build();
             workManager.enqueueUniqueWork(
                 IMMEDIATE_WORK_NAME,
@@ -453,13 +537,18 @@ public class BootUpdateReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 3. MainActivity.java — Enables clean status bar insets (Android 10-16), requests POST_NOTIFICATIONS on Android 13+, and arms WorkManager
+  // 4. MainActivity.java — Status bar insets, Android 13+ notification permission, Xiaomi/OEM battery exemption prompt & background scheduler
   const mainActivityJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 
 import androidx.core.app.ActivityCompat;
@@ -473,12 +562,14 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIFICATIONS = 4012;
+    private static final String PREFS_NAME = "giza_quality_updater_prefs";
+    private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Keep WebView cleanly below the Android status bar & above navigation bar on all Android versions (including Android 15/16)
+        // Keep WebView cleanly below the Android status bar & above navigation bar on all Android versions
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
@@ -502,19 +593,52 @@ public class MainActivity extends BridgeActivity {
                     new String[]{Manifest.permission.POST_NOTIFICATIONS},
                     REQ_POST_NOTIFICATIONS
                 );
+            } else {
+                promptBatteryExemptionOnce();
             }
+        } else {
+            promptBatteryExemptionOnce();
         }
 
-        // Schedule native Android background update checks (runs even when app is closed / screen locked)
+        // Schedule native Android background update checks (AlarmManager 5-min + WorkManager 15-min)
         BootUpdateReceiver.scheduleBackgroundUpdateWorker(this, false);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            promptBatteryExemptionOnce();
+        }
+    }
+
+    private void promptBatteryExemptionOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                return;
+            }
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            if (prefs.getBoolean(KEY_ASKED_BATTERY_OPT, false)) {
+                return;
+            }
+            prefs.edit().putBoolean(KEY_ASKED_BATTERY_OPT, true).apply();
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception ignored) {
+            // Some custom ROMs handle battery optimization via Settings only
+        }
     }
 }
 `;
 
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateCheckWorker.java'), workerJava, 'utf8');
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated native Android WorkManager background/lock-screen notification classes.');
+  console.log('Generated 3-layer native Android background/lock-screen notification classes.');
 }
 
 updateAndroidManifest();

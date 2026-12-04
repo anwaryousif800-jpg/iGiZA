@@ -25,6 +25,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Strip temporary chat attachments so they are never bundled into web/APK builds
+          const chatAttachmentsDir = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(chatAttachmentsDir)) {
+            fs.rmSync(chatAttachmentsDir, {recursive: true, force: true});
+          }
         },
       },
     ],

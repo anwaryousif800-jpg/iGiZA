@@ -17,6 +17,7 @@ workflows:
       - name: Build frontend bundle
         script: |
           npm run build
+          rm -rf dist/assets/aistudio
       - name: Add Android platform & sync Capacitor
         script: |
           if [ ! -d "android" ]; then

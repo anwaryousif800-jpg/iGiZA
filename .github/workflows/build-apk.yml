@@ -85,7 +85,9 @@ jobs:
           VITE_APP_VERSION: ${{ steps.version.outputs.name }}
           VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
           VITE_GITHUB_REPO: ${{ github.repository }}
-        run: npm run build
+        run: |
+          npm run build
+          rm -rf dist/assets/aistudio
 
       - name: Initialize Android project, inject google-services.json & sync Capacitor
         env:
