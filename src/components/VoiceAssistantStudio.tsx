@@ -21,6 +21,28 @@ import {
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
+import { parseArabicCommandLocally } from '../lib/onDeviceVoiceParser';
+
+interface BrowserSpeechRecognitionEvent {
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      [altIndex: number]: { transcript: string };
+    };
+  };
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 const VOICE_PRISM_SRC = '/src/assets/images/voice_ai_prism_1796323980633.jpg';
 
@@ -83,12 +105,24 @@ export function VoiceAssistantStudio({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechTranscriptRef = useRef<string>('');
 
   useEffect(() => {
     return () => {
       cleanupAudioCapture();
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
       }
     };
   }, []);
@@ -146,9 +180,29 @@ export function VoiceAssistantStudio({
     }
   };
 
+  const speakWithDeviceTts = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'ar-EG';
+      utterance.rate = 1.0;
+      utterance.onstart = () => setIsPlayingAudio(true);
+      utterance.onend = () => setIsPlayingAudio(false);
+      utterance.onerror = () => setIsPlayingAudio(false);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setIsPlayingAudio(false);
+    }
+  };
+
   const replayTextAloud = async (text: string, cachedBase64?: string | null) => {
     if (cachedBase64) {
       playBase64Wav(cachedBase64);
+      return;
+    }
+    if (isNativeApiMissing()) {
+      speakWithDeviceTts(text);
       return;
     }
     try {
@@ -162,10 +216,10 @@ export function VoiceAssistantStudio({
       if (res.ok && data.audioBase64) {
         playBase64Wav(data.audioBase64);
       } else {
-        setIsPlayingAudio(false);
+        speakWithDeviceTts(text);
       }
     } catch {
-      setIsPlayingAudio(false);
+      speakWithDeviceTts(text);
     }
   };
 
@@ -197,15 +251,115 @@ export function VoiceAssistantStudio({
       audioBase64: data.audioReplyBase64,
     });
 
-    if (autoSpeak && data.audioReplyBase64) {
-      playBase64Wav(data.audioReplyBase64);
+    if (autoSpeak) {
+      if (data.audioReplyBase64) {
+        playBase64Wav(data.audioReplyBase64);
+      } else if (data.assistantReply) {
+        speakWithDeviceTts(data.assistantReply);
+      }
+    }
+  };
+
+  const startOnDeviceArabicSpeech = () => {
+    const SpeechRecCtor = (
+      window as unknown as {
+        SpeechRecognition?: new () => BrowserSpeechRecognition;
+        webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+      }
+    ).SpeechRecognition ||
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).webkitSpeechRecognition;
+
+    if (!SpeechRecCtor) {
+      setError(
+        'ميكروفون المتصفح المدمج غير مفعّل على هذا الجهاز. يمكنك الضغط على أيقونة الميكروفون في لوحة مفاتيح هاتفك داخل خانة الكتابة أدناه وسيتعرف التطبيق على التقييم ويحفظه فوراً.'
+      );
+      return;
+    }
+
+    try {
+      const rec = new SpeechRecCtor();
+      rec.lang = 'ar-EG';
+      rec.continuous = true;
+      rec.interimResults = true;
+      speechTranscriptRef.current = '';
+      speechRecRef.current = rec;
+
+      rec.onresult = (event) => {
+        let combined = '';
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i][0]?.transcript ?? '';
+          combined += ' ';
+        }
+        const cleaned = combined.trim();
+        speechTranscriptRef.current = cleaned;
+        setTextInput(cleaned);
+      };
+
+      rec.onerror = (evt) => {
+        setIsRecording(false);
+        if (timerRef.current) {
+          window.clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        if (evt.error === 'not-allowed') {
+          setError('يرجى السماح بصلاحية الميكروفون للتطبيق من إعدادات الهاتف.');
+        } else if (evt.error !== 'no-speech' && evt.error !== 'aborted') {
+          setError(
+            'تعذر التقاط الصوت مباشرةً. يمكنك الإملاء عبر ميكروفون لوحة مفاتيح الهاتف داخل خانة النص أدناه.'
+          );
+        }
+      };
+
+      rec.onend = async () => {
+        setIsRecording(false);
+        if (timerRef.current) {
+          window.clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        const spoken = speechTranscriptRef.current.trim();
+        speechTranscriptRef.current = '';
+        if (!spoken) return;
+        setProcessing(true);
+        setStatusLabel('جارٍ تحليل التقييم الصوتي وحفظه تلقائياً...');
+        try {
+          const parsed = parseArabicCommandLocally(spoken, evaluations);
+          await handleAssistantPayload(parsed, 'voice');
+          setTextInput('');
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'حدث خطأ أثناء تحليل التقييم.');
+        } finally {
+          setProcessing(false);
+          setStatusLabel('');
+        }
+      };
+
+      rec.start();
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      setAudioLevels(Array.from({ length: 16 }, (_, idx) => 28 + ((idx * 17) % 58)));
+      timerRef.current = window.setInterval(() => {
+        setRecordingSeconds((s) => s + 1);
+        setAudioLevels(Array.from({ length: 16 }, () => 22 + Math.floor(Math.random() * 68)));
+      }, 600);
+    } catch {
+      setError('تعذر تشغيل الميكروفون المباشر. يمكنك الإملاء في خانة الكتابة أدناه.');
     }
   };
 
   const startVoiceRecording = async () => {
     setError(null);
+
+    if (isNativeApiMissing()) {
+      startOnDeviceArabicSpeech();
+      return;
+    }
+
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('المتصفح لا يدعم التسجيل الصوتي المباشر. يمكنك استخدام الإملاء النصي أدناه.');
+      startOnDeviceArabicSpeech();
       return;
     }
 
@@ -242,11 +396,6 @@ export function VoiceAssistantStudio({
         setProcessing(true);
         setStatusLabel('جارٍ تفريغ الصوت وتحليل درجات التقييم عبر الذكاء الاصطناعي...');
         try {
-          if (isNativeApiMissing()) {
-            throw new Error(
-              'المساعد الصوتي في تطبيق الهاتف يحتاج إضافة رابط خادم الذكاء الاصطناعي (api_base_url) عند بناء ملف الـ APK. يمكنك الآن استخدام التقييم اليدوي والرسوم البيانية وتصدير إكسيل والطباعة بشكل كامل.'
-            );
-          }
           const audioBase64 = await blobToBase64(blob);
           const ctx = buildContextPayload();
           const res = await fetch(buildApiUrl('/api/assistant/voice'), {
@@ -315,6 +464,14 @@ export function VoiceAssistantStudio({
   };
 
   const stopVoiceRecording = () => {
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+    }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
@@ -331,9 +488,10 @@ export function VoiceAssistantStudio({
     setStatusLabel('جارٍ تحليل التقييم واستخراج المؤشرات وحفظها تلقائياً...');
     try {
       if (isNativeApiMissing()) {
-        throw new Error(
-          'المساعد الذكي في تطبيق الهاتف يحتاج إضافة رابط خادم الذكاء الاصطناعي (api_base_url) عند بناء ملف الـ APK. يمكنك الآن استخدام زر «تقييم جديد» والرسوم البيانية وتصدير إكسيل والطباعة بشكل كامل.'
-        );
+        const localResult = parseArabicCommandLocally(trimmed, evaluations);
+        await handleAssistantPayload(localResult, 'text');
+        setTextInput('');
+        return;
       }
       const ctx = buildContextPayload();
       const res = await fetch(buildApiUrl('/api/assistant/text'), {
@@ -352,8 +510,16 @@ export function VoiceAssistantStudio({
       await handleAssistantPayload(data as AssistantApiResponse, 'text');
       setTextInput('');
     } catch (err) {
-      setLastFailedCommand(trimmed);
-      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الطلب.');
+      // Automatic fallback to on-device Arabic engine if remote server is unreachable
+      try {
+        const localFallback = parseArabicCommandLocally(trimmed, evaluations);
+        await handleAssistantPayload(localFallback, 'text');
+        setTextInput('');
+        return;
+      } catch {
+        setLastFailedCommand(trimmed);
+        setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة الطلب.');
+      }
     } finally {
       setProcessing(false);
       setStatusLabel('');

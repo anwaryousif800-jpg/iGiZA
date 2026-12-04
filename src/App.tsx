@@ -57,6 +57,7 @@ import { EvaluationMatrixView } from './components/EvaluationMatrixView';
 import { EvaluationFormModal } from './components/EvaluationFormModal';
 import { PrintableReport } from './components/PrintableReport';
 import { PerformanceChartsView } from './components/PerformanceChartsView';
+import { SidebarUpdateCheckButton, UpdateNotifier } from './components/UpdateNotifier';
 
 type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants';
 
@@ -378,7 +379,7 @@ function QualityPortalApp() {
         >
           <div>
             {/* Brand Header */}
-            <div className="px-5 py-5 border-b border-white/14 flex items-center justify-between gap-2">
+            <div className="px-5 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))] pb-5 border-b border-white/14 flex items-center justify-between gap-2">
               <div className="flex items-center gap-3 min-w-0">
                 <InstituteCrest size={44} />
                 <div className="min-w-0">
@@ -458,6 +459,7 @@ function QualityPortalApp() {
                 <p className="text-[11px] text-[#F3DC9B]/90 truncate">{activeSession.email}</p>
               </div>
             </div>
+            <SidebarUpdateCheckButton onNotify={showToast} />
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -472,7 +474,7 @@ function QualityPortalApp() {
         {/* Main Frosted Glass Workspace Viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Clean Frosted White Glass Top Header */}
-          <header className="sticky top-0 z-20 glass-header px-5 sm:px-8 h-17 flex items-center justify-between gap-4">
+          <header className="sticky top-0 z-20 glass-header px-5 sm:px-8 pt-[env(safe-area-inset-top)] min-h-17 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -533,6 +535,9 @@ function QualityPortalApp() {
 
           {/* Main Airy Content Container */}
           <main className="flex-1 p-5 sm:p-8 max-w-[1440px] w-full mx-auto space-y-7">
+            {/* Automatic In-App APK Update Notification Banner */}
+            <UpdateNotifier onNotify={showToast} />
+
             {/* 4-Column Translucent Glass Executive KPI Summary Strip */}
             <section
               aria-label="مؤشرات الأداء الرئيسية"

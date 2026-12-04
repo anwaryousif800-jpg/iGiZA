@@ -1,0 +1,140 @@
+export interface AppUpdateInfo {
+  currentVersion: string;
+  currentVersionCode: number;
+  latestVersion: string;
+  latestVersionCode: number;
+  releaseNotes: string;
+  downloadUrl: string;
+  releasePageUrl: string;
+  publishedAt: string;
+  hasUpdate: boolean;
+}
+
+export const CURRENT_APP_VERSION =
+  (import.meta.env.VITE_APP_VERSION ?? '').trim() || '1.0.0';
+
+export const CURRENT_APP_VERSION_CODE = (() => {
+  const parsed = Number(import.meta.env.VITE_APP_VERSION_CODE ?? '0');
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+})();
+
+export const DEFAULT_GITHUB_REPO =
+  (import.meta.env.VITE_GITHUB_REPO ?? '').trim() || 'anwaryousif800-jpg/GIZA';
+
+const DISMISSED_VERSION_KEY = 'giza_quality_dismissed_update_v1';
+
+function parseVersionCodeFromTag(tag: string): number {
+  // Expected formats: v1.0.12 or 1.0.12 -> extracts trailing build number (12)
+  const parts = tag.replace(/^v/i, '').split('.').map((p) => Number(p));
+  if (parts.length >= 3 && Number.isFinite(parts[2])) {
+    return Math.floor(parts[2]);
+  }
+  const numMatch = tag.match(/(\d+)/g);
+  if (numMatch && numMatch.length > 0) {
+    return Number(numMatch[numMatch.length - 1]) || 0;
+  }
+  return 0;
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
+
+export function isUpdateDismissed(version: string): boolean {
+  try {
+    return window.localStorage.getItem(DISMISSED_VERSION_KEY) === version;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissUpdateVersion(version: string): void {
+  try {
+    window.localStorage.setItem(DISMISSED_VERSION_KEY, version);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function checkForAppUpdate(
+  repo = DEFAULT_GITHUB_REPO
+): Promise<{ update: AppUpdateInfo | null; error?: string }> {
+  if (!repo) {
+    return { update: null };
+  }
+
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+
+    if (res.status === 404) {
+      return {
+        update: null,
+        error:
+          'لم يتم العثور على إصدار منشور عام بعد. تأكد من جعل مستودع التحديثات عاماً (Public) أو نشر أول إصدار.',
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        update: null,
+        error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
+      };
+    }
+
+    const release = (await res.json()) as {
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      html_url?: string;
+      published_at?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+
+    const tag = (release.tag_name || release.name || '').trim();
+    if (!tag) return { update: null };
+
+    const latestVersion = tag.replace(/^v/i, '');
+    const latestVersionCode = parseVersionCodeFromTag(tag);
+    const apkAsset = (release.assets ?? []).find((a) =>
+      (a.name || '').toLowerCase().endsWith('.apk')
+    );
+
+    const downloadUrl = apkAsset?.browser_download_url || release.html_url || '';
+    const releasePageUrl = release.html_url || '';
+
+    const hasNewerCode =
+      CURRENT_APP_VERSION_CODE > 0 && latestVersionCode > CURRENT_APP_VERSION_CODE;
+    const hasNewerSemver = compareSemver(latestVersion, CURRENT_APP_VERSION) > 0;
+    const hasUpdate = Boolean(downloadUrl) && (hasNewerCode || hasNewerSemver);
+
+    return {
+      update: {
+        currentVersion: CURRENT_APP_VERSION,
+        currentVersionCode: CURRENT_APP_VERSION_CODE,
+        latestVersion,
+        latestVersionCode,
+        releaseNotes: (release.body || '').trim(),
+        downloadUrl,
+        releasePageUrl,
+        publishedAt: release.published_at || '',
+        hasUpdate,
+      },
+    };
+  } catch {
+    return {
+      update: null,
+      error: 'تعذر التحقق من التحديثات حالياً. تأكد من الاتصال بالإنترنت.',
+    };
+  }
+}
