@@ -28,11 +28,17 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
       const lower = msg.toLowerCase();
       if (lower.includes('popup-closed-by-user') || lower.includes('cancel') || lower.includes('12501')) {
         setError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يُرجى المحاولة مرة أخرى.');
-      } else if (isNative && (lower.includes('developer_error') || /\b10\b/.test(lower))) {
+      } else if (
+        isNative &&
+        (lower.includes('developer_error') ||
+          lower.includes('developer console') ||
+          lower.includes('28444') ||
+          /\b10\b/.test(lower))
+      ) {
         setError(
-          'بصمة الأمان (SHA-1) لهذا الإصدار غير مسجّلة في Firebase Console بعد. انسخ رمز SHA-1 من ملخص آخر بناء في GitHub Actions وأضفه في Firebase Console ← Project Settings ← Giza Quality Android ← Add fingerprint ← Save، ثم أعد المحاولة فوراً.'
+          'بصمة الأمان (SHA-1) لهذا الإصدار غير مطابقة في Firebase Console. انسخ رمز SHA-1 المطبوع في ملخص آخر بناء على GitHub Actions وأضفه في Firebase Console ← Project Settings ← Giza Quality Android ← Add fingerprint ← Save، ثم أعد المحاولة فوراً.'
         );
-      } else if (isNative && lower.includes('12500')) {
+      } else if (isNative && (lower.includes('12500') || lower.includes('operation-not-allowed'))) {
         setError(
           'تأكد في Firebase Console من تفعيل مزوّد Google في Authentication واختيار Support email في Project Settings، ثم أعد المحاولة.'
         );
@@ -51,9 +57,11 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
         );
       } else {
         console.error('Google Sign-In failed:', msg);
+        const codeMatch = msg.match(/(?:auth\/[a-z-]+|\b\d{1,5}\b)/i);
+        const safeCode = codeMatch ? ` (رمز: ${codeMatch[0]})` : '';
         setError(
           isNative
-            ? 'تعذر إتمام تسجيل الدخول بحساب جوجل على الهاتف حالياً. يمكنك استخدام «الدخول المباشر إلى التطبيق» أعلاه الآن.'
+            ? `تعذر إتمام تسجيل الدخول بحساب جوجل على الهاتف حالياً${safeCode}. يمكنك استخدام «الدخول المباشر إلى التطبيق» أعلاه الآن.`
             : 'تعذر تسجيل الدخول بحساب جوجل حالياً. تأكد من السماح بالنوافذ المنبثقة ثم أعد المحاولة.'
         );
       }

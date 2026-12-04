@@ -114,20 +114,28 @@ export async function signInWithGoogle(): Promise<User> {
   if (Capacitor.isNativePlatform()) {
     let idToken: string | undefined;
     try {
-      // Classic Google Play Services account picker works reliably across all Android devices
-      // (avoids CredentialManager "No credentials available" errors on devices without passkeys)
+      // Use Android Credential Manager first (returns clean GoogleIdTokenCredential without legacy GoogleAuthUtil issues)
       const result = await FirebaseAuthentication.signInWithGoogle({
-        useCredentialManager: false,
+        useCredentialManager: true,
       });
       idToken = result.credential?.idToken;
     } catch (firstErr) {
       const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
-      if (msg.includes('cancel') || msg.includes('12501')) {
+      // Never pop a second account picker if user cancelled or Firebase SHA-1 / console setup failed
+      const shouldSkipFallback =
+        msg.includes('cancel') ||
+        msg.includes('12501') ||
+        msg.includes('28444') ||
+        msg.includes('developer console') ||
+        msg.includes('developer_error') ||
+        /\b10\b/.test(msg) ||
+        msg.includes('12500');
+      if (shouldSkipFallback) {
         throw firstErr;
       }
-      // Fallback to Android Credential Manager
+      // Fallback to classic Google Play Services picker on older Android devices without Credential Manager
       const fallbackResult = await FirebaseAuthentication.signInWithGoogle({
-        useCredentialManager: true,
+        useCredentialManager: false,
       });
       idToken = fallbackResult.credential?.idToken;
     }
