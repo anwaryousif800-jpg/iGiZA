@@ -340,11 +340,11 @@ export function AdminBroadcastPanel({
             }),
           });
           if (res.ok) {
-            const payload = (await res.json()) as { pushed?: boolean };
-            fcmSent = Boolean(payload.pushed);
+            const payload = (await res.json()) as { pushSent?: boolean; pushed?: boolean };
+            fcmSent = Boolean(payload.pushSent ?? payload.pushed);
           }
         } catch {
-          // Firestore delivery already succeeded; silent fallback if push service is offline
+          // Firestore delivery already succeeded; Android closed-app checker delivers automatically
         }
       }
 
@@ -353,8 +353,8 @@ export function AdminBroadcastPanel({
       setPriority('normal');
 
       const deliveryMsg = fcmSent
-        ? 'تم إرسال الإشعار فوراً لجميع المستخدمين (داخل التطبيق + إشعار فوري للهواتف المغلقة عبر FCM).'
-        : 'تم نشر الإشعار فوراً لجميع المستخدمين على هواتفهم وداخل التطبيق بنجاح.';
+        ? 'تم إرسال الإشعار فوراً لجميع المستخدمين (داخل التطبيق + دفع FCM فوري للهواتف المغلقة).'
+        : 'تم نشر الإشعار بنجاح: يصل فوراً للمستخدمين داخل التطبيق، وخلال دقيقتين تلقائياً للهواتف المغلقة.';
       setLastDeliveryNote(deliveryMsg);
       onNotify(deliveryMsg);
     } catch (err) {

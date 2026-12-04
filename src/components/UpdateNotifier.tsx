@@ -165,10 +165,61 @@ interface SidebarUpdateCheckButtonProps {
   onNotify: (msg: string) => void;
 }
 
+interface ClosedAppNativeStatus {
+  notificationsGranted?: boolean;
+  batteryUnrestricted?: boolean;
+  exactAlarmGranted?: boolean;
+  fcmSubscribed?: boolean;
+}
+
+interface NativeBridgeWindow extends Window {
+  GizaNativeNotifications?: {
+    getClosedAppStatus?: () => string;
+    requestClosedAppPermissions?: () => void;
+  };
+}
+
 export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonProps) {
   const [checking, setChecking] = useState(false);
   const [foundUpdate, setFoundUpdate] = useState<AppUpdateInfo | null>(null);
+  const [needsClosedAppSetup, setNeedsClosedAppSetup] = useState(false);
   const isNative = isNativeMobileApp();
+
+  const refreshClosedAppStatus = useCallback(() => {
+    if (!isNative) return;
+    try {
+      const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
+      if (!bridge || typeof bridge.getClosedAppStatus !== 'function') return;
+      const parsed = JSON.parse(bridge.getClosedAppStatus()) as ClosedAppNativeStatus;
+      const missing =
+        parsed.notificationsGranted === false ||
+        parsed.batteryUnrestricted === false ||
+        parsed.exactAlarmGranted === false;
+      setNeedsClosedAppSetup(missing);
+    } catch {
+      // ignore bridge parse errors
+    }
+  }, [isNative]);
+
+  useEffect(() => {
+    refreshClosedAppStatus();
+    if (!isNative) return;
+    const onResume = () => refreshClosedAppStatus();
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [isNative, refreshClosedAppStatus]);
+
+  const handleEnableClosedApp = () => {
+    const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
+    if (bridge && typeof bridge.requestClosedAppPermissions === 'function') {
+      bridge.requestClosedAppPermissions();
+      onNotify('اختر «السماح / غير مقيّد» لضمان وصول الإشعارات حتى والتطبيق مقفول.');
+    }
+  };
 
   const handleCheck = async () => {
     setChecking(true);
@@ -207,6 +258,17 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
           <span className="font-tabular">رقم البناء #{CURRENT_APP_VERSION_CODE}</span>
         )}
       </div>
+
+      {isNative && needsClosedAppSetup && (
+        <button
+          type="button"
+          onClick={handleEnableClosedApp}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FEF3C7]/18 hover:bg-[#FEF3C7]/28 border border-[#F1D78C]/45 text-[#F3DC9B] text-[11px] font-extrabold transition-colors cursor-pointer"
+        >
+          <BellRing className="w-3.5 h-3.5 shrink-0" />
+          <span>تفعيل الإشعارات والتطبيق مقفول</span>
+        </button>
+      )}
 
       {foundUpdate ? (
         <a

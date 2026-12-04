@@ -911,7 +911,7 @@ async function startServer() {
       }
 
       const result = await sendAdminBroadcastFcmPush(cleanTitle, cleanBody, cleanPriority, cleanId);
-      res.json({ ok: true, ...result });
+      res.json({ ok: true, pushed: result.pushSent, ...result });
     } catch (error) {
       logEvent('error', {
         requestId: res.locals.requestId,

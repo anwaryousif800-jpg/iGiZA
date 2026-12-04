@@ -74,6 +74,7 @@ const LAST_NOTIFIED_ANNOUNCEMENT_KEY = 'giza_last_notified_announcement_v1';
 interface GizaNativeBridgeWindow extends Window {
   GizaNativeNotifications?: {
     notifyAdminMessage?: (id: string, title: string, body: string) => void;
+    syncAuthAndSeen?: (idToken: string, seenIdsJson: string) => void;
   };
 }
 
@@ -231,6 +232,20 @@ function QualityPortalApp() {
           }
         }
         announcementsInitializedRef.current = true;
+
+        // Sync fresh Firebase ID token + seen announcement IDs into native Android closed-app checker
+        const nativeBridge = (window as GizaNativeBridgeWindow).GizaNativeNotifications;
+        if (nativeBridge && typeof nativeBridge.syncAuthAndSeen === 'function') {
+          const allIdsJson = JSON.stringify(items.map((item) => item.id));
+          void user
+            .getIdToken()
+            .then((token) => {
+              nativeBridge.syncAuthAndSeen?.(token, allIdsJson);
+            })
+            .catch(() => {
+              nativeBridge.syncAuthAndSeen?.('', allIdsJson);
+            });
+        }
       },
       (err) => {
         console.error('Announcements subscription error:', err);

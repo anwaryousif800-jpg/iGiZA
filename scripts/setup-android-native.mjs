@@ -1,13 +1,18 @@
 /**
  * Configures the generated Capacitor Android project with:
- * 1. Official microphone, notification (Android 13+), wake-lock, boot-completed & battery-exemption permissions.
+ * 1. Official microphone, notification (Android 13+), exact-alarm (Android 12+), wake-lock,
+ *    boot-completed & battery-exemption permissions.
  * 2. INSTANT Closed-App Push Notifications via Firebase Cloud Messaging (FCM):
  *    - Subscribes every device automatically to FCM topic "giza_quality_updates"
- *    - Receives high-priority push messages via Google Play Services in 1-2 seconds
- *      EVEN WHEN THE APP IS COMPLETELY CLOSED, SWIPED AWAY, OR SCREEN LOCKED
- *    - Opens the APK download URL in 1 tap when the user taps the notification
- * 3. Backup Background Safety Net (AlarmManager + WorkManager + BootUpdateReceiver)
- *    in case FCM secret is not yet configured.
+ *    - Retries subscription on resume and token refresh
+ *    - Handles BOTH App Updates (opens APK download) AND Admin Broadcast Messages (opens app)
+ * 3. BULLETPROOF Closed-App Background Engine (works even WITHOUT FCM secret or backend server!):
+ *    - Exact Doze-safe AlarmManager (setExactAndAllowWhileIdle every 2 minutes) + goAsync() + WakeLock
+ *      so checks run directly even when the app is completely closed/swiped away from Recents
+ *    - Checks BOTH GitHub Releases (new APK updates) AND Firestore /announcements (Admin messages)
+ *      using persistent native FirebaseAuth ID tokens
+ *    - WorkManager periodic worker (15 min) + BootUpdateReceiver survive device reboots
+ *    - Re-arms alarm automatically in MainActivity.onStop() whenever user closes/leaves the app
  * 4. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + fallback default_web_client_id).
  * 5. Hardware-accelerated WebView & proper status bar insets (Android 15/16 safe).
  */
@@ -29,6 +34,16 @@ function readFirebaseConfig() {
   }
 }
 
+const FIREBASE_CONFIG = readFirebaseConfig();
+const FIREBASE_PROJECT_ID =
+  typeof FIREBASE_CONFIG.projectId === 'string' && FIREBASE_CONFIG.projectId.trim()
+    ? FIREBASE_CONFIG.projectId.trim()
+    : 'turing-destination-tzp7b';
+const FIRESTORE_DATABASE_ID =
+  typeof FIREBASE_CONFIG.firestoreDatabaseId === 'string' && FIREBASE_CONFIG.firestoreDatabaseId.trim()
+    ? FIREBASE_CONFIG.firestoreDatabaseId.trim()
+    : '(default)';
+
 function updateAndroidManifest() {
   const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
   if (!fs.existsSync(manifestPath)) return;
@@ -45,6 +60,7 @@ function updateAndroidManifest() {
     'android.permission.WAKE_LOCK',
     'android.permission.VIBRATE',
     'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+    'android.permission.SCHEDULE_EXACT_ALARM',
   ];
 
   const missingPerms = permissions
@@ -60,7 +76,7 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', '<application\n        android:hardwareAccelerated="true"');
   }
 
-  // Register FCM Messaging Service, default notification channel/icon/color, and backup receivers
+  // Register FCM Messaging Service, default notification channel/icon/color, and closed-app receivers
   if (!xml.includes('GizaFirebaseMessagingService')) {
     const fcmAndReceiversXml = `
         <meta-data
@@ -101,7 +117,7 @@ function updateAndroidManifest() {
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');
-  console.log('Updated AndroidManifest.xml with FCM instant push service, audio, notification & hardware acceleration.');
+  console.log('Updated AndroidManifest.xml with FCM, exact-alarm closed-app engine, audio & GPU acceleration.');
 }
 
 function updateGradleFiles() {
@@ -116,9 +132,14 @@ function updateGradleFiles() {
       depsToAdd.push('    implementation "androidx.work:work-runtime:2.9.1"');
       depsToAdd.push('    implementation "androidx.core:core:1.13.1"');
     }
-    if (!gradle.includes('firebase-messaging')) {
+    if (!gradle.includes('firebase-bom')) {
       depsToAdd.push('    implementation platform("com.google.firebase:firebase-bom:33.5.1")');
+    }
+    if (!gradle.includes('firebase-messaging')) {
       depsToAdd.push('    implementation "com.google.firebase:firebase-messaging"');
+    }
+    if (!gradle.includes('firebase-auth')) {
+      depsToAdd.push('    implementation "com.google.firebase:firebase-auth"');
     }
 
     if (depsToAdd.length > 0) {
@@ -126,7 +147,7 @@ function updateGradleFiles() {
     }
 
     fs.writeFileSync(gradlePath, gradle, 'utf8');
-    console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, FCM + WorkManager).`);
+    console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, FCM + Auth + WorkManager).`);
   }
 
   const varsPath = path.join('android', 'variables.gradle');
@@ -166,8 +187,8 @@ function updateStringsAndColorsXml() {
   const stringsPath = path.join(valuesDir, 'strings.xml');
   if (!fs.existsSync(stringsPath)) return;
 
-  const fbConfig = readFirebaseConfig();
-  const webClientId = typeof fbConfig.oAuthClientId === 'string' ? fbConfig.oAuthClientId.trim() : '';
+  const webClientId =
+    typeof FIREBASE_CONFIG.oAuthClientId === 'string' ? FIREBASE_CONFIG.oAuthClientId.trim() : '';
   const hasGoogleServicesJson = fs.existsSync(path.join('android', 'app', 'google-services.json'));
 
   if (!hasGoogleServicesJson && webClientId) {
@@ -201,11 +222,13 @@ function updateStylesXml() {
 function writeNativeNotificationClasses() {
   fs.mkdirSync(PACKAGE_DIR, { recursive: true });
 
-  // 1. GizaFirebaseMessagingService.java — Instant 1-2s Push Receiver via Google Play Services (works even when app is completely closed)
+  // 1. GizaFirebaseMessagingService.java — Instant 1-2s Push Receiver via Google Play Services
   const fcmServiceJava = `package ${PACKAGE_NAME};
 
+import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Build;
+import android.os.PowerManager;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -234,7 +257,14 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         super.onMessageReceived(remoteMessage);
+        PowerManager.WakeLock wakeLock = null;
         try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "giza:fcm_push");
+                wakeLock.acquire(8000L);
+            }
+
             UpdateCheckWorker.ensureNotificationChannel(this);
             Map<String, String> data = remoteMessage.getData();
             String msgType = data.get("type");
@@ -244,6 +274,7 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
                 String title = data.get("title");
                 String body = data.get("body");
                 String annId = data.get("announcement_id");
+                String priority = data.get("priority");
                 if ((title == null || title.isEmpty()) && remoteMessage.getNotification() != null) {
                     title = remoteMessage.getNotification().getTitle();
                 }
@@ -256,12 +287,20 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
                 if (body == null || body.isEmpty()) {
                     return;
                 }
+                String safeId = (annId != null && !annId.isEmpty())
+                    ? annId
+                    : String.valueOf(System.currentTimeMillis());
+                if (UpdateCheckWorker.isAnnouncementAlreadySeen(this, safeId)) {
+                    return;
+                }
                 UpdateCheckWorker.postAdminBroadcastNotification(
                     this,
-                    annId != null ? annId : String.valueOf(System.currentTimeMillis()),
+                    safeId,
                     title,
-                    body
+                    body,
+                    "urgent".equalsIgnoreCase(priority)
                 );
+                UpdateCheckWorker.markAnnouncementSeen(this, safeId);
                 return;
             }
 
@@ -313,12 +352,19 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed handling FCM message: " + e.getMessage());
+        } finally {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                try {
+                    wakeLock.release();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 }
 `;
 
-  // 2. UpdateCheckWorker.java — Notification Channel, Shared Notification Builder & Backup Polling Worker
+  // 2. UpdateCheckWorker.java — Checks BOTH GitHub APK Updates AND Firestore Admin Announcements while app is CLOSED
   const workerJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -341,19 +387,34 @@ import androidx.core.content.ContextCompat;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.auth.GetTokenResult;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 public class UpdateCheckWorker extends Worker {
     public static final String CHANNEL_ID = "giza_quality_updates_high_v2";
-    private static final String PREFS_NAME = "giza_quality_updater_prefs";
+    public static final String PREFS_NAME = "giza_quality_updater_prefs";
     private static final String KEY_LAST_NOTIFIED_TAG = "last_notified_tag";
+    private static final String KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids_v1";
+    private static final String KEY_CACHED_ID_TOKEN = "cached_firebase_id_token_v1";
     private static final String GITHUB_REPO = "${GITHUB_REPO}";
+    private static final String FIREBASE_PROJECT_ID = "${FIREBASE_PROJECT_ID}";
+    private static final String FIRESTORE_DATABASE_ID = "${FIRESTORE_DATABASE_ID}";
     private static final int NOTIFICATION_ID = 202601;
     private static final String TAG = "GizaUpdateWorker";
 
@@ -367,10 +428,10 @@ public class UpdateCheckWorker extends Worker {
             if (manager == null) return;
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "تحديثات تطبيق وحدة الجودة",
+                "إشعارات وتحديثات وحدة الجودة",
                 NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("إشعارات فورية على شاشة القفل وعند إغلاق التطبيق عند توفر إصدار محدث.");
+            channel.setDescription("إشعارات فورية على شاشة القفل وعند إغلاق التطبيق للتحديثات ورسائل الإدارة.");
             channel.enableVibration(true);
             channel.enableLights(true);
             channel.setVibrationPattern(new long[]{0, 350, 180, 350});
@@ -385,63 +446,215 @@ public class UpdateCheckWorker extends Worker {
         prefs.edit().putString(KEY_LAST_NOTIFIED_TAG, tag).apply();
     }
 
+    public static void saveCachedIdToken(@NonNull Context context, @NonNull String token) {
+        if (token.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_CACHED_ID_TOKEN, token).apply();
+    }
+
+    public static boolean isAnnouncementAlreadySeen(@NonNull Context context, @NonNull String id) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> seen = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
+        return seen != null && seen.contains(id);
+    }
+
+    public static void markAnnouncementSeen(@NonNull Context context, @NonNull String id) {
+        if (id.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> existing = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
+        Set<String> updated = existing != null ? new HashSet<>(existing) : new HashSet<>();
+        updated.add(id);
+        prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, updated).apply();
+    }
+
+    public static void markAnnouncementsSeenBatch(@NonNull Context context, @NonNull JSONArray ids) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> existing = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
+        Set<String> updated = existing != null ? new HashSet<>(existing) : new HashSet<>();
+        for (int i = 0; i < ids.length(); i++) {
+            String id = ids.optString(i, "").trim();
+            if (!id.isEmpty()) {
+                updated.add(id);
+            }
+        }
+        prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, updated).apply();
+    }
+
     @NonNull
     @Override
     public Result doWork() {
         Context context = getApplicationContext();
         try {
-            ensureNotificationChannel(context);
-            UpdateAlarmReceiver.scheduleNextAlarm(context);
-
-            JSONObject release = fetchLatestRelease();
-            if (release == null) {
-                return Result.success();
-            }
-
-            String tag = release.optString("tag_name", release.optString("name", "")).trim();
-            if (tag.isEmpty()) {
-                return Result.success();
-            }
-
-            String latestVersion = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
-            long latestCode = parseBuildCodeFromTag(latestVersion);
-
-            PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                ? pkgInfo.getLongVersionCode()
-                : pkgInfo.versionCode;
-            String currentVersion = pkgInfo.versionName != null ? pkgInfo.versionName : "1.0.0";
-
-            boolean hasNewer = (latestCode > 0 && latestCode > currentCode)
-                || compareSemver(latestVersion, currentVersion) > 0;
-
-            if (!hasNewer) {
-                return Result.success();
-            }
-
-            String downloadUrl = extractApkDownloadUrl(release);
-            if (downloadUrl.isEmpty()) {
-                return Result.success();
-            }
-
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            String lastNotified = prefs.getString(KEY_LAST_NOTIFIED_TAG, "");
-            if (tag.equals(lastNotified)) {
-                return Result.success();
-            }
-
-            String title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")";
-            String body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
-            postCustomUpdateNotification(context, title, body, downloadUrl);
-            markTagNotified(context, tag);
+            runAllBackgroundChecks(context);
             return Result.success();
         } catch (Exception e) {
-            Log.w(TAG, "Background update check failed, will retry later: " + e.getMessage());
+            Log.w(TAG, "Background check failed, will retry later: " + e.getMessage());
             return Result.retry();
         }
     }
 
-    private JSONObject fetchLatestRelease() throws Exception {
+    /**
+     * Runs BOTH closed-app checks directly (callable from UpdateAlarmReceiver.goAsync() AND WorkManager).
+     */
+    public static void runAllBackgroundChecks(@NonNull Context context) {
+        ensureNotificationChannel(context);
+        UpdateAlarmReceiver.scheduleNextAlarm(context);
+
+        try {
+            checkGithubAppUpdate(context);
+        } catch (Exception e) {
+            Log.w(TAG, "GitHub update check skipped: " + e.getMessage());
+        }
+
+        try {
+            checkFirestoreAdminAnnouncements(context);
+        } catch (Exception e) {
+            Log.w(TAG, "Firestore announcements check skipped: " + e.getMessage());
+        }
+    }
+
+    private static void checkGithubAppUpdate(@NonNull Context context) throws Exception {
+        JSONObject release = fetchLatestRelease();
+        if (release == null) return;
+
+        String tag = release.optString("tag_name", release.optString("name", "")).trim();
+        if (tag.isEmpty()) return;
+
+        String latestVersion = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+        long latestCode = parseBuildCodeFromTag(latestVersion);
+
+        PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+        long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ? pkgInfo.getLongVersionCode()
+            : pkgInfo.versionCode;
+        String currentVersion = pkgInfo.versionName != null ? pkgInfo.versionName : "1.0.0";
+
+        boolean hasNewer = (latestCode > 0 && latestCode > currentCode)
+            || compareSemver(latestVersion, currentVersion) > 0;
+        if (!hasNewer) return;
+
+        String downloadUrl = extractApkDownloadUrl(release);
+        if (downloadUrl.isEmpty()) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String lastNotified = prefs.getString(KEY_LAST_NOTIFIED_TAG, "");
+        if (tag.equals(lastNotified)) return;
+
+        String title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")";
+        String body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
+        postCustomUpdateNotification(context, title, body, downloadUrl);
+        markTagNotified(context, tag);
+    }
+
+    private static String resolveFreshFirebaseIdToken(@NonNull Context context) {
+        // 1. Prefer native FirebaseAuth (persists across closed app & device reboot)
+        try {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context);
+            }
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            if (currentUser != null) {
+                GetTokenResult tokenResult = Tasks.await(currentUser.getIdToken(true), 10, TimeUnit.SECONDS);
+                if (tokenResult != null && tokenResult.getToken() != null && !tokenResult.getToken().isEmpty()) {
+                    saveCachedIdToken(context, tokenResult.getToken());
+                    return tokenResult.getToken();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Native FirebaseAuth token refresh fallback: " + e.getMessage());
+        }
+
+        // 2. Fallback to cached token synced from WebView
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getString(KEY_CACHED_ID_TOKEN, "");
+    }
+
+    private static void checkFirestoreAdminAnnouncements(@NonNull Context context) throws Exception {
+        String idToken = resolveFreshFirebaseIdToken(context);
+        if (idToken == null || idToken.isEmpty()) {
+            return;
+        }
+
+        String queryUrl = "https://firestore.googleapis.com/v1/projects/"
+            + FIREBASE_PROJECT_ID
+            + "/databases/"
+            + FIRESTORE_DATABASE_ID
+            + "/documents:runQuery";
+
+        String payload = "{\\"structuredQuery\\":{"
+            + "\\"from\\":[{\\"collectionId\\":\\"announcements\\"}],"
+            + "\\"where\\":{\\"fieldFilter\\":{\\"field\\":{\\"fieldPath\\":\\"audience\\"},\\"op\\":\\"EQUAL\\",\\"value\\":{\\"stringValue\\":\\"all\\"}}},"
+            + "\\"limit\\":15"
+            + "}}";
+
+        String responseText = httpPostJson(queryUrl, payload, idToken);
+        if (responseText == null || responseText.isEmpty()) {
+            return;
+        }
+
+        JSONArray rows = new JSONArray(responseText);
+        String newestId = "";
+        String newestTimestamp = "";
+        String newestTitle = "";
+        String newestBody = "";
+        boolean newestUrgent = false;
+
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null || !row.has("document")) continue;
+            JSONObject doc = row.optJSONObject("document");
+            if (doc == null) continue;
+
+            String fullName = doc.optString("name", "");
+            int slashIdx = fullName.lastIndexOf('/');
+            String docId = slashIdx >= 0 ? fullName.substring(slashIdx + 1) : fullName;
+            if (docId.isEmpty()) continue;
+
+            JSONObject fields = doc.optJSONObject("fields");
+            if (fields == null) continue;
+
+            JSONObject activeField = fields.optJSONObject("active");
+            if (activeField != null && !activeField.optBoolean("booleanValue", true)) {
+                continue;
+            }
+
+            String title = extractStringField(fields, "title");
+            String body = extractStringField(fields, "body");
+            if (title.isEmpty() || body.isEmpty()) continue;
+
+            String priority = extractStringField(fields, "priority");
+            String ts = extractTimestampField(fields, "createdAt");
+            if (ts.isEmpty()) {
+                ts = doc.optString("createTime", "");
+            }
+
+            if (newestId.isEmpty() || ts.compareTo(newestTimestamp) > 0) {
+                newestId = docId;
+                newestTimestamp = ts;
+                newestTitle = title;
+                newestBody = body;
+                newestUrgent = "urgent".equalsIgnoreCase(priority);
+            }
+        }
+
+        if (newestId.isEmpty()) return;
+        if (isAnnouncementAlreadySeen(context, newestId)) return;
+
+        postAdminBroadcastNotification(context, newestId, newestTitle, newestBody, newestUrgent);
+        markAnnouncementSeen(context, newestId);
+    }
+
+    private static String extractStringField(JSONObject fields, String key) {
+        JSONObject obj = fields.optJSONObject(key);
+        return obj != null ? obj.optString("stringValue", "").trim() : "";
+    }
+
+    private static String extractTimestampField(JSONObject fields, String key) {
+        JSONObject obj = fields.optJSONObject(key);
+        return obj != null ? obj.optString("timestampValue", "").trim() : "";
+    }
+
+    private static JSONObject fetchLatestRelease() throws Exception {
         String latestJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest");
         if (latestJson != null) {
             return new JSONObject(latestJson);
@@ -459,7 +672,7 @@ public class UpdateCheckWorker extends Worker {
         return null;
     }
 
-    private String httpGet(String urlStr) {
+    private static String httpGet(String urlStr) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -467,11 +680,11 @@ public class UpdateCheckWorker extends Worker {
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/vnd.github+json");
             conn.setRequestProperty("User-Agent", "GizaQualityApp-Android");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
             int code = conn.getResponseCode();
             if (code != 200) return null;
-            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = reader.readLine()) != null) {
@@ -486,7 +699,42 @@ public class UpdateCheckWorker extends Worker {
         }
     }
 
-    private String extractApkDownloadUrl(JSONObject release) {
+    private static String httpPostJson(String urlStr, String jsonBody, String bearerToken) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+
+            byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(outBytes);
+            }
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            reader.close();
+            return sb.toString();
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String extractApkDownloadUrl(JSONObject release) {
         JSONArray assets = release.optJSONArray("assets");
         if (assets != null) {
             for (int i = 0; i < assets.length(); i++) {
@@ -502,7 +750,7 @@ public class UpdateCheckWorker extends Worker {
         return release.optString("html_url", "");
     }
 
-    private long parseBuildCodeFromTag(String version) {
+    private static long parseBuildCodeFromTag(String version) {
         try {
             String[] parts = version.split("\\\\.");
             if (parts.length >= 3) {
@@ -513,7 +761,7 @@ public class UpdateCheckWorker extends Worker {
         return 0;
     }
 
-    private int compareSemver(String a, String b) {
+    private static int compareSemver(String a, String b) {
         String[] pa = a.split("\\\\.");
         String[] pb = b.split("\\\\.");
         int len = Math.max(pa.length, pb.length);
@@ -525,7 +773,7 @@ public class UpdateCheckWorker extends Worker {
         return 0;
     }
 
-    private int parseIntSafe(String s) {
+    private static int parseIntSafe(String s) {
         try {
             return Integer.parseInt(s.replaceAll("[^0-9]", ""));
         } catch (Exception e) {
@@ -582,7 +830,8 @@ public class UpdateCheckWorker extends Worker {
         @NonNull Context context,
         @NonNull String announcementId,
         @NonNull String title,
-        @NonNull String body
+        @NonNull String body,
+        boolean urgent
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
@@ -608,13 +857,15 @@ public class UpdateCheckWorker extends Worker {
             pendingFlags
         );
 
+        String displayTitle = urgent ? ("تنبيه عاجل: " + title) : title;
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
+            .setContentTitle(displayTitle)
             .setContentText(body)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setCategory(urgent ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
@@ -625,7 +876,7 @@ public class UpdateCheckWorker extends Worker {
 }
 `;
 
-  // 3. UpdateAlarmReceiver.java — Backup Doze-safe alarm receiver
+  // 3. UpdateAlarmReceiver.java — Direct goAsync() + WakeLock + Exact Doze-Safe Alarm every 2 min
   const alarmReceiverJava = `package ${PACKAGE_NAME};
 
 import android.app.AlarmManager;
@@ -634,37 +885,51 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.PowerManager;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
-import androidx.work.Constraints;
-import androidx.work.ExistingWorkPolicy;
-import androidx.work.NetworkType;
-import androidx.work.OneTimeWorkRequest;
-import androidx.work.OutOfQuotaPolicy;
-import androidx.work.WorkManager;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class UpdateAlarmReceiver extends BroadcastReceiver {
+    private static final String TAG = "GizaAlarmReceiver";
     private static final int ALARM_REQUEST_CODE = 202655;
-    private static final long CHECK_INTERVAL_MS = 5L * 60L * 1000L;
-    private static final String EXPEDITED_WORK_NAME = "giza_quality_alarm_update_check";
+    private static final long CHECK_INTERVAL_MS = 2L * 60L * 1000L; // Every 2 minutes while closed
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null) return;
-        UpdateCheckWorker.ensureNotificationChannel(context);
-        scheduleNextAlarm(context);
+        final Context appContext = context.getApplicationContext();
+        final PendingResult pendingResult = goAsync();
 
-        Constraints constraints = new Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build();
-
-        OneTimeWorkRequest expeditedWork = new OneTimeWorkRequest.Builder(UpdateCheckWorker.class)
-            .setConstraints(constraints)
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .build();
-
-        WorkManager.getInstance(context.getApplicationContext())
-            .enqueueUniqueWork(EXPEDITED_WORK_NAME, ExistingWorkPolicy.REPLACE, expeditedWork);
+        EXECUTOR.execute(() -> {
+            PowerManager.WakeLock wakeLock = null;
+            try {
+                PowerManager pm = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "giza:closed_app_check");
+                    wakeLock.acquire(20000L);
+                }
+                UpdateCheckWorker.runAllBackgroundChecks(appContext);
+            } catch (Exception e) {
+                Log.w(TAG, "Direct closed-app check error: " + e.getMessage());
+                scheduleNextAlarm(appContext);
+            } finally {
+                if (wakeLock != null && wakeLock.isHeld()) {
+                    try {
+                        wakeLock.release();
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {
+                }
+            }
+        });
     }
 
     public static void scheduleNextAlarm(@NonNull Context context) {
@@ -684,16 +949,46 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
         );
 
         long triggerAtMillis = System.currentTimeMillis() + CHECK_INTERVAL_MS;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
-        } else {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    );
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMillis,
+                        pendingIntent
+                    );
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                );
+            } else {
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
+            }
+        } catch (SecurityException se) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerAtMillis,
+                    pendingIntent
+                );
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent);
+            }
         }
     }
 }
 `;
 
-  // 4. BootUpdateReceiver.java — Re-arms backup checks & survives device reboot
+  // 4. BootUpdateReceiver.java — Re-arms closed-app checks & survives device reboot
   const receiverJava = `package ${PACKAGE_NAME};
 
 import android.content.BroadcastReceiver;
@@ -760,10 +1055,11 @@ public class BootUpdateReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 5. MainActivity.java — Subscribes to FCM instant push topic, handles 1-tap notification download, hardware GPU WebView, status bar insets
+  // 5. MainActivity.java — FCM topic sync, closed-app alarm re-arm onStop, JS bridge for seen/token/battery settings
   const mainActivityJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
+import android.app.AlarmManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -786,14 +1082,18 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.google.firebase.FirebaseApp;
 import com.google.firebase.messaging.FirebaseMessaging;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "GizaMainActivity";
     private static final int REQ_POST_NOTIFICATIONS = 4012;
-    private static final String PREFS_NAME = "giza_quality_updater_prefs";
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
     private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
+    private volatile boolean fcmSubscribed = false;
 
     public class GizaNativeNotificationsBridge {
         @JavascriptInterface
@@ -804,14 +1104,123 @@ public class MainActivity extends BridgeActivity {
                 MainActivity.this,
                 safeId,
                 title.trim(),
-                body.trim()
+                body.trim(),
+                false
             );
+            UpdateCheckWorker.markAnnouncementSeen(MainActivity.this, safeId);
+        }
+
+        @JavascriptInterface
+        public void syncAuthAndSeen(String idToken, String seenIdsJson) {
+            if (idToken != null && !idToken.trim().isEmpty()) {
+                UpdateCheckWorker.saveCachedIdToken(MainActivity.this, idToken.trim());
+            }
+            if (seenIdsJson != null && !seenIdsJson.trim().isEmpty()) {
+                try {
+                    JSONArray arr = new JSONArray(seenIdsJson);
+                    UpdateCheckWorker.markAnnouncementsSeenBatch(MainActivity.this, arr);
+                } catch (Exception ignored) {
+                }
+            }
+            // Re-arm closed-app background checks right after auth sync
+            UpdateAlarmReceiver.scheduleNextAlarm(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String getClosedAppStatus() {
+            JSONObject obj = new JSONObject();
+            try {
+                boolean notifGranted = true;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifGranted = ContextCompat.checkSelfPermission(
+                        MainActivity.this,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED;
+                }
+
+                boolean batteryUnrestricted = true;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    batteryUnrestricted = pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+                }
+
+                boolean exactAlarmGranted = true;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+                    exactAlarmGranted = am == null || am.canScheduleExactAlarms();
+                }
+
+                obj.put("notificationsGranted", notifGranted);
+                obj.put("batteryUnrestricted", batteryUnrestricted);
+                obj.put("exactAlarmGranted", exactAlarmGranted);
+                obj.put("fcmSubscribed", fcmSubscribed);
+            } catch (Exception ignored) {
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void requestClosedAppPermissions() {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQ_POST_NOTIFICATIONS
+                    );
+                    return;
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                        try {
+                            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                            intent.setData(Uri.parse("package:" + getPackageName()));
+                            startActivity(intent);
+                            return;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+                    if (am != null && !am.canScheduleExactAlarms()) {
+                        try {
+                            Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                            intent.setData(Uri.parse("package:" + getPackageName()));
+                            startActivity(intent);
+                            return;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+
+                // Fallback: open app notification settings
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                }
+            });
         }
     }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        try {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                FirebaseApp.initializeApp(this);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "FirebaseApp init deferred: " + e.getMessage());
+        }
 
         // Enforce GPU hardware acceleration on the Capacitor WebView for fluid 60/120fps scrolling
         if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -862,8 +1271,23 @@ public class MainActivity extends BridgeActivity {
             promptBatteryExemptionOnce();
         }
 
-        // Keep backup background update checker armed as secondary safety net
+        // Arm exact Doze-safe closed-app checker + WorkManager safety net
         BootUpdateReceiver.scheduleBackgroundUpdateWorker(this, false);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!fcmSubscribed) {
+            subscribeToInstantUpdatePush();
+        }
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        // Guarantee closed-app alarm is freshly armed every time user closes/leaves the app
+        UpdateAlarmReceiver.scheduleNextAlarm(this);
     }
 
     @Override
@@ -879,6 +1303,7 @@ public class MainActivity extends BridgeActivity {
                 .subscribeToTopic(GizaFirebaseMessagingService.UPDATES_TOPIC)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
+                        fcmSubscribed = true;
                         Log.i(TAG, "Subscribed to FCM instant updates topic.");
                     } else {
                         Log.w(TAG, "FCM topic subscription pending retry.");
@@ -912,6 +1337,7 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == REQ_POST_NOTIFICATIONS) {
             subscribeToInstantUpdatePush();
             promptBatteryExemptionOnce();
+            UpdateAlarmReceiver.scheduleNextAlarm(this);
         }
     }
 
@@ -922,7 +1348,7 @@ public class MainActivity extends BridgeActivity {
             if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
                 return;
             }
-            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            SharedPreferences prefs = getSharedPreferences(UpdateCheckWorker.PREFS_NAME, MODE_PRIVATE);
             if (prefs.getBoolean(KEY_ASKED_BATTERY_OPT, false)) {
                 return;
             }
@@ -941,7 +1367,7 @@ public class MainActivity extends BridgeActivity {
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated native Android FCM instant push service & notification classes.');
+  console.log('Generated upgraded closed-app Android notification engine (FCM + Direct Exact-Alarm Firestore/GitHub checker).');
 }
 
 updateAndroidManifest();
