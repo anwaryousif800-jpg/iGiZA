@@ -385,7 +385,11 @@ function QualityPortalApp() {
         >
           <div>
             {/* Brand Header */}
-            <div className="px-5 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))] pb-5 border-b border-white/14 flex items-center justify-between gap-2">
+            <div
+              className={`px-5 pb-5 border-b border-white/14 flex items-center justify-between gap-2 ${
+                isNative ? 'pt-12' : 'pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))]'
+              }`}
+            >
               <div className="flex items-center gap-3 min-w-0">
                 <InstituteCrest size={44} />
                 <div className="min-w-0">
@@ -480,7 +484,11 @@ function QualityPortalApp() {
         {/* Main Frosted Glass Workspace Viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Clean Frosted White Glass Top Header */}
-          <header className="sticky top-0 z-20 glass-header px-5 sm:px-8 pt-[env(safe-area-inset-top)] min-h-17 flex items-center justify-between gap-4">
+          <header
+            className={`sticky top-0 z-20 glass-header px-5 sm:px-8 flex items-center justify-between gap-4 ${
+              isNative ? 'pt-10 pb-3 min-h-[5.5rem]' : 'pt-[env(safe-area-inset-top)] min-h-17'
+            }`}
+          >
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"

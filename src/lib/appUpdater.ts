@@ -19,7 +19,7 @@ export const CURRENT_APP_VERSION_CODE = (() => {
 })();
 
 export const DEFAULT_GITHUB_REPO =
-  (import.meta.env.VITE_GITHUB_REPO ?? '').trim() || 'anwaryousif800-jpg/GIZA';
+  (import.meta.env.VITE_GITHUB_REPO ?? '').trim() || 'anwaryousif800-jpg/IGIZA';
 
 const DISMISSED_VERSION_KEY = 'giza_quality_dismissed_update_v1';
 

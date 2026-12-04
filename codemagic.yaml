@@ -36,6 +36,14 @@ workflows:
               );
               fs.writeFileSync(p, xml, "utf8");
             }
+            const varsPath = "android/variables.gradle";
+            if (fs.existsSync(varsPath)) {
+              let vars = fs.readFileSync(varsPath, "utf8");
+              if (!vars.includes("rgcfaIncludeGoogle")) {
+                vars = vars.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true");
+                fs.writeFileSync(varsPath, vars, "utf8");
+              }
+            }
           '
       - name: Build APK
         script: |

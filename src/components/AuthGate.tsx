@@ -31,6 +31,7 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
       } else if (
         isNative &&
         (lower.includes('native_google_config_missing') ||
+          lower.includes('not implemented') ||
           lower.includes('default firebaseapp') ||
           lower.includes('developer_error') ||
           lower.includes('10:') ||
@@ -38,7 +39,7 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
           lower.includes('no credential'))
       ) {
         setError(
-          'لتفعيل دخول جوجل الأصلي داخل الـ APK: انسخ بصمة SHA-1 من GitHub Actions وأضفها في Firebase Console ثم ارفع ملف google-services.json للمستودع. وحتى تفعل ذلك يمكنك الدخول فوراً بالزر الذهبي أعلاه.'
+          'لتفعيل دخول جوجل الأصلي داخل الـ APK: ارفع ملف google-services.json (بعد إضافة بصمة SHA-1 في Firebase Console) إلى مستودع GitHub. وحتى تفعل ذلك اضغط على الزر الذهبي «الدخول المباشر إلى التطبيق» أعلاه للدخول فوراً.'
         );
       } else {
         setError(
@@ -61,7 +62,11 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
   return (
     <div className="min-h-screen glass-canvas grid grid-cols-1 lg:grid-cols-12 items-stretch p-0 lg:p-5 gap-5">
       {/* Primary Frosted White Glass Sign-In Column */}
-      <div className="lg:col-span-5 glass-panel lg:rounded-[28px] flex flex-col justify-between px-7 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.25rem))] pb-9 sm:px-11 lg:px-12">
+      <div
+        className={`lg:col-span-5 glass-panel lg:rounded-[28px] flex flex-col justify-between px-7 pb-9 sm:px-11 lg:px-12 ${
+          isNative ? 'pt-14' : 'pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.25rem))]'
+        }`}
+      >
         {/* Top Institutional Identity */}
         <div className="flex items-center gap-3.5">
           <InstituteCrest size={52} />
