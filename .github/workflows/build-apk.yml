@@ -105,42 +105,48 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Apply versionCode, versionName, Google Sign-In SDK & microphone permissions
+      - name: Configure native Android notifications (WorkManager), Google Sign-In, audio & version
         env:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: node scripts/setup-android-native.mjs
+
+      - name: Apply official Giza Institute logo as Android APK launcher icon
         run: |
-          node -e '
-            const fs = require("fs");
-
-            // 1. Update AndroidManifest.xml with audio & microphone permissions
-            const manifestPath = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(manifestPath, "utf8");
-            if (!xml.includes("android.permission.RECORD_AUDIO")) {
-              xml = xml.replace(
-                "<application",
-                "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n\n    <application"
-              );
-              fs.writeFileSync(manifestPath, xml, "utf8");
-            }
-
-            // 2. Update android/app/build.gradle versionCode & versionName for smooth in-place upgrades
-            const gradlePath = "android/app/build.gradle";
-            let gradle = fs.readFileSync(gradlePath, "utf8");
-            gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${process.env.VERSION_CODE}`);
-            gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${process.env.VERSION_NAME}"`);
-            fs.writeFileSync(gradlePath, gradle, "utf8");
-
-            // 3. Enable Google Sign-In native dependencies for @capacitor-firebase/authentication
-            const varsPath = "android/variables.gradle";
-            if (fs.existsSync(varsPath)) {
-              let vars = fs.readFileSync(varsPath, "utf8");
-              if (!vars.includes("rgcfaIncludeGoogle")) {
-                vars = vars.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true");
-                fs.writeFileSync(varsPath, vars, "utf8");
-              }
-            }
-          '
+          if [ -f "public/giza-logo.png" ]; then
+            if ! command -v convert >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+            fi
+            RES_DIR="android/app/src/main/res"
+            declare -A LAUNCHER_SIZES=(
+              ["mipmap-mdpi"]=48
+              ["mipmap-hdpi"]=72
+              ["mipmap-xhdpi"]=96
+              ["mipmap-xxhdpi"]=144
+              ["mipmap-xxxhdpi"]=192
+            )
+            declare -A FOREGROUND_SIZES=(
+              ["mipmap-mdpi"]=108
+              ["mipmap-hdpi"]=162
+              ["mipmap-xhdpi"]=216
+              ["mipmap-xxhdpi"]=324
+              ["mipmap-xxxhdpi"]=432
+            )
+            for dir in "${!LAUNCHER_SIZES[@]}"; do
+              mkdir -p "${RES_DIR}/${dir}"
+              size="${LAUNCHER_SIZES[$dir]}"
+              fg="${FOREGROUND_SIZES[$dir]}"
+              inner=$(( fg * 70 / 100 ))
+              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher.png"
+              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher_round.png"
+              convert public/giza-logo.png -resize "${inner}x${inner}" -background transparent -gravity center -extent "${fg}x${fg}" "${RES_DIR}/${dir}/ic_launcher_foreground.png"
+            done
+            if [ -f "${RES_DIR}/values/ic_launcher_background.xml" ]; then
+              sed -i 's/#[0-9A-Fa-f]\{6,8\}/#FFFFFF/g' "${RES_DIR}/values/ic_launcher_background.xml"
+            fi
+            echo "Applied official Giza Institute seal to Android APK launcher icons."
+          fi
 
       - name: Build Android APK
         run: |

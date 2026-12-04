@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Mic,
@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   Printer,
   BarChart3,
+  Download,
+  Upload,
 } from 'lucide-react';
 import {
   archiveEvaluationRecord,
@@ -58,6 +60,10 @@ import { EvaluationFormModal } from './components/EvaluationFormModal';
 import { PrintableReport } from './components/PrintableReport';
 import { PerformanceChartsView } from './components/PerformanceChartsView';
 import { SidebarUpdateCheckButton, UpdateNotifier } from './components/UpdateNotifier';
+import {
+  downloadEvaluationsBackupJson,
+  parseAndValidateBackupJson,
+} from './lib/backupRestore';
 
 type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants';
 
@@ -82,6 +88,8 @@ function QualityPortalApp() {
   const [editingRecord, setEditingRecord] = useState<PerformanceEvaluation | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const [printState, setPrintState] = useState<{
     records: PerformanceEvaluation[];
     filterDesc: string;
@@ -302,6 +310,60 @@ function QualityPortalApp() {
     setPrintState({ records, filterDesc });
   };
 
+  const handleExportBackup = () => {
+    if (evaluations.length === 0) {
+      showToast('لا توجد تقييمات مسجلة حالياً لإنشاء نسخة احتياطية.');
+      return;
+    }
+    const exporter =
+      activeSession?.displayName || activeSession?.email?.split('@')[0] || 'مسؤول وحدة الجودة';
+    downloadEvaluationsBackupJson(evaluations, exporter);
+    showToast(`تم تنزيل نسخة احتياطية مؤمّنة (${evaluations.length} تقييم) بصيغة JSON.`);
+  };
+
+  const handleRestoreBackupFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setRestoringBackup(true);
+    try {
+      const text = await file.text();
+      const parsed = parseAndValidateBackupJson(text, evaluations);
+      if (!parsed.ok) {
+        showToast(parsed.error);
+        return;
+      }
+
+      if (parsed.recordsToImport.length === 0) {
+        showToast('جميع السجلات في هذه النسخة الاحتياطية موجودة بالفعل.');
+        return;
+      }
+
+      if (nativeUser) {
+        let nextList = loadLocalEvaluations();
+        for (const item of parsed.recordsToImport) {
+          nextList = createLocalEvaluation(nativeUser.uid, item);
+        }
+        setEvaluations(nextList);
+      } else if (user) {
+        for (const item of parsed.recordsToImport) {
+          await createEvaluationRecord(user.uid, item);
+        }
+      }
+
+      const skippedNote =
+        parsed.skippedDuplicates > 0
+          ? ` (تم تجاوز ${parsed.skippedDuplicates} سجل مكرر)`
+          : '';
+      showToast(`تمت استعادة ${parsed.recordsToImport.length} تقييم بنجاح${skippedNote}.`);
+    } catch {
+      showToast('تعذر استعادة النسخة الاحتياطية. يُرجى التأكد من سلامة الملف والمحاولة مجدداً.');
+    } finally {
+      setRestoringBackup(false);
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen glass-canvas flex flex-col items-center justify-center gap-4">
@@ -468,6 +530,36 @@ function QualityPortalApp() {
                 <p className="text-xs font-extrabold text-white truncate">{displayName}</p>
                 <p className="text-[11px] text-[#F3DC9B]/90 truncate">{activeSession.email}</p>
               </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 mb-2">
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                disabled={evaluations.length === 0}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                title="تنزيل نسخة احتياطية JSON بملف محمي برمز تحقق"
+              >
+                <Download className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
+                <span>نسخ احتياطي</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => backupFileInputRef.current?.click()}
+                disabled={restoringBackup}
+                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                title="استعادة نسخة احتياطية JSON مع التحقق التلقائي من السلامة"
+              >
+                <Upload className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
+                <span>{restoringBackup ? 'جارٍ الاستعادة...' : 'استعادة'}</span>
+              </button>
+              <input
+                ref={backupFileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => void handleRestoreBackupFile(e)}
+                className="hidden"
+                aria-label="استعادة ملف نسخة احتياطية JSON"
+              />
             </div>
             <SidebarUpdateCheckButton onNotify={showToast} />
             <button

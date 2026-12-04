@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import crypto from 'node:crypto';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -362,11 +363,127 @@ async function parseEvaluationCommand(
   throw lastError;
 }
 
+// Sliding-window in-memory rate limiter & daily AI budget guard (Checklist #11 & #14)
+interface RateBucket {
+  timestamps: number[];
+}
+const apiRateBuckets = new Map<string, RateBucket>();
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
+]);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_AUDIO_BASE64_LENGTH = 8 * 1024 * 1024; // ~6MB audio binary cap
+const MAX_DAILY_AI_REQUESTS = (() => {
+  const v = Number(process.env.MAX_DAILY_AI_REQUESTS ?? '2000');
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 2000;
+})();
+
+let dailyBudgetState = {
+  day: new Date().toISOString().slice(0, 10),
+  count: 0,
+};
+
+function checkAndIncrementDailyBudget(): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dailyBudgetState.day !== today) {
+    dailyBudgetState = { day: today, count: 0 };
+  }
+  if (dailyBudgetState.count >= MAX_DAILY_AI_REQUESTS) {
+    return false;
+  }
+  dailyBudgetState.count += 1;
+  return true;
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0])?.trim() ||
+      req.socket.remoteAddress ||
+      'unknown';
+    const key = `${req.baseUrl || req.path}:${clientIp}`;
+    const now = Date.now();
+    const bucket = apiRateBuckets.get(key) ?? { timestamps: [] };
+    bucket.timestamps = bucket.timestamps.filter((t) => now - t < windowMs);
+
+    if (bucket.timestamps.length >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - bucket.timestamps[0])) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `تم تجاوز الحد المسموح من الطلبات مؤقتاً. يُرجى المحاولة بعد ${retryAfterSec} ثانية.`,
+      });
+      return;
+    }
+
+    bucket.timestamps.push(now);
+    apiRateBuckets.set(key, bucket);
+
+    // Periodic memory hygiene
+    if (apiRateBuckets.size > 5000) {
+      for (const [k, b] of apiRateBuckets.entries()) {
+        if (b.timestamps.every((t) => now - t >= windowMs)) {
+          apiRateBuckets.delete(k);
+        }
+      }
+    }
+    next();
+  };
+}
+
+function logEvent(level: 'info' | 'warn' | 'error', payload: Record<string, unknown>) {
+  const entry = {
+    ts: new Date().toISOString(),
+    level,
+    service: 'giza-quality-assurance',
+    ...payload,
+  };
+  const line = JSON.stringify(entry);
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '15mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
-  // Allow native Capacitor Android/iOS origins and configured web origins to call /api/*
+  // Baseline HTTP Security Headers (iframe-safe for AI Studio preview)
+  app.use((req, res, next) => {
+    const requestId = crypto.randomUUID();
+    res.locals.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
+
+    // Structured API Observability Logging (Checklist #13)
+    if (req.path.startsWith('/api')) {
+      const startedAt = Date.now();
+      res.on('finish', () => {
+        logEvent(res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info', {
+          requestId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: Date.now() - startedAt,
+        });
+      });
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '10mb' }));
+
+  // Strict Origin Allowlist CORS (Checklist #04 — zero wildcard *)
   const allowedOrigins = new Set<string>([
     'capacitor://localhost',
     'ionic://localhost',
@@ -387,12 +504,27 @@ async function startServer() {
 
   app.use('/api', (req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && (allowedOrigins.has(origin) || origin.startsWith('http://localhost:') || origin.startsWith('https://localhost:'))) {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    const isSameHostOrigin =
+      Boolean(origin && host) &&
+      (origin === `https://${host}` || origin === `http://${host}`);
+    const isAllowedOrigin =
+      !origin ||
+      isSameHostOrigin ||
+      allowedOrigins.has(origin) ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('https://localhost:');
+
+    if (origin && isAllowedOrigin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    } else if (origin && !isAllowedOrigin) {
+      res.status(403).json({ error: 'مصدر الطلب غير مصرح به.' });
+      return;
     }
+
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -400,18 +532,21 @@ async function startServer() {
     next();
   });
 
+  // Apply general & AI-specific Rate Limits (Checklist #11)
+  app.use('/api', createRateLimiter(80, 60_000));
+  const aiRateLimiter = createRateLimiter(25, 60_000);
+
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', service: 'giza-quality-assurance' });
+    res.json({
+      status: 'ok',
+      service: 'giza-quality-assurance',
+      uptimeSec: Math.round(process.uptime()),
+    });
   });
 
   // Voice dictation -> Transcription -> Structured Extraction -> Optional TTS
-  app.post('/api/assistant/voice', async (req: Request, res: Response) => {
+  app.post('/api/assistant/voice', aiRateLimiter, async (req: Request, res: Response) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(500).json({ error: 'مفتاح خدمة الذكاء الاصطناعي غير متوفر على الخادم.' });
-        return;
-      }
-
       const {
         audioBase64,
         mimeType = 'audio/webm',
@@ -425,10 +560,38 @@ async function startServer() {
         res.status(400).json({ error: 'لم يتم استلام بيانات الصوت.' });
         return;
       }
+      if (audioBase64.length > MAX_AUDIO_BASE64_LENGTH) {
+        res.status(413).json({ error: 'حجم التسجيل الصوتي أكبر من الحد المسموح. يُرجى التسجيل لمدة أقصر.' });
+        return;
+      }
+      const cleanMime =
+        typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
+      if (!ALLOWED_AUDIO_MIMES.has(cleanMime)) {
+        res.status(400).json({ error: 'صيغة الملف الصوتي غير مدعومة.' });
+        return;
+      }
+      const safeMime = cleanMime;
+      const safeTodayDate =
+        typeof todayDate === 'string' && ISO_DATE_RE.test(todayDate)
+          ? todayDate
+          : new Date().toISOString().slice(0, 10);
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(500).json({ error: 'خدمة الذكاء الاصطناعي غير مهيأة على الخادم حالياً.' });
+        return;
+      }
+      if (!checkAndIncrementDailyBudget()) {
+        res.status(429).json({
+          error: 'تم الوصول إلى الحد اليومي المخصص لطلبات الذكاء الاصطناعي. يُرجى المحاولة غداً.',
+        });
+        return;
+      }
 
       // Step 1: High-accuracy domain-guided Arabic audio transcription with retry & fallback
-      const safeNames = Array.isArray(existingNames) ? existingNames.slice(0, 100) : [];
-      const transcript = await transcribeArabicAudio(audioBase64, mimeType, safeNames);
+      const safeNames = Array.isArray(existingNames)
+        ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
+        : [];
+      const transcript = await transcribeArabicAudio(audioBase64, safeMime, safeNames);
 
       if (!transcript) {
         res.status(422).json({
@@ -440,9 +603,9 @@ async function startServer() {
       // Step 2: Structured extraction & assistant reasoning with retry & fallback
       const parsed = await parseEvaluationCommand(
         transcript,
-        String(todayDate),
-        Array.isArray(existingNames) ? existingNames.slice(0, 100) : [],
-        String(summaryContext).slice(0, 3000)
+        safeTodayDate,
+        safeNames,
+        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : ''
       );
 
       // Step 3: Optional Arabic voice reply
@@ -458,17 +621,27 @@ async function startServer() {
         audioReplyBase64,
       });
     } catch (error) {
-      console.error('Voice assistant error:', error);
+      logEvent('error', {
+        requestId: res.locals.requestId,
+        route: '/api/assistant/voice',
+        message: getErrorText(error).slice(0, 300),
+      });
       const formatted = formatAssistantError(error, 'حدث خطأ أثناء معالجة الأمر الصوتي.');
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
   // Natural language text command -> Structured Extraction -> Optional TTS
-  app.post('/api/assistant/text', async (req: Request, res: Response) => {
+  app.post('/api/assistant/text', aiRateLimiter, async (req: Request, res: Response) => {
     try {
       if (!process.env.GEMINI_API_KEY) {
-        res.status(500).json({ error: 'مفتاح خدمة الذكاء الاصطناعي غير متوفر على الخادم.' });
+        res.status(500).json({ error: 'خدمة الذكاء الاصطناعي غير مهيأة على الخادم حالياً.' });
+        return;
+      }
+      if (!checkAndIncrementDailyBudget()) {
+        res.status(429).json({
+          error: 'تم الوصول إلى الحد اليومي المخصص لطلبات الذكاء الاصطناعي. يُرجى المحاولة غداً.',
+        });
         return;
       }
 
@@ -485,11 +658,19 @@ async function startServer() {
         return;
       }
 
+      const safeTodayDate =
+        typeof todayDate === 'string' && ISO_DATE_RE.test(todayDate)
+          ? todayDate
+          : new Date().toISOString().slice(0, 10);
+      const safeNames = Array.isArray(existingNames)
+        ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
+        : [];
+
       const parsed = await parseEvaluationCommand(
         text.trim().slice(0, 2000),
-        String(todayDate),
-        Array.isArray(existingNames) ? existingNames.slice(0, 100) : [],
-        String(summaryContext).slice(0, 3000)
+        safeTodayDate,
+        safeNames,
+        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : ''
       );
 
       const audioReplyBase64 = speakReply
@@ -497,37 +678,64 @@ async function startServer() {
         : null;
 
       res.json({
-        transcript: text.trim(),
+        transcript: text.trim().slice(0, 2000),
         action: parsed.action,
         assistantReply: parsed.assistantReply,
         evaluations: Array.isArray(parsed.evaluations) ? parsed.evaluations : [],
         audioReplyBase64,
       });
     } catch (error) {
-      console.error('Text assistant error:', error);
+      logEvent('error', {
+        requestId: res.locals.requestId,
+        route: '/api/assistant/text',
+        message: getErrorText(error).slice(0, 300),
+      });
       const formatted = formatAssistantError(error, 'حدث خطأ أثناء تحليل التقييم.');
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
   // On-demand Arabic Text-to-Speech replay
-  app.post('/api/assistant/tts', async (req: Request, res: Response) => {
+  app.post('/api/assistant/tts', aiRateLimiter, async (req: Request, res: Response) => {
     try {
+      if (!checkAndIncrementDailyBudget()) {
+        res.status(429).json({
+          error: 'تم الوصول إلى الحد اليومي المخصص لطلبات الذكاء الاصطناعي. يُرجى المحاولة غداً.',
+        });
+        return;
+      }
       const { text } = req.body ?? {};
-      if (!text || typeof text !== 'string') {
+      if (!text || typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'النص مطلوب للتشغيل الصوتي.' });
         return;
       }
-      const audioBase64 = await generateArabicTts(text);
+      const audioBase64 = await generateArabicTts(text.trim().slice(0, 450));
       if (!audioBase64) {
         res.status(500).json({ error: 'تعذر توليد الصوت حالياً.' });
         return;
       }
       res.json({ audioBase64 });
     } catch (error) {
-      console.error('TTS route error:', error);
+      logEvent('error', {
+        requestId: res.locals.requestId,
+        route: '/api/assistant/tts',
+        message: getErrorText(error).slice(0, 300),
+      });
       res.status(500).json({ error: 'تعذر توليد الصوت حالياً.' });
     }
+  });
+
+  // Safe Global Error Handler (Checklist #10 — never expose stack traces or raw internals to clients)
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    logEvent('error', {
+      requestId: res.locals.requestId,
+      route: req.path,
+      message: getErrorText(err).slice(0, 300),
+    });
+    if (res.headersSent) return;
+    res.status(400).json({
+      error: 'تعذر معالجة الطلب. يُرجى التحقق من البيانات والمحاولة مرة أخرى.',
+    });
   });
 
   if (!isProduction) {

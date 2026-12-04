@@ -34,14 +34,23 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
-      let friendlyMessage = this.state.errorMessage;
+      let friendlyMessage =
+        'حدث خطأ غير متوقع أثناء تشغيل المنظومة. يُرجى إعادة التحميل والمحاولة مرة أخرى.';
       try {
         const parsed = JSON.parse(this.state.errorMessage);
-        if (parsed?.error) {
-          friendlyMessage = `تعذر إتمام العملية على قاعدة البيانات (${parsed.operationType ?? 'read'}): ${parsed.error}`;
+        const errText = String(parsed?.error ?? '').toLowerCase();
+        if (errText.includes('permission') || errText.includes('denied')) {
+          friendlyMessage =
+            'تعذر الوصول إلى البيانات بسبب عدم توفر الصلاحية المناسبة. يُرجى تسجيل الدخول بحسابك المعتمد والمحاولة مجدداً.';
+        } else if (errText.includes('offline') || errText.includes('network')) {
+          friendlyMessage =
+            'تعذر الاتصال بالخادم حالياً. يُرجى التحقق من اتصال الإنترنت ثم إعادة المحاولة.';
+        } else if (parsed?.operationType) {
+          friendlyMessage =
+            'تعذر إتمام العملية على قاعدة البيانات حالياً. يُرجى المحاولة مجدداً بعد لحظات.';
         }
       } catch {
-        // Keep original message
+        // Never leak raw stack traces or internal runtime messages to end users
       }
 
       return (

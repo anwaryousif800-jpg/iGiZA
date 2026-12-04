@@ -6,3 +6,18 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Security hardening for Public GitHub repository
+*.keystore
+*.jks
+*.pem
+*.p12
+*.key
+*serviceAccount*.json
+*service-account*.json
+*-adminsdk-*.json
+secrets/
+*.apk
+android/
+ios/
+

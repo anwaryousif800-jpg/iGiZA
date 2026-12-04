@@ -36,7 +36,6 @@ const DEPARTMENT_KEYWORDS: Array<{ pattern: RegExp; department: string }> = [
 ];
 
 const SPOKEN_ARABIC_NUMBERS: Array<{ pattern: RegExp; value: number }> = [
-  { pattern: /(ميه|مائه|مئه)\s*(في الميه|بالميه|%)?/, value: 100 },
   { pattern: /خمسه و\s*تسعين/, value: 95 },
   { pattern: /تسعين/, value: 90 },
   { pattern: /خمسه و\s*تمانين|خمسه و\s*ثمانين/, value: 85 },
@@ -54,6 +53,7 @@ const SPOKEN_ARABIC_NUMBERS: Array<{ pattern: RegExp; value: number }> = [
   { pattern: /سبعه من عشره/, value: 70 },
   { pattern: /سته من عشره/, value: 60 },
   { pattern: /خمسه من عشره/, value: 50 },
+  { pattern: /(?:^|\s)(?:ميه|مائه|مئه)(?:\s+(?:في الميه|بالميه)|%)?(?=\s|$|[،,.])/, value: 100 },
 ];
 
 // Negation-first, high-precision Egyptian & MSA Arabic sentiment rules
@@ -276,7 +276,7 @@ function extractFacultyName(rawText: string, existingNames: string[]): string {
  */
 function splitMultiEvaluationSegments(rawText: string): string[] {
   const splitRegex =
-    /(?:[،,.\n]+|\s+(?:و|وكمان|كمان|اما|أما|بالنسبة ل|وبالنسبة ل)\s*)(?=(?:أ\.د\.|ا\.د\.|أستاذ|استاذ|الدكتور|الدكتورة|الدكتوره|دكتور|دكتورة|د\.|المعيد|المعيدة|المعيده|معيد|معيدة|المدرس المساعد|مدرس مساعد|م\.م\.|م\.)\s+)/g;
+    /(?:[،,.\n]+\s*(?:و\s*)?|\s+(?:و|وكمان|كمان|اما|أما|بالنسبة ل|وبالنسبة ل)\s+)(?=(?:(?:سجل|سجّل|قيم|قيّم|اضف|أضف)\s+)?(?:تقييم\s+)?(?:أ\.د\.|ا\.د\.|أستاذ|استاذ|الدكتور|الدكتورة|الدكتوره|دكتور|دكتورة|د\.|المعيد|المعيدة|المعيده|معيد|معيدة|المدرس المساعد|مدرس مساعد|م\.م\.|م\.)\s+)/g;
 
   const segments = rawText
     .split(splitRegex)
@@ -295,7 +295,8 @@ function handleRichQuery(
     /(كم |كام |مين |ما هو |ما هي |ملخص|احصائ|اعلي |افضل |اقل |اسوا |تقرير|عرض |هات |قولي )/.test(
       normText
     ) &&
-    !/(سجل|قيم |تقييم ل|النهارده.*(?:ممتاز|هايل|كويس|جيد|متوسط|ضعيف|وحش))/.test(normText);
+    !/(?:^|\s)(?:سجل|قيم|تقييم\s+ل)/.test(normText) &&
+    !/(النهارده.*(?:ممتاز|هايل|كويس|جيد|متوسط|ضعيف|وحش))/.test(normText);
 
   if (!looksLikeQuery) return null;
 
@@ -417,19 +418,30 @@ export function parseArabicCommandLocally(
       ? calibrateQualitativeScore(explainClause, basePerf)
       : Math.max(40, Math.min(98, Math.round((basePerf + studentSatisfaction) / 2)));
 
-    // Weighted overall performance score reflects any contrast between clauses accurately
-    const performanceScore = Math.max(
-      35,
-      Math.min(
-        100,
-        Math.round(
+    // Keep explicit performance score faithful to the performance clause while letting
+    // commitment and teaching quality gently adjust it only when explicitly mentioned.
+    const explicitPerfPercent = extractExplicitPercent(corePerfClause);
+    const hasExplicitPerfText =
+      explicitPerfPercent !== null ||
+      STRONG_NEGATIVE_RE.test(corePerfClause) ||
+      NEGATIVE_RE.test(corePerfClause) ||
+      AVERAGE_RE.test(corePerfClause) ||
+      EXCELLENT_RE.test(corePerfClause) ||
+      VERY_GOOD_RE.test(corePerfClause) ||
+      GOOD_RE.test(corePerfClause);
+
+    const rawWeightedPerf = hasExplicitPerfText
+      ? explicitPerfPercent !== null
+        ? explicitPerfPercent
+        : Math.round(basePerf * 0.8 + commitmentScore * 0.1 + academicQuality * 0.1)
+      : Math.round(
           basePerf * 0.45 +
             studentSatisfaction * 0.25 +
             commitmentScore * 0.15 +
             academicQuality * 0.15
-        )
-      )
-    );
+        );
+
+    const performanceScore = Math.max(35, Math.min(100, rawWeightedPerf));
     const grade = computePerformanceGrade(performanceScore);
 
     extracted.push({

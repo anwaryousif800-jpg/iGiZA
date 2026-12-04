@@ -112,8 +112,26 @@ function createSafeDocId(prefix: string): string {
 
 export async function signInWithGoogle(): Promise<User> {
   if (Capacitor.isNativePlatform()) {
-    const result = await FirebaseAuthentication.signInWithGoogle();
-    const idToken = result.credential?.idToken;
+    let idToken: string | undefined;
+    try {
+      // Classic Google Play Services account picker works reliably across all Android devices
+      // (avoids CredentialManager "No credentials available" errors on devices without passkeys)
+      const result = await FirebaseAuthentication.signInWithGoogle({
+        useCredentialManager: false,
+      });
+      idToken = result.credential?.idToken;
+    } catch (firstErr) {
+      const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : '';
+      if (msg.includes('cancel') || msg.includes('12501')) {
+        throw firstErr;
+      }
+      // Fallback to Android Credential Manager
+      const fallbackResult = await FirebaseAuthentication.signInWithGoogle({
+        useCredentialManager: true,
+      });
+      idToken = fallbackResult.credential?.idToken;
+    }
+
     if (!idToken) {
       throw new Error('NATIVE_GOOGLE_CONFIG_MISSING');
     }

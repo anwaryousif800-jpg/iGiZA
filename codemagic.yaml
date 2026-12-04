@@ -22,29 +22,26 @@ workflows:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          if [ -f "google-services.json" ]; then
+            cp google-services.json android/app/google-services.json
+          fi
           npx cap sync android
-      - name: Enable microphone permissions in AndroidManifest.xml
+      - name: Configure native Android background notifications, Google Sign-In & audio permissions
         script: |
-          node -e '
-            const fs = require("fs");
-            const p = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(p, "utf8");
-            if (!xml.includes("android.permission.RECORD_AUDIO")) {
-              xml = xml.replace(
-                "<application",
-                "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n\n    <application"
-              );
-              fs.writeFileSync(p, xml, "utf8");
-            }
-            const varsPath = "android/variables.gradle";
-            if (fs.existsSync(varsPath)) {
-              let vars = fs.readFileSync(varsPath, "utf8");
-              if (!vars.includes("rgcfaIncludeGoogle")) {
-                vars = vars.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true");
-                fs.writeFileSync(varsPath, vars, "utf8");
-              }
-            }
-          '
+          node scripts/setup-android-native.mjs
+      - name: Apply official Giza Institute logo as Android launcher icon
+        script: |
+          if [ -f "public/giza-logo.png" ] && command -v convert >/dev/null 2>&1; then
+            RES_DIR="android/app/src/main/res"
+            for pair in "mipmap-mdpi:48:108" "mipmap-hdpi:72:162" "mipmap-xhdpi:96:216" "mipmap-xxhdpi:144:324" "mipmap-xxxhdpi:192:432"; do
+              IFS=":" read -r dir size fg <<< "$pair"
+              mkdir -p "${RES_DIR}/${dir}"
+              inner=$(( fg * 70 / 100 ))
+              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher.png"
+              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher_round.png"
+              convert public/giza-logo.png -resize "${inner}x${inner}" -background transparent -gravity center -extent "${fg}x${fg}" "${RES_DIR}/${dir}/ic_launcher_foreground.png"
+            done
+          fi
       - name: Build APK
         script: |
           cd android

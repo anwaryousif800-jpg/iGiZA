@@ -33,8 +33,9 @@ function buildStandaloneReportHtml(params: {
   evaluatorName: string;
   viewMode: 'detailed' | 'matrix';
   filterDescription: string;
+  logoSrc: string;
 }): string {
-  const { evaluations, evaluatorName, viewMode, filterDescription } = params;
+  const { evaluations, evaluatorName, viewMode, filterDescription, logoSrc } = params;
   const today = getTodayIsoDate();
   const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
 
@@ -290,12 +291,7 @@ function buildStandaloneReportHtml(params: {
 
   <header class="header">
     <div class="brand">
-      <svg width="54" height="54" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M32 4L54 12V30C54 44.5 44.6 54.8 32 60C19.4 54.8 10 44.5 10 30V12L32 4Z" fill="#065F46" stroke="#C8A24A" stroke-width="2.4"/>
-        <path d="M19 37L26.5 25L33.5 37H19Z" fill="#E6C97A"/>
-        <path d="M29.5 37L37.5 22L45 37H29.5Z" fill="#D4AF4A"/>
-        <path d="M20 41.5C24.5 39.8 28.5 40.3 32 42.5C35.5 40.3 39.5 39.8 44 41.5V45.5C39.5 43.8 35.5 44.3 32 46.5C28.5 44.3 24.5 43.8 20 45.5V41.5Z" fill="#FFFFFF"/>
-      </svg>
+      <img src="${escapeHtml(logoSrc)}" alt="شعار معهد الجيزة العالي للعلوم الإدارية" style="width:68px;height:68px;object-fit:contain;border-radius:50%;border:2px solid #D4AF4A;background:#fff;padding:2px;" />
       <div>
         <p class="sub">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية</p>
         <h1>تقرير وحدة ضمان الجودة لتقييم الأداء الأكاديمي</h1>
@@ -347,11 +343,32 @@ export function PrintableReport({
 }: PrintableReportProps) {
   const [reportMode, setReportMode] = useState<'detailed' | 'matrix'>(initialViewMode);
   const [printHintVisible, setPrintHintVisible] = useState(false);
+  const [embeddedLogoSrc, setEmbeddedLogoSrc] = useState<string>('/giza-logo.png');
 
   useEffect(() => {
     if (open) {
       setReportMode(initialViewMode);
       setPrintHintVisible(false);
+      // Preload official institute logo as inline Data URL so downloaded standalone HTML works offline
+      let active = true;
+      fetch('/giza-logo.png')
+        .then((r) => (r.ok ? r.blob() : null))
+        .then((blob) => {
+          if (!blob || !active) return;
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            if (active && typeof reader.result === 'string') {
+              setEmbeddedLogoSrc(reader.result);
+            }
+          };
+          reader.readAsDataURL(blob);
+        })
+        .catch(() => {
+          // keep /giza-logo.png fallback
+        });
+      return () => {
+        active = false;
+      };
     }
   }, [open, initialViewMode]);
 
@@ -380,6 +397,7 @@ export function PrintableReport({
       evaluatorName,
       viewMode: reportMode,
       filterDescription,
+      logoSrc: embeddedLogoSrc,
     });
 
     // Use a dedicated hidden print iframe for reliable printing across desktop & mobile browsers
@@ -431,6 +449,7 @@ export function PrintableReport({
       evaluatorName,
       viewMode: reportMode,
       filterDescription,
+      logoSrc: embeddedLogoSrc,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);

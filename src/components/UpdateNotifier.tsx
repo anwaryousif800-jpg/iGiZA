@@ -25,6 +25,22 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     if (isUpdateDismissed(update.latestVersion)) return;
     setUpdateInfo(update);
     setVisible(true);
+    // On web browsers with Notification permission granted, also fire a desktop/OS notification
+    if (
+      !isNativeMobileApp() &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      try {
+        new Notification(`تحديث جديد متاح لتطبيق وحدة الجودة (v${update.latestVersion})`, {
+          body: 'اضغط لتحميل الإصدار المحدث وتثبيته مباشرةً.',
+          icon: '/giza-logo.png',
+        });
+      } catch {
+        // Ignore browser notification restrictions
+      }
+    }
   }, []);
 
   useEffect(() => {
