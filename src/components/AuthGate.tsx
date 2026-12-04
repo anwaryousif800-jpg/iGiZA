@@ -26,20 +26,28 @@ export function AuthGate({ onNativeEnter }: AuthGateProps) {
       const msg =
         err instanceof Error ? err.message : 'تعذر إتمام تسجيل الدخول عبر حساب جوجل.';
       const lower = msg.toLowerCase();
-      if (lower.includes('popup-closed-by-user') || lower.includes('cancel')) {
+      if (lower.includes('popup-closed-by-user') || lower.includes('cancel') || lower.includes('12501')) {
         setError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يُرجى المحاولة مرة أخرى.');
+      } else if (isNative && (lower.includes('developer_error') || /\b10\b/.test(lower))) {
+        setError(
+          'بصمة الأمان (SHA-1) لهذا الإصدار غير مسجّلة في Firebase Console بعد. انسخ رمز SHA-1 من ملخص آخر بناء في GitHub Actions وأضفه في Firebase Console ← Project Settings ← Giza Quality Android ← Add fingerprint ← Save، ثم أعد المحاولة فوراً.'
+        );
+      } else if (isNative && lower.includes('12500')) {
+        setError(
+          'تأكد في Firebase Console من تفعيل مزوّد Google في Authentication واختيار Support email في Project Settings، ثم أعد المحاولة.'
+        );
+      } else if (isNative && (lower.includes('network') || /\b7\b/.test(lower))) {
+        setError('تعذر الاتصال بخوادم جوجل. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.');
       } else if (
         isNative &&
         (lower.includes('native_google_config_missing') ||
           lower.includes('not implemented') ||
           lower.includes('default firebaseapp') ||
-          lower.includes('developer_error') ||
-          lower.includes('10:') ||
           lower.includes('google-services') ||
           lower.includes('no credential'))
       ) {
         setError(
-          'لتفعيل دخول جوجل الأصلي داخل الـ APK: ارفع ملف google-services.json (بعد إضافة بصمة SHA-1 في Firebase Console) إلى مستودع GitHub. وحتى تفعل ذلك اضغط على الزر الذهبي «الدخول المباشر إلى التطبيق» أعلاه للدخول فوراً.'
+          'تعذر العثور على إعدادات Google Sign-In على هذا الإصدار أو لا يوجد حساب جوجل مسجّل على الهاتف. يمكنك استخدام «الدخول المباشر إلى التطبيق» أعلاه الآن.'
         );
       } else {
         console.error('Google Sign-In failed:', msg);

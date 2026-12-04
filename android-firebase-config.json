@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "933233563084",
+    "project_id": "turing-destination-tzp7b",
+    "storage_bucket": "turing-destination-tzp7b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:933233563084:android:d141facec181551ba7b969",
+        "android_client_info": {
+          "package_name": "edu.giza.quality.assistant"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "933233563084-52abt75cdb5ik0crfpqmtp5gvh8ifrgn.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALloskfki7s6-WNd7BjThoI6xKZN5Qlkk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "933233563084-52abt75cdb5ik0crfpqmtp5gvh8ifrgn.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

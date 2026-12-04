@@ -24,6 +24,8 @@ workflows:
           fi
           if [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
+          elif [ -f "android-firebase-config.json" ]; then
+            cp android-firebase-config.json android/app/google-services.json
           fi
           npx cap sync android
       - name: Configure native Android background notifications, Google Sign-In & audio permissions

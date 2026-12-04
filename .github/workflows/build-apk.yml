@@ -100,6 +100,9 @@ jobs:
           elif [ -f "google-services.json" ]; then
             cp google-services.json android/app/google-services.json
             echo "Copied google-services.json from repository root."
+          elif [ -f "android-firebase-config.json" ]; then
+            cp android-firebase-config.json android/app/google-services.json
+            echo "Copied android-firebase-config.json into android/app/google-services.json."
           else
             echo "No google-services.json found yet — building APK with direct on-device sign-in mode."
           fi
