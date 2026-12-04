@@ -16,6 +16,7 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -482,3 +483,110 @@ export async function seedSampleEvaluations(ownerId: string): Promise<void> {
     await createEvaluationRecord(ownerId, item);
   }
 }
+
+export const ADMIN_EMAIL = 'anwaryousif800@gmail.com';
+
+export function isAdminUser(user: User | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      typeof user.email === 'string' &&
+      user.email.trim().toLowerCase() === ADMIN_EMAIL
+  );
+}
+
+export interface AdminAnnouncement {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  title: string;
+  body: string;
+  priority: 'normal' | 'urgent';
+  audience: 'all';
+  active: boolean;
+  createdAt?: unknown;
+}
+
+export function subscribeToAnnouncements(
+  onData: (items: AdminAnnouncement[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'announcements';
+  const q = query(collection(db, path), where('audience', '==', 'all'), limit(20));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: AdminAnnouncement[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          authorUid: String(data.authorUid ?? ''),
+          authorName: String(data.authorName ?? 'إدارة التطبيق'),
+          title: String(data.title ?? ''),
+          body: String(data.body ?? ''),
+          priority: data.priority === 'urgent' ? 'urgent' : 'normal',
+          audience: 'all',
+          active: data.active !== false,
+          createdAt: data.createdAt,
+        };
+      });
+      items.sort((a, b) => {
+        const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        return bSec - aSec;
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function publishAdminAnnouncement(
+  user: User,
+  input: { title: string; body: string; priority: 'normal' | 'urgent' }
+): Promise<string> {
+  if (!isAdminUser(user)) {
+    throw new Error('هذه الميزة مخصصة لمسؤول النظام فقط.');
+  }
+  const cleanTitle = input.title.trim().slice(0, 120);
+  const cleanBody = input.body.trim().slice(0, 600);
+  if (cleanTitle.length < 2 || cleanBody.length < 2) {
+    throw new Error('يُرجى كتابة عنوان ونص الرسالة بشكل واضح (حرفان على الأقل).');
+  }
+
+  const id = createSafeDocId('msg');
+  const path = `announcements/${id}`;
+  const authorName = (user.displayName || 'مسؤول وحدة الجودة').trim().slice(0, 120);
+
+  try {
+    await setDoc(doc(db, 'announcements', id), {
+      authorUid: user.uid,
+      authorName,
+      title: cleanTitle,
+      body: cleanBody,
+      priority: input.priority === 'urgent' ? 'urgent' : 'normal',
+      audience: 'all',
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteAdminAnnouncement(id: string): Promise<void> {
+  const path = `announcements/${id}`;
+  try {
+    await deleteDoc(doc(db, 'announcements', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

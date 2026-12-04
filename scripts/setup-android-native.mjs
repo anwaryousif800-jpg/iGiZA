@@ -237,7 +237,35 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
         try {
             UpdateCheckWorker.ensureNotificationChannel(this);
             Map<String, String> data = remoteMessage.getData();
+            String msgType = data.get("type");
 
+            // Case 1: Official Admin Broadcast Message (opens app directly)
+            if ("admin_broadcast".equals(msgType)) {
+                String title = data.get("title");
+                String body = data.get("body");
+                String annId = data.get("announcement_id");
+                if ((title == null || title.isEmpty()) && remoteMessage.getNotification() != null) {
+                    title = remoteMessage.getNotification().getTitle();
+                }
+                if ((body == null || body.isEmpty()) && remoteMessage.getNotification() != null) {
+                    body = remoteMessage.getNotification().getBody();
+                }
+                if (title == null || title.isEmpty()) {
+                    title = "إشعار رسمي من وحدة الجودة";
+                }
+                if (body == null || body.isEmpty()) {
+                    return;
+                }
+                UpdateCheckWorker.postAdminBroadcastNotification(
+                    this,
+                    annId != null ? annId : String.valueOf(System.currentTimeMillis()),
+                    title,
+                    body
+                );
+                return;
+            }
+
+            // Case 2: App Update Push Notification (opens APK download directly)
             String latestVersion = data.get("version");
             String versionCodeStr = data.get("version_code");
             String tag = data.get("tag");
@@ -549,6 +577,51 @@ public class UpdateCheckWorker extends Worker {
 
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build());
     }
+
+    public static void postAdminBroadcastNotification(
+        @NonNull Context context,
+        @NonNull String announcementId,
+        @NonNull String title,
+        @NonNull String body
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+
+        ensureNotificationChannel(context);
+
+        Intent openAppIntent = new Intent(context, MainActivity.class);
+        openAppIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int notifId = 202700 + Math.abs(announcementId.hashCode() % 900);
+
+        int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent openPendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openAppIntent,
+            pendingFlags
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(openPendingIntent);
+
+        NotificationManagerCompat.from(context).notify(notifId, builder.build());
+    }
 }
 `;
 
@@ -701,6 +774,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -721,6 +795,20 @@ public class MainActivity extends BridgeActivity {
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
     private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
 
+    public class GizaNativeNotificationsBridge {
+        @JavascriptInterface
+        public void notifyAdminMessage(String id, String title, String body) {
+            if (title == null || body == null) return;
+            String safeId = (id != null && !id.isEmpty()) ? id : String.valueOf(System.currentTimeMillis());
+            UpdateCheckWorker.postAdminBroadcastNotification(
+                MainActivity.this,
+                safeId,
+                title.trim(),
+                body.trim()
+            );
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -730,6 +818,7 @@ public class MainActivity extends BridgeActivity {
             WebView webView = this.bridge.getWebView();
             webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView.addJavascriptInterface(new GizaNativeNotificationsBridge(), "GizaNativeNotifications");
             WebSettings settings = webView.getSettings();
             if (settings != null) {
                 settings.setCacheMode(WebSettings.LOAD_DEFAULT);

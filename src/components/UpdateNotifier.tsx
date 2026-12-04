@@ -1,14 +1,43 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BellRing, Download, RefreshCw, Sparkles, X, CheckCircle2 } from 'lucide-react';
+import { BellRing, Download, RefreshCw, Sparkles, X, CheckCircle2, Tag } from 'lucide-react';
 import {
   checkForAppUpdate,
   CURRENT_APP_VERSION,
+  CURRENT_APP_VERSION_CODE,
   dismissUpdateVersion,
   isUpdateDismissed,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
 import { isNativeMobileApp } from '../lib/apiConfig';
 import { GlassIcon } from './GlassIcon';
+
+export function HeaderVersionBox() {
+  const isNative = isNativeMobileApp();
+  return (
+    <div
+      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#ECFDF5] border border-[#065F46]/18 text-[#064E3B] shrink-0"
+      title={
+        CURRENT_APP_VERSION_CODE > 0
+          ? `الإصدار المثبّت حالياً: v${CURRENT_APP_VERSION} (بناء رقم ${CURRENT_APP_VERSION_CODE})`
+          : `الإصدار الحالي للتطبيق: v${CURRENT_APP_VERSION}`
+      }
+    >
+      <Tag className="w-3.5 h-3.5 text-[#9A7520] shrink-0" />
+      <span className="text-[11px] font-bold text-[#4C6A5F] hidden md:inline">الإصدار</span>
+      <span className="text-xs font-extrabold font-tabular text-[#064E3B]">
+        v{CURRENT_APP_VERSION}
+      </span>
+      {CURRENT_APP_VERSION_CODE > 0 && (
+        <span className="text-[10px] font-bold font-tabular text-[#9A7520] hidden sm:inline">
+          (#{CURRENT_APP_VERSION_CODE})
+        </span>
+      )}
+      {!isNative && CURRENT_APP_VERSION_CODE === 0 && (
+        <span className="text-[10px] font-bold text-[#547166] hidden xl:inline">· ويب</span>
+      )}
+    </div>
+  );
+}
 
 interface UpdateNotifierProps {
   onNotify?: (msg: string) => void;
@@ -159,36 +188,51 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
     }
   };
 
-  if (foundUpdate) {
-    return (
-      <a
-        href={foundUpdate.downloadUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer mb-2"
-      >
-        <Download className="w-3.5 h-3.5" />
-        <span>تحديث متاح (v{foundUpdate.latestVersion})</span>
-      </a>
-    );
-  }
-
   return (
-    <button
-      type="button"
-      onClick={() => void handleCheck()}
-      disabled={checking}
-      className="w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/14 text-white/90 text-[11px] font-bold transition-colors cursor-pointer mb-2 disabled:opacity-60"
-    >
-      <span className="flex items-center gap-2">
-        {checking ? (
-          <RefreshCw className="w-3.5 h-3.5 text-[#F3DC9B] animate-spin" />
-        ) : (
-          <CheckCircle2 className="w-3.5 h-3.5 text-[#F3DC9B]" />
+    <div className="rounded-2xl bg-white/8 border border-white/14 p-2.5 mb-2.5 space-y-2">
+      {/* Dedicated Always-Visible Installed Version Box */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <div className="flex items-center gap-1.5 text-[11px] font-bold text-white/80">
+          <Tag className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
+          <span>إصدار التطبيق الحالي</span>
+        </div>
+        <span className="font-tabular text-xs font-extrabold text-[#F3DC9B] bg-[#042F24]/70 px-2 py-0.5 rounded-lg border border-[#F1D78C]/35">
+          v{CURRENT_APP_VERSION}
+        </span>
+      </div>
+
+      <div className="flex items-center justify-between text-[10px] text-white/65 px-1">
+        <span>{isNative ? 'نسخة أندرويد (APK)' : 'نسخة الويب'}</span>
+        {CURRENT_APP_VERSION_CODE > 0 && (
+          <span className="font-tabular">رقم البناء #{CURRENT_APP_VERSION_CODE}</span>
         )}
-        <span>{isNative ? 'فحص تحديثات التطبيق' : 'إصدار التطبيق'}</span>
-      </span>
-      <span className="font-tabular text-[#F3DC9B]">v{CURRENT_APP_VERSION}</span>
-    </button>
+      </div>
+
+      {foundUpdate ? (
+        <a
+          href={foundUpdate.downloadUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>تحديث متاح (v{foundUpdate.latestVersion})</span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void handleCheck()}
+          disabled={checking}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/18 border border-white/14 text-white/95 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-60"
+        >
+          {checking ? (
+            <RefreshCw className="w-3.5 h-3.5 text-[#F3DC9B] animate-spin" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-[#F3DC9B]" />
+          )}
+          <span>{checking ? 'جارٍ فحص التحديثات...' : 'فحص وجود تحديث جديد'}</span>
+        </button>
+      )}
+    </div>
   );
 }

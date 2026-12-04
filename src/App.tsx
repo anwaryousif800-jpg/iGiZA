@@ -16,6 +16,8 @@ import {
   BarChart3,
   Download,
   Upload,
+  Bell,
+  Megaphone,
 } from 'lucide-react';
 import {
   archiveEvaluationRecord,
@@ -24,12 +26,16 @@ import {
   createVoiceLog,
   deleteEvaluationRecord,
   ensureUserProfile,
+  isAdminUser,
   seedSampleEvaluations,
   signOutUser,
+  subscribeToAnnouncements,
   subscribeToEvaluations,
   subscribeToVoiceLogs,
   updateEvaluationRecord,
+  type AdminAnnouncement,
 } from './lib/firebase';
+import { isNativeMobileApp } from './lib/apiConfig';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
   getQualitativePresetForScore,
@@ -45,13 +51,42 @@ import { EvaluationMatrixView } from './components/EvaluationMatrixView';
 import { EvaluationFormModal } from './components/EvaluationFormModal';
 import { PrintableReport } from './components/PrintableReport';
 import { PerformanceChartsView } from './components/PerformanceChartsView';
-import { SidebarUpdateCheckButton, UpdateNotifier } from './components/UpdateNotifier';
+import {
+  HeaderVersionBox,
+  SidebarUpdateCheckButton,
+  UpdateNotifier,
+} from './components/UpdateNotifier';
+import {
+  AdminBroadcastPanel,
+  AnnouncementsBanner,
+  AnnouncementsModal,
+} from './components/AdminBroadcastCenter';
 import {
   downloadEvaluationsBackupJson,
   parseAndValidateBackupJson,
 } from './lib/backupRestore';
 
-type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants';
+type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants' | 'broadcast';
+
+const DISMISSED_ANNOUNCEMENTS_KEY = 'giza_dismissed_announcements_v1';
+const LAST_NOTIFIED_ANNOUNCEMENT_KEY = 'giza_last_notified_announcement_v1';
+
+interface GizaNativeBridgeWindow extends Window {
+  GizaNativeNotifications?: {
+    notifyAdminMessage?: (id: string, title: string, body: string) => void;
+  };
+}
+
+function loadDismissedAnnouncements(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_ANNOUNCEMENTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function QualityPortalApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -59,6 +94,12 @@ function QualityPortalApp() {
 
   const [evaluations, setEvaluations] = useState<PerformanceEvaluation[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceInteractionLog[]>([]);
+  const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
+  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() =>
+    loadDismissedAnnouncements()
+  );
+  const [announcementsModalOpen, setAnnouncementsModalOpen] = useState(false);
+  const announcementsInitializedRef = useRef(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
@@ -104,13 +145,15 @@ function QualityPortalApp() {
       } else {
         setEvaluations([]);
         setVoiceLogs([]);
+        setAnnouncements([]);
+        announcementsInitializedRef.current = false;
         setDataLoading(false);
       }
     });
     return () => unsub();
   }, []);
 
-  // Subscribe to real-time Cloud Firestore evaluations & voice logs
+  // Subscribe to real-time Cloud Firestore evaluations, voice logs, and admin announcements
   useEffect(() => {
     if (!authReady || !user) return;
     setDataLoading(true);
@@ -130,9 +173,74 @@ function QualityPortalApp() {
       (err) => setFatalError(err)
     );
 
+    const unsubAnnouncements = subscribeToAnnouncements(
+      (items) => {
+        setAnnouncements(items);
+        const latest = items.find((item) => item.active);
+        if (latest) {
+          let lastNotified = '';
+          try {
+            lastNotified = window.localStorage.getItem(LAST_NOTIFIED_ANNOUNCEMENT_KEY) || '';
+          } catch {
+            lastNotified = '';
+          }
+
+          const createdSec =
+            (latest.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+          const isRecent =
+            createdSec === 0 || Date.now() / 1000 - createdSec <= 600;
+          const shouldAlert =
+            latest.id !== lastNotified &&
+            (announcementsInitializedRef.current || isRecent);
+
+          if (shouldAlert) {
+            try {
+              window.localStorage.setItem(LAST_NOTIFIED_ANNOUNCEMENT_KEY, latest.id);
+            } catch {
+              // ignore storage errors
+            }
+
+            const nativeBridge = (window as GizaNativeBridgeWindow).GizaNativeNotifications;
+            if (nativeBridge && typeof nativeBridge.notifyAdminMessage === 'function') {
+              try {
+                nativeBridge.notifyAdminMessage(latest.id, latest.title, latest.body);
+              } catch {
+                // ignore bridge invocation error
+              }
+            } else if (
+              !isNativeMobileApp() &&
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'
+            ) {
+              try {
+                new Notification(latest.title, {
+                  body: latest.body,
+                  icon: '/giza-logo.png',
+                });
+              } catch {
+                // ignore browser notification restrictions
+              }
+            }
+          } else if (!lastNotified) {
+            try {
+              window.localStorage.setItem(LAST_NOTIFIED_ANNOUNCEMENT_KEY, latest.id);
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+        announcementsInitializedRef.current = true;
+      },
+      (err) => {
+        console.error('Announcements subscription error:', err);
+      }
+    );
+
     return () => {
       unsubEvals();
       unsubLogs();
+      unsubAnnouncements();
     };
   }, [authReady, user]);
 
@@ -288,6 +396,35 @@ function QualityPortalApp() {
     );
   }
 
+  const isAdmin = isAdminUser(user);
+
+  const dismissAnnouncement = (id: string) => {
+    setDismissedAnnouncementIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id].slice(-50);
+      try {
+        window.localStorage.setItem(DISMISSED_ANNOUNCEMENTS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const markAllAnnouncementsRead = () => {
+    const allIds = announcements.map((a) => a.id);
+    setDismissedAnnouncementIds(allIds);
+    try {
+      window.localStorage.setItem(DISMISSED_ANNOUNCEMENTS_KEY, JSON.stringify(allIds));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const unreadAnnouncementsCount = announcements.filter(
+    (item) => item.active && !dismissedAnnouncementIds.includes(item.id)
+  ).length;
+
   const navItems: Array<{
     id: WorkspaceTab;
     label: string;
@@ -324,9 +461,21 @@ function QualityPortalApp() {
       subtitle: `${kpis.uniqueAssistants} عضو مقيّم`,
       icon: Users,
     },
+    ...(isAdmin
+      ? [
+          {
+            id: 'broadcast' as WorkspaceTab,
+            label: 'إرسال إشعارات للمستخدمين',
+            subtitle: 'لوحة المسؤول فقط',
+            icon: Megaphone,
+          },
+        ]
+      : []),
   ];
 
-  const activeNavMeta = navItems.find((n) => n.id === activeTab) ?? navItems[0];
+  const safeActiveTab: WorkspaceTab =
+    activeTab === 'broadcast' && !isAdmin ? 'voice' : activeTab;
+  const activeNavMeta = navItems.find((n) => n.id === safeActiveTab) ?? navItems[0];
   const displayName =
     user.displayName || user.email?.split('@')[0] || 'مسؤول وحدة الجودة';
 
@@ -375,7 +524,7 @@ function QualityPortalApp() {
             <nav className="p-3.5 space-y-2" aria-label="التنقل الرئيسي">
               {navItems.map((item) => {
                 const Icon = item.icon;
-                const active = activeTab === item.id;
+                const active = safeActiveTab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -495,7 +644,26 @@ function QualityPortalApp() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Always-visible Installed App Version Box */}
+              <HeaderVersionBox />
+
+              {/* Official Announcements Inbox Button */}
+              <button
+                type="button"
+                onClick={() => setAnnouncementsModalOpen(true)}
+                aria-label="عرض إشعارات الإدارة"
+                title="إشعارات ورسائل الإدارة"
+                className="relative p-2 rounded-xl bg-white border border-[#065F46]/16 text-[#064E3B] hover:bg-[#ECFDF5] transition-colors cursor-pointer shrink-0"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadAnnouncementsCount > 0 && (
+                  <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold font-tabular flex items-center justify-center">
+                    {unreadAnnouncementsCount}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() =>
@@ -517,7 +685,7 @@ function QualityPortalApp() {
                   setEditingRecord(null);
                   setModalOpen(true);
                 }}
-                className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-gold-glass inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ClipboardCheck className="w-4 h-4 text-[#042F24]" />
                 <span>تقييم جديد</span>
@@ -537,6 +705,14 @@ function QualityPortalApp() {
           <main className="flex-1 p-5 sm:p-8 max-w-[1440px] w-full mx-auto space-y-7">
             {/* Automatic In-App APK Update Notification Banner */}
             <UpdateNotifier onNotify={showToast} />
+
+            {/* Live Admin Broadcast Banner for All Users */}
+            <AnnouncementsBanner
+              announcements={announcements}
+              dismissedIds={dismissedAnnouncementIds}
+              onDismiss={dismissAnnouncement}
+              onOpenAll={() => setAnnouncementsModalOpen(true)}
+            />
 
             {/* 4-Column Translucent Glass Executive KPI Summary Strip */}
             <section
@@ -605,7 +781,7 @@ function QualityPortalApp() {
             </section>
 
             {/* Dynamic Workspace View */}
-            {activeTab === 'voice' && (
+            {safeActiveTab === 'voice' && (
               <div className="space-y-7">
                 <VoiceAssistantStudio
                   evaluations={evaluations}
@@ -648,7 +824,7 @@ function QualityPortalApp() {
               </div>
             )}
 
-            {activeTab === 'analytics' && (
+            {safeActiveTab === 'analytics' && (
               <PerformanceChartsView
                 evaluations={evaluations}
                 loading={dataLoading}
@@ -658,7 +834,7 @@ function QualityPortalApp() {
               />
             )}
 
-            {activeTab === 'matrix' && (
+            {safeActiveTab === 'matrix' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
                 loading={dataLoading}
@@ -682,7 +858,7 @@ function QualityPortalApp() {
               />
             )}
 
-            {activeTab === 'faculty' && (
+            {safeActiveTab === 'faculty' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
                 loading={dataLoading}
@@ -706,7 +882,7 @@ function QualityPortalApp() {
               />
             )}
 
-            {activeTab === 'assistants' && (
+            {safeActiveTab === 'assistants' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
                 loading={dataLoading}
@@ -729,9 +905,25 @@ function QualityPortalApp() {
                 onNotify={showToast}
               />
             )}
+
+            {safeActiveTab === 'broadcast' && isAdmin && (
+              <AdminBroadcastPanel
+                user={user}
+                announcements={announcements}
+                onNotify={showToast}
+              />
+            )}
           </main>
         </div>
       </div>
+
+      {/* Official Announcements History Modal */}
+      <AnnouncementsModal
+        open={announcementsModalOpen}
+        announcements={announcements}
+        onClose={() => setAnnouncementsModalOpen(false)}
+        onMarkAllRead={markAllAnnouncementsRead}
+      />
 
       {/* Manual Add / Edit Modal */}
       <EvaluationFormModal

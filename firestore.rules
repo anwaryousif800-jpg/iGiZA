@@ -119,6 +119,27 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAnnouncement(data) {
+      return data.authorUid is string &&
+        data.authorUid.size() >= 1 &&
+        data.authorUid.size() <= 128 &&
+        data.authorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.authorUid == request.auth.uid &&
+        data.authorName is string &&
+        data.authorName.size() >= 1 &&
+        data.authorName.size() <= 120 &&
+        data.title is string &&
+        data.title.size() >= 2 &&
+        data.title.size() <= 120 &&
+        data.body is string &&
+        data.body.size() >= 2 &&
+        data.body.size() <= 600 &&
+        data.priority in ['normal', 'urgent'] &&
+        data.audience == 'all' &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
     // Collection 1: Private Evaluator Profiles (PII Isolated)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -229,6 +250,32 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidId(logId) &&
         (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Collection 4: Admin-Only Broadcast Announcements (Admin creates/deletes, all verified users read)
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() &&
+        isValidId(announcementId) &&
+        existing().audience == 'all';
+      allow list: if isSignedIn() &&
+        existing().audience == 'all';
+      allow create: if isAdmin() &&
+        isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().keys().hasAll([
+          'authorUid', 'authorName', 'title', 'body',
+          'priority', 'audience', 'active', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'authorUid', 'authorName', 'title', 'body',
+          'priority', 'audience', 'active', 'createdAt'
+        ]) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().audience == 'all' &&
+        incoming().active == true &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
   }
 }

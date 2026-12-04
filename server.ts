@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -7,6 +8,157 @@ import { GoogleGenAI, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const ADMIN_EMAIL = 'anwaryousif800@gmail.com';
+const FCM_UPDATES_TOPIC = 'giza_quality_updates';
+const FCM_CHANNEL_ID = 'giza_quality_updates_high_v2';
+
+function readFirebaseWebApiKey(): string {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { apiKey?: string };
+    return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function verifyAdminFirebaseIdToken(idToken: string): Promise<boolean> {
+  const webApiKey = readFirebaseWebApiKey();
+  if (!webApiKey || !idToken) return false;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      users?: Array<{ email?: string; emailVerified?: boolean }>;
+    };
+    const account = data.users?.[0];
+    return Boolean(
+      account &&
+        account.emailVerified === true &&
+        typeof account.email === 'string' &&
+        account.email.trim().toLowerCase() === ADMIN_EMAIL
+    );
+  } catch {
+    return false;
+  }
+}
+
+function base64UrlEncode(input: string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+async function sendAdminBroadcastFcmPush(
+  title: string,
+  body: string,
+  priority: 'normal' | 'urgent',
+  announcementId: string
+): Promise<{ pushSent: boolean; reason?: string }> {
+  const rawSecret = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!rawSecret) {
+    return { pushSent: false, reason: 'service_account_not_configured' };
+  }
+
+  const decoded = rawSecret.startsWith('{')
+    ? rawSecret
+    : Buffer.from(rawSecret, 'base64').toString('utf8');
+  const sa = JSON.parse(decoded) as {
+    project_id?: string;
+    client_email?: string;
+    private_key?: string;
+    token_uri?: string;
+  };
+  if (!sa.project_id || !sa.client_email || !sa.private_key) {
+    return { pushSent: false, reason: 'invalid_service_account' };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    })
+  );
+  const unsigned = `${header}.${payload}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const sig = signer
+    .sign(sa.private_key, 'base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+
+  const tokenRes = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${unsigned}.${sig}`,
+    }),
+  });
+  const tokenJson = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenRes.ok || !tokenJson.access_token) {
+    throw new Error('تعذر الحصول على رمز إرسال إشعارات Firebase.');
+  }
+
+  const fcmRes = await fetch(
+    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenJson.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          topic: FCM_UPDATES_TOPIC,
+          notification: {
+            title,
+            body,
+          },
+          data: {
+            type: 'admin_broadcast',
+            announcement_id: announcementId,
+            title,
+            body,
+            priority,
+          },
+          android: {
+            priority: 'HIGH',
+            ttl: '86400s',
+            notification: {
+              channel_id: FCM_CHANNEL_ID,
+              sound: 'default',
+              default_sound: true,
+              default_vibrate_timings: true,
+              notification_priority: 'PRIORITY_MAX',
+              visibility: 'PUBLIC',
+            },
+          },
+        },
+      }),
+    }
+  );
+  if (!fcmRes.ok) {
+    throw new Error(`FCM HTTP ${fcmRes.status}`);
+  }
+  return { pushSent: true };
+}
 
 const PORT = 3000;
 const isProduction = process.env.NODE_ENV === 'production';
@@ -732,6 +884,41 @@ async function startServer() {
         message: getErrorText(error).slice(0, 300),
       });
       res.status(500).json({ error: 'تعذر توليد الصوت حالياً.' });
+    }
+  });
+
+  // Admin-Only Broadcast Push Notification (server-verified Firebase ID Token -> FCM HTTP v1)
+  app.post('/api/admin/broadcast-push', aiRateLimiter, async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const verifiedAdmin = await verifyAdminFirebaseIdToken(idToken);
+      if (!verifiedAdmin) {
+        res.status(403).json({ error: 'هذه الصلاحية مخصصة لمسؤول النظام فقط.' });
+        return;
+      }
+
+      const { title, body, priority = 'normal', announcementId = '' } = req.body ?? {};
+      const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 120) : '';
+      const cleanBody = typeof body === 'string' ? body.trim().slice(0, 600) : '';
+      const cleanPriority = priority === 'urgent' ? 'urgent' : 'normal';
+      const cleanId =
+        typeof announcementId === 'string' ? announcementId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) : '';
+
+      if (cleanTitle.length < 2 || cleanBody.length < 2) {
+        res.status(400).json({ error: 'يُرجى إدخال عنوان ومحتوى الرسالة بشكل صحيح.' });
+        return;
+      }
+
+      const result = await sendAdminBroadcastFcmPush(cleanTitle, cleanBody, cleanPriority, cleanId);
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      logEvent('error', {
+        requestId: res.locals.requestId,
+        route: '/api/admin/broadcast-push',
+        message: getErrorText(error).slice(0, 300),
+      });
+      res.status(500).json({ error: 'تم حفظ الإشعار في التطبيق، وتعذر إرسال دفع FCM حالياً.' });
     }
   });
 
