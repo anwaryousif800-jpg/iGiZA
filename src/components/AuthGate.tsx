@@ -1,16 +1,30 @@
-import { useState } from 'react';
-import { FileSpreadsheet, Mic, ShieldCheck, Loader2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { FileSpreadsheet, Mic, ShieldCheck, Loader2, Smartphone, ArrowLeft } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase';
+import { isNativeMobileApp } from '../lib/apiConfig';
 import { GlassIcon, InstituteCrest } from './GlassIcon';
 
 const HERO_ATRIUM_SRC = '/src/assets/images/hero_campus_atrium_1796323979866.jpg';
 
-export function AuthGate() {
+interface AuthGateProps {
+  onNativeEnter?: (displayName: string) => void;
+}
+
+export function AuthGate({ onNativeEnter }: AuthGateProps) {
+  const isNative = isNativeMobileApp();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [evaluatorName, setEvaluatorName] = useState('مسؤول وحدة ضمان الجودة');
 
   const handleGoogleSignIn = async () => {
+    if (isNative) {
+      setError(
+        'تسجيل الدخول المباشر بحساب جوجل داخل تطبيق الهاتف يتطلب ربط ملف google-services.json وبصمة SHA-1 في Firebase Console. يمكنك الدخول مباشرةً الآن باستخدام زر «الدخول المباشر إلى التطبيق» أعلاه مع حفظ تلقائي على الهاتف.'
+      );
+      return;
+    }
+
     setLoading(true);
     setError(null);
     try {
@@ -26,6 +40,12 @@ export function AuthGate() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleNativeSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    onNativeEnter?.(evaluatorName);
   };
 
   return (
@@ -45,7 +65,7 @@ export function AuthGate() {
           </div>
         </div>
 
-        {/* Central Value Proposition & Featured Gold Google Auth Action */}
+        {/* Central Value Proposition & Featured Gold Auth Action */}
         <div className="my-10 max-w-md">
           <p className="text-xs font-bold text-[#047857] mb-3">
             بوابة تقييم الأداء الأكاديمي · المساعد الصوتي الذكي
@@ -96,10 +116,12 @@ export function AuthGate() {
               </GlassIcon>
               <div>
                 <h3 className="text-sm font-bold text-[#06281F]">
-                  حفظ سحابي فوري ومؤمّن عبر Firebase
+                  {isNative ? 'حفظ فوري ومستقر على الهاتف' : 'حفظ سحابي فوري ومؤمّن عبر Firebase'}
                 </h3>
                 <p className="text-xs text-[#4C6A5F] leading-relaxed mt-0.5">
-                  تسجيل دخول آمن بحساب Google مع عزل تام للسجلات ومزامنة لحظية لكل التقييمات.
+                  {isNative
+                    ? 'تُحفظ كافة التقييمات وسجلات الجودة مباشرةً على هاتفك مع إمكانية التصدير إلى إكسيل والطباعة في أي وقت.'
+                    : 'تسجيل دخول آمن بحساب Google مع عزل تام للسجلات ومزامنة لحظية لكل التقييمات.'}
                 </p>
               </div>
             </div>
@@ -108,49 +130,82 @@ export function AuthGate() {
           {error && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/90 border border-[#DC2626]/20 text-xs font-medium text-[#991B1B]"
+              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/90 border border-[#DC2626]/20 text-xs font-medium text-[#991B1B] leading-relaxed"
             >
               {error}
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={handleGoogleSignIn}
-            disabled={loading}
-            className="btn-gold-glass w-full flex items-center justify-center gap-3 px-6 py-3.5 rounded-2xl font-extrabold text-sm disabled:opacity-60 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#065F46]"
-          >
-            {loading ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin text-[#042F24]" />
-                <span>جارٍ تسجيل الدخول عبر جوجل...</span>
-              </>
-            ) : (
-              <>
-                <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-xs shrink-0">
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                    />
-                  </svg>
-                </span>
-                <span>تسجيل الدخول باستخدام حساب Google</span>
-              </>
-            )}
-          </button>
+          {isNative ? (
+            <form onSubmit={handleNativeSubmit} className="space-y-3.5">
+              <div>
+                <label
+                  htmlFor="native-evaluator-name"
+                  className="block text-xs font-bold text-[#064E3B] mb-1.5"
+                >
+                  اسم المسؤول / المقيّم (يظهر في التقارير الرسمية)
+                </label>
+                <input
+                  id="native-evaluator-name"
+                  type="text"
+                  value={evaluatorName}
+                  onChange={(e) => setEvaluatorName(e.target.value)}
+                  placeholder="مثال: أ.د. / مسؤول وحدة ضمان الجودة"
+                  maxLength={120}
+                  className="w-full px-4 py-3 rounded-2xl bg-white/85 border border-[#065F46]/18 text-sm font-semibold text-[#06281F] focus:outline-none focus:ring-2 focus:ring-[#C8A24A]/55"
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn-gold-glass w-full flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl font-extrabold text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#065F46]"
+              >
+                <Smartphone className="w-5 h-5 text-[#042F24]" />
+                <span>الدخول المباشر إلى التطبيق</span>
+                <ArrowLeft className="w-4 h-4 text-[#042F24]" />
+              </button>
+              <p className="text-[11px] text-[#547166] leading-relaxed text-center pt-1">
+                وضع التطبيق الأصلي على الهاتف · لا يتطلب فتح متصفح خارجي ويحفظ بياناتك محلياً بأمان
+              </p>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+              className="btn-gold-glass w-full flex items-center justify-center gap-3 px-6 py-3.5 rounded-2xl font-extrabold text-sm disabled:opacity-60 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#065F46]"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-[#042F24]" />
+                  <span>جارٍ تسجيل الدخول عبر جوجل...</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-xs shrink-0">
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+                      />
+                    </svg>
+                  </span>
+                  <span>تسجيل الدخول باستخدام حساب Google</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Quiet Institutional Footer */}

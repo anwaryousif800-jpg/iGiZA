@@ -29,6 +29,21 @@ import {
   updateEvaluationRecord,
 } from './lib/firebase';
 import {
+  archiveLocalEvaluation,
+  clearNativeDeviceUser,
+  createLocalEvaluation,
+  createLocalVoiceLog,
+  deleteLocalEvaluation,
+  loadLocalEvaluations,
+  loadLocalVoiceLogs,
+  loadNativeDeviceUser,
+  saveNativeDeviceUser,
+  seedLocalSampleEvaluations,
+  updateLocalEvaluation,
+  type NativeDeviceUser,
+} from './lib/localStore';
+import { isNativeMobileApp } from './lib/apiConfig';
+import {
   getQualitativePresetForScore,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
@@ -46,8 +61,12 @@ import { PerformanceChartsView } from './components/PerformanceChartsView';
 type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants';
 
 function QualityPortalApp() {
+  const isNative = isNativeMobileApp();
   const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
+  const [nativeUser, setNativeUser] = useState<NativeDeviceUser | null>(() =>
+    isNative ? loadNativeDeviceUser() : null
+  );
+  const [authReady, setAuthReady] = useState<boolean>(isNative);
 
   const [evaluations, setEvaluations] = useState<PerformanceEvaluation[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceInteractionLog[]>([]);
@@ -80,6 +99,10 @@ function QualityPortalApp() {
   };
 
   useEffect(() => {
+    if (isNative) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -96,11 +119,20 @@ function QualityPortalApp() {
       }
     });
     return () => unsub();
-  }, []);
+  }, [isNative]);
 
-  // Gate Firestore subscriptions strictly behind authReady && user
+  // Load persistent local device storage in native APK mode, or Firestore subscriptions on Web
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady) return;
+
+    if (nativeUser) {
+      setEvaluations(loadLocalEvaluations());
+      setVoiceLogs(loadLocalVoiceLogs());
+      setDataLoading(false);
+      return;
+    }
+
+    if (!user) return;
     setDataLoading(true);
 
     const unsubEvals = subscribeToEvaluations(
@@ -122,7 +154,7 @@ function QualityPortalApp() {
       unsubEvals();
       unsubLogs();
     };
-  }, [authReady, user]);
+  }, [authReady, user, nativeUser]);
 
   // Executive KPI Calculations (Live Firestore metrics)
   const kpis = useMemo(() => {
@@ -151,10 +183,50 @@ function QualityPortalApp() {
     };
   }, [evaluations]);
 
+  const activeSession = nativeUser ?? user;
+
+  const handleNativeEnter = (name: string) => {
+    const saved = saveNativeDeviceUser(name);
+    setNativeUser(saved);
+    setEvaluations(loadLocalEvaluations());
+    setVoiceLogs(loadLocalVoiceLogs());
+    setDataLoading(false);
+  };
+
+  const handleSignOut = async () => {
+    if (nativeUser) {
+      clearNativeDeviceUser();
+      setNativeUser(null);
+      return;
+    }
+    await signOutUser();
+  };
+
   const handleSaveExtractedEvaluations = async (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
   ) => {
+    if (nativeUser) {
+      let nextList = loadLocalEvaluations();
+      for (const item of items) {
+        nextList = createLocalEvaluation(nativeUser.uid, item);
+      }
+      setEvaluations(nextList);
+      setVoiceLogs(
+        createLocalVoiceLog(
+          nativeUser.uid,
+          meta.transcript,
+          meta.assistantReply,
+          items.length,
+          meta.inputMode
+        )
+      );
+      if (items.length > 0) {
+        showToast(`تم تسجيل وحفظ ${items.length} تقييم جديد على هاتفك بنجاح.`);
+      }
+      return;
+    }
+
     if (!user) return;
     for (const item of items) {
       await createEvaluationRecord(user.uid, item);
@@ -172,6 +244,17 @@ function QualityPortalApp() {
   };
 
   const handleManualSubmit = async (data: EvaluationDraftInput, editingId?: string) => {
+    if (nativeUser) {
+      if (editingId) {
+        setEvaluations(updateLocalEvaluation(editingId, data));
+        showToast('تم تحديث بيانات التقييم بنجاح.');
+      } else {
+        setEvaluations(createLocalEvaluation(nativeUser.uid, data));
+        showToast('تم اعتماد وإضافة التقييم الجديد وحفظه على الهاتف.');
+      }
+      return;
+    }
+
     if (!user) return;
     if (editingId) {
       await updateEvaluationRecord(editingId, data);
@@ -183,16 +266,31 @@ function QualityPortalApp() {
   };
 
   const handleArchiveRecord = async (id: string) => {
+    if (nativeUser) {
+      setEvaluations(archiveLocalEvaluation(id));
+      showToast('تم اعتماد وإغلاق السجل نهائياً.');
+      return;
+    }
     await archiveEvaluationRecord(id);
     showToast('تم اعتماد وإغلاق السجل نهائياً.');
   };
 
   const handleDeleteRecord = async (id: string) => {
+    if (nativeUser) {
+      setEvaluations(deleteLocalEvaluation(id));
+      showToast('تم حذف سجل التقييم.');
+      return;
+    }
     await deleteEvaluationRecord(id);
     showToast('تم حذف سجل التقييم.');
   };
 
   const handleSeedSamples = async () => {
+    if (nativeUser) {
+      setEvaluations(seedLocalSampleEvaluations(nativeUser.uid));
+      showToast('تمت إضافة 5 نماذج تقييم تجريبية لمعهد الجيزة على هاتفك بنجاح.');
+      return;
+    }
     if (!user) return;
     await seedSampleEvaluations(user.uid);
     showToast('تمت إضافة 5 نماذج تقييم تجريبية لمعهد الجيزة في قاعدة بيانات Firebase.');
@@ -215,8 +313,8 @@ function QualityPortalApp() {
     );
   }
 
-  if (!user) {
-    return <AuthGate />;
+  if (!activeSession) {
+    return <AuthGate onNativeEnter={handleNativeEnter} />;
   }
 
   const navItems: Array<{
@@ -258,7 +356,8 @@ function QualityPortalApp() {
   ];
 
   const activeNavMeta = navItems.find((n) => n.id === activeTab) ?? navItems[0];
-  const displayName = user.displayName || user.email?.split('@')[0] || 'مسؤول وحدة الجودة';
+  const displayName =
+    activeSession.displayName || activeSession.email?.split('@')[0] || 'مسؤول وحدة الجودة';
 
   return (
     <>
@@ -342,9 +441,9 @@ function QualityPortalApp() {
           {/* Authenticated User Frosted Footer */}
           <div className="p-4 border-t border-white/14 bg-white/6 backdrop-blur-md">
             <div className="flex items-center gap-3 mb-3.5">
-              {user.photoURL ? (
+              {activeSession.photoURL ? (
                 <img
-                  src={user.photoURL}
+                  src={activeSession.photoURL}
                   alt={displayName}
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-full object-cover ring-2 ring-[#F1D78C]/75"
@@ -356,12 +455,12 @@ function QualityPortalApp() {
               )}
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-extrabold text-white truncate">{displayName}</p>
-                <p className="text-[11px] text-[#F3DC9B]/90 truncate">{user.email}</p>
+                <p className="text-[11px] text-[#F3DC9B]/90 truncate">{activeSession.email}</p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => void signOutUser()}
+              onClick={() => void handleSignOut()}
               className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/18 text-white text-xs font-bold transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5 text-[#F3DC9B]" />
@@ -445,7 +544,9 @@ function QualityPortalApp() {
                   <p className="text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
                     {kpis.total}
                   </p>
-                  <p className="text-[11px] text-[#5F7B70] mt-1.5">محفوظة سحابياً في Firebase</p>
+                  <p className="text-[11px] text-[#5F7B70] mt-1.5">
+                    {nativeUser ? 'محفوظة محلياً على الهاتف' : 'محفوظة سحابياً في Firebase'}
+                  </p>
                 </div>
                 <GlassIcon variant="emerald-mist" size="md">
                   <ClipboardCheck className="w-5 h-5" />

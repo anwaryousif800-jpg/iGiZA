@@ -20,7 +20,7 @@ import {
   type VoiceInteractionLog,
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
-import { buildApiUrl } from '../lib/apiConfig';
+import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 
 const VOICE_PRISM_SRC = '/src/assets/images/voice_ai_prism_1796323980633.jpg';
 
@@ -242,6 +242,11 @@ export function VoiceAssistantStudio({
         setProcessing(true);
         setStatusLabel('جارٍ تفريغ الصوت وتحليل درجات التقييم عبر الذكاء الاصطناعي...');
         try {
+          if (isNativeApiMissing()) {
+            throw new Error(
+              'المساعد الصوتي في تطبيق الهاتف يحتاج إضافة رابط خادم الذكاء الاصطناعي (api_base_url) عند بناء ملف الـ APK. يمكنك الآن استخدام التقييم اليدوي والرسوم البيانية وتصدير إكسيل والطباعة بشكل كامل.'
+            );
+          }
           const audioBase64 = await blobToBase64(blob);
           const ctx = buildContextPayload();
           const res = await fetch(buildApiUrl('/api/assistant/voice'), {
@@ -325,6 +330,11 @@ export function VoiceAssistantStudio({
     setProcessing(true);
     setStatusLabel('جارٍ تحليل التقييم واستخراج المؤشرات وحفظها تلقائياً...');
     try {
+      if (isNativeApiMissing()) {
+        throw new Error(
+          'المساعد الذكي في تطبيق الهاتف يحتاج إضافة رابط خادم الذكاء الاصطناعي (api_base_url) عند بناء ملف الـ APK. يمكنك الآن استخدام زر «تقييم جديد» والرسوم البيانية وتصدير إكسيل والطباعة بشكل كامل.'
+        );
+      }
       const ctx = buildContextPayload();
       const res = await fetch(buildApiUrl('/api/assistant/text'), {
         method: 'POST',
