@@ -1,13 +1,15 @@
 /**
  * Configures the generated Capacitor Android project with:
  * 1. Official microphone, notification (Android 13+), wake-lock, boot-completed & battery-exemption permissions.
- * 2. 3-Layer Native Android Background & Lock-Screen Notification Engine:
- *    - AlarmManager (setAndAllowWhileIdle every 5 min) -> wakes briefly even in Doze/locked screen & closed app
- *    - AndroidX WorkManager (expedited OneTimeWorkRequest + 15-min PeriodicWorkRequest safety net)
- *    - BootUpdateReceiver (re-arms automatically after phone reboot or app update)
- *    - First-run Battery Optimization Exemption prompt (critical for Xiaomi/HyperOS/Samsung/Oppo)
- * 3. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + fallback default_web_client_id).
- * 4. Proper status bar insets (prevents Android 15/16 edge-to-edge overlap behind clock/battery icons).
+ * 2. INSTANT Closed-App Push Notifications via Firebase Cloud Messaging (FCM):
+ *    - Subscribes every device automatically to FCM topic "giza_quality_updates"
+ *    - Receives high-priority push messages via Google Play Services in 1-2 seconds
+ *      EVEN WHEN THE APP IS COMPLETELY CLOSED, SWIPED AWAY, OR SCREEN LOCKED
+ *    - Opens the APK download URL in 1 tap when the user taps the notification
+ * 3. Backup Background Safety Net (AlarmManager + WorkManager + BootUpdateReceiver)
+ *    in case FCM secret is not yet configured.
+ * 4. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + fallback default_web_client_id).
+ * 5. Hardware-accelerated WebView & proper status bar insets (Android 15/16 safe).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +19,7 @@ const PACKAGE_DIR = path.join('android', 'app', 'src', 'main', 'java', ...PACKAG
 const GITHUB_REPO = (process.env.VITE_GITHUB_REPO || 'anwaryousif800-jpg/IGIZA').trim();
 const VERSION_CODE = process.env.VERSION_CODE || '1';
 const VERSION_NAME = process.env.VERSION_NAME || '1.0.1';
+const FCM_TOPIC = 'giza_quality_updates';
 
 function readFirebaseConfig() {
   try {
@@ -57,9 +60,27 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', '<application\n        android:hardwareAccelerated="true"');
   }
 
-  // Register BootUpdateReceiver & UpdateAlarmReceiver so background checks survive app kill, Doze & reboot
-  if (!xml.includes('BootUpdateReceiver')) {
-    const receiversXml = `
+  // Register FCM Messaging Service, default notification channel/icon/color, and backup receivers
+  if (!xml.includes('GizaFirebaseMessagingService')) {
+    const fcmAndReceiversXml = `
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="giza_quality_updates_high_v2" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@mipmap/ic_launcher" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/giza_emerald" />
+
+        <service
+            android:name=".GizaFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".BootUpdateReceiver"
             android:enabled="true"
@@ -76,11 +97,11 @@ function updateAndroidManifest() {
             android:enabled="true"
             android:exported="false" />
     </application>`;
-    xml = xml.replace('</application>', receiversXml);
+    xml = xml.replace('</application>', fcmAndReceiversXml);
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');
-  console.log('Updated AndroidManifest.xml with audio, notification, alarm & battery-exemption permissions.');
+  console.log('Updated AndroidManifest.xml with FCM instant push service, audio, notification & hardware acceleration.');
 }
 
 function updateGradleFiles() {
@@ -90,14 +111,22 @@ function updateGradleFiles() {
     gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${VERSION_CODE}`);
     gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${VERSION_NAME}"`);
 
+    const depsToAdd = [];
     if (!gradle.includes('androidx.work:work-runtime')) {
-      gradle = gradle.replace(
-        /dependencies\s*\{/,
-        `dependencies {\n    implementation "androidx.work:work-runtime:2.9.1"\n    implementation "androidx.core:core:1.13.1"`
-      );
+      depsToAdd.push('    implementation "androidx.work:work-runtime:2.9.1"');
+      depsToAdd.push('    implementation "androidx.core:core:1.13.1"');
     }
+    if (!gradle.includes('firebase-messaging')) {
+      depsToAdd.push('    implementation platform("com.google.firebase:firebase-bom:33.5.1")');
+      depsToAdd.push('    implementation "com.google.firebase:firebase-messaging"');
+    }
+
+    if (depsToAdd.length > 0) {
+      gradle = gradle.replace(/dependencies\s*\{/, `dependencies {\n${depsToAdd.join('\n')}`);
+    }
+
     fs.writeFileSync(gradlePath, gradle, 'utf8');
-    console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, WorkManager).`);
+    console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, FCM + WorkManager).`);
   }
 
   const varsPath = path.join('android', 'variables.gradle');
@@ -111,8 +140,30 @@ function updateGradleFiles() {
   }
 }
 
-function updateStringsXml() {
-  const stringsPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+function updateStringsAndColorsXml() {
+  const valuesDir = path.join('android', 'app', 'src', 'main', 'res', 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+
+  // Ensure @color/giza_emerald exists for FCM default notification accent color
+  const colorsPath = path.join(valuesDir, 'colors.xml');
+  if (fs.existsSync(colorsPath)) {
+    let colorsXml = fs.readFileSync(colorsPath, 'utf8');
+    if (!colorsXml.includes('giza_emerald')) {
+      colorsXml = colorsXml.replace(
+        '</resources>',
+        '    <color name="giza_emerald">#064E3B</color>\n</resources>'
+      );
+      fs.writeFileSync(colorsPath, colorsXml, 'utf8');
+    }
+  } else {
+    fs.writeFileSync(
+      colorsPath,
+      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="giza_emerald">#064E3B</color>\n</resources>\n`,
+      'utf8'
+    );
+  }
+
+  const stringsPath = path.join(valuesDir, 'strings.xml');
   if (!fs.existsSync(stringsPath)) return;
 
   const fbConfig = readFirebaseConfig();
@@ -147,10 +198,99 @@ function updateStylesXml() {
   }
 }
 
-function writeNativeBackgroundNotificationClasses() {
+function writeNativeNotificationClasses() {
   fs.mkdirSync(PACKAGE_DIR, { recursive: true });
 
-  // 1. UpdateCheckWorker.java — Checks GitHub Releases natively in background & posts Lock-Screen High-Priority Notification
+  // 1. GizaFirebaseMessagingService.java — Instant 1-2s Push Receiver via Google Play Services (works even when app is completely closed)
+  const fcmServiceJava = `package ${PACKAGE_NAME};
+
+import android.content.pm.PackageInfo;
+import android.os.Build;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+
+import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.firebase.messaging.FirebaseMessagingService;
+import com.google.firebase.messaging.RemoteMessage;
+
+import java.util.Map;
+
+public class GizaFirebaseMessagingService extends FirebaseMessagingService {
+    private static final String TAG = "GizaFCMService";
+    public static final String UPDATES_TOPIC = "${FCM_TOPIC}";
+    private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
+
+    @Override
+    public void onNewToken(@NonNull String token) {
+        super.onNewToken(token);
+        try {
+            FirebaseMessaging.getInstance().subscribeToTopic(UPDATES_TOPIC);
+        } catch (Exception e) {
+            Log.w(TAG, "Topic re-subscription deferred: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
+        super.onMessageReceived(remoteMessage);
+        try {
+            UpdateCheckWorker.ensureNotificationChannel(this);
+            Map<String, String> data = remoteMessage.getData();
+
+            String latestVersion = data.get("version");
+            String versionCodeStr = data.get("version_code");
+            String tag = data.get("tag");
+            String downloadUrl = data.get("download_url");
+
+            if (downloadUrl == null || !downloadUrl.startsWith(ALLOWED_URL_PREFIX)) {
+                downloadUrl = "https://github.com/${GITHUB_REPO}/releases/latest";
+            }
+
+            // Skip notification if this phone is already running this or a newer version
+            if (versionCodeStr != null && !versionCodeStr.isEmpty()) {
+                try {
+                    long incomingCode = Long.parseLong(versionCodeStr.trim());
+                    PackageInfo pkgInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                    long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? pkgInfo.getLongVersionCode()
+                        : pkgInfo.versionCode;
+                    if (incomingCode > 0 && incomingCode <= currentCode) {
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            String title = null;
+            String body = null;
+            if (remoteMessage.getNotification() != null) {
+                title = remoteMessage.getNotification().getTitle();
+                body = remoteMessage.getNotification().getBody();
+            }
+
+            String cleanVersion = (latestVersion != null && !latestVersion.isEmpty())
+                ? latestVersion
+                : "جديد";
+            if (title == null || title.isEmpty()) {
+                title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + cleanVersion + ")";
+            }
+            if (body == null || body.isEmpty()) {
+                body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
+            }
+
+            UpdateCheckWorker.postCustomUpdateNotification(this, title, body, downloadUrl);
+            if (tag != null && !tag.isEmpty()) {
+                UpdateCheckWorker.markTagNotified(this, tag);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed handling FCM message: " + e.getMessage());
+        }
+    }
+}
+`;
+
+  // 2. UpdateCheckWorker.java — Notification Channel, Shared Notification Builder & Backup Polling Worker
   const workerJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -212,13 +352,17 @@ public class UpdateCheckWorker extends Worker {
         }
     }
 
+    public static void markTagNotified(@NonNull Context context, @NonNull String tag) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(KEY_LAST_NOTIFIED_TAG, tag).apply();
+    }
+
     @NonNull
     @Override
     public Result doWork() {
         Context context = getApplicationContext();
         try {
             ensureNotificationChannel(context);
-            // Always keep the 5-minute Doze-safe alarm chain alive
             UpdateAlarmReceiver.scheduleNextAlarm(context);
 
             JSONObject release = fetchLatestRelease();
@@ -258,8 +402,10 @@ public class UpdateCheckWorker extends Worker {
                 return Result.success();
             }
 
-            postLockScreenUpdateNotification(context, latestVersion, downloadUrl);
-            prefs.edit().putString(KEY_LAST_NOTIFIED_TAG, tag).apply();
+            String title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")";
+            String body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
+            postCustomUpdateNotification(context, title, body, downloadUrl);
+            markTagNotified(context, tag);
             return Result.success();
         } catch (Exception e) {
             Log.w(TAG, "Background update check failed, will retry later: " + e.getMessage());
@@ -359,13 +505,20 @@ public class UpdateCheckWorker extends Worker {
         }
     }
 
-    private void postLockScreenUpdateNotification(Context context, String latestVersion, String downloadUrl) {
+    public static void postCustomUpdateNotification(
+        @NonNull Context context,
+        @NonNull String title,
+        @NonNull String body,
+        @NonNull String downloadUrl
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
                 return;
             }
         }
+
+        ensureNotificationChannel(context);
 
         Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
         downloadIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -380,9 +533,6 @@ public class UpdateCheckWorker extends Worker {
             downloadIntent,
             pendingFlags
         );
-
-        String title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")";
-        String body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -402,7 +552,7 @@ public class UpdateCheckWorker extends Worker {
 }
 `;
 
-  // 2. UpdateAlarmReceiver.java — Fires every 5 minutes even in Doze mode / locked screen / closed app
+  // 3. UpdateAlarmReceiver.java — Backup Doze-safe alarm receiver
   const alarmReceiverJava = `package ${PACKAGE_NAME};
 
 import android.app.AlarmManager;
@@ -422,18 +572,15 @@ import androidx.work.WorkManager;
 
 public class UpdateAlarmReceiver extends BroadcastReceiver {
     private static final int ALARM_REQUEST_CODE = 202655;
-    private static final long CHECK_INTERVAL_MS = 5L * 60L * 1000L; // 5 minutes
+    private static final long CHECK_INTERVAL_MS = 5L * 60L * 1000L;
     private static final String EXPEDITED_WORK_NAME = "giza_quality_alarm_update_check";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null) return;
         UpdateCheckWorker.ensureNotificationChannel(context);
-
-        // Immediately schedule the next 5-minute Doze-safe wake check
         scheduleNextAlarm(context);
 
-        // Dispatch an expedited WorkManager job to check GitHub Releases right now
         Constraints constraints = new Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build();
@@ -473,7 +620,7 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 3. BootUpdateReceiver.java — Arms both AlarmManager (5 min) + WorkManager (15 min) & survives device reboot
+  // 4. BootUpdateReceiver.java — Re-arms backup checks & survives device reboot
   const receiverJava = `package ${PACKAGE_NAME};
 
 import android.content.BroadcastReceiver;
@@ -504,10 +651,8 @@ public class BootUpdateReceiver extends BroadcastReceiver {
     }
 
     public static void scheduleBackgroundUpdateWorker(@NonNull Context context, boolean runImmediate) {
-        // 1. Arm Doze-safe 5-minute AlarmManager check (works even when screen is locked & app is closed)
         UpdateAlarmReceiver.scheduleNextAlarm(context);
 
-        // 2. Arm 15-minute WorkManager PeriodicWorkRequest as OS-managed safety net
         Constraints constraints = new Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build();
@@ -542,7 +687,7 @@ public class BootUpdateReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 4. MainActivity.java — Status bar insets, Android 13+ notification permission, Xiaomi/OEM battery exemption prompt & background scheduler
+  // 5. MainActivity.java — Subscribes to FCM instant push topic, handles 1-tap notification download, hardware GPU WebView, status bar insets
   const mainActivityJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -554,6 +699,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -566,11 +712,14 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.google.firebase.messaging.FirebaseMessaging;
 
 public class MainActivity extends BridgeActivity {
+    private static final String TAG = "GizaMainActivity";
     private static final int REQ_POST_NOTIFICATIONS = 4012;
     private static final String PREFS_NAME = "giza_quality_updater_prefs";
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
+    private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -602,6 +751,12 @@ public class MainActivity extends BridgeActivity {
         // Prepare High-Importance Lock-Screen Notification Channel
         UpdateCheckWorker.ensureNotificationChannel(this);
 
+        // Subscribe to Firebase Cloud Messaging (FCM) topic for INSTANT closed-app push notifications
+        subscribeToInstantUpdatePush();
+
+        // If user tapped a closed-app FCM update notification, immediately launch APK download
+        handleUpdateNotificationIntent(getIntent());
+
         // Request POST_NOTIFICATIONS permission on Android 13+ (API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -618,14 +773,55 @@ public class MainActivity extends BridgeActivity {
             promptBatteryExemptionOnce();
         }
 
-        // Schedule native Android background update checks (AlarmManager 5-min + WorkManager 15-min)
+        // Keep backup background update checker armed as secondary safety net
         BootUpdateReceiver.scheduleBackgroundUpdateWorker(this, false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleUpdateNotificationIntent(intent);
+    }
+
+    private void subscribeToInstantUpdatePush() {
+        try {
+            FirebaseMessaging.getInstance()
+                .subscribeToTopic(GizaFirebaseMessagingService.UPDATES_TOPIC)
+                .addOnCompleteListener(task -> {
+                    if (task.isSuccessful()) {
+                        Log.i(TAG, "Subscribed to FCM instant updates topic.");
+                    } else {
+                        Log.w(TAG, "FCM topic subscription pending retry.");
+                    }
+                });
+        } catch (Exception e) {
+            Log.w(TAG, "FCM initialization skipped: " + e.getMessage());
+        }
+    }
+
+    private void handleUpdateNotificationIntent(Intent intent) {
+        if (intent == null) return;
+        Bundle extras = intent.getExtras();
+        if (extras == null) return;
+        String downloadUrl = extras.getString("download_url", "");
+        if (downloadUrl != null && downloadUrl.startsWith(ALLOWED_URL_PREFIX)) {
+            intent.removeExtra("download_url");
+            try {
+                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
+                browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(browserIntent);
+            } catch (Exception e) {
+                Log.w(TAG, "Could not launch update download URL: " + e.getMessage());
+            }
+        }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_POST_NOTIFICATIONS) {
+            subscribeToInstantUpdatePush();
             promptBatteryExemptionOnce();
         }
     }
@@ -646,21 +842,21 @@ public class MainActivity extends BridgeActivity {
             intent.setData(Uri.parse("package:" + getPackageName()));
             startActivity(intent);
         } catch (Exception ignored) {
-            // Some custom ROMs handle battery optimization via Settings only
         }
     }
 }
 `;
 
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaFirebaseMessagingService.java'), fcmServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateCheckWorker.java'), workerJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated 3-layer native Android background/lock-screen notification classes.');
+  console.log('Generated native Android FCM instant push service & notification classes.');
 }
 
 updateAndroidManifest();
 updateGradleFiles();
-updateStringsXml();
+updateStringsAndColorsXml();
 updateStylesXml();
-writeNativeBackgroundNotificationClasses();
+writeNativeNotificationClasses();
