@@ -887,6 +887,20 @@ async function startServer() {
     }
   });
 
+  // Admin-Only check whether closed-app FCM push service account is configured
+  app.get('/api/admin/push-status', aiRateLimiter, async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization || '';
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const verifiedAdmin = await verifyAdminFirebaseIdToken(idToken);
+    if (!verifiedAdmin) {
+      res.status(403).json({ error: 'هذه الصلاحية مخصصة لمسؤول النظام فقط.' });
+      return;
+    }
+    res.json({
+      fcmConfigured: Boolean((process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim()),
+    });
+  });
+
   // Admin-Only Broadcast Push Notification (server-verified Firebase ID Token -> FCM HTTP v1)
   app.post('/api/admin/broadcast-push', aiRateLimiter, async (req: Request, res: Response) => {
     try {

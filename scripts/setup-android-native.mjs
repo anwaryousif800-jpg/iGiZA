@@ -1,19 +1,17 @@
 /**
  * Configures the generated Capacitor Android project with:
- * 1. Official microphone, notification (Android 13+), exact-alarm (Android 12+), wake-lock,
- *    boot-completed & battery-exemption permissions.
- * 2. INSTANT Closed-App Push Notifications via Firebase Cloud Messaging (FCM):
- *    - Subscribes every device automatically to FCM topic "giza_quality_updates"
- *    - Retries subscription on resume and token refresh
- *    - Handles BOTH App Updates (opens APK download) AND Admin Broadcast Messages (opens app)
- * 3. BULLETPROOF Closed-App Background Engine (works even WITHOUT FCM secret or backend server!):
- *    - Exact Doze-safe AlarmManager (setExactAndAllowWhileIdle every 2 minutes) + goAsync() + WakeLock
- *      so checks run directly even when the app is completely closed/swiped away from Recents
- *    - Checks BOTH GitHub Releases (new APK updates) AND Firestore /announcements (Admin messages)
- *      using persistent native FirebaseAuth ID tokens
- *    - WorkManager periodic worker (15 min) + BootUpdateReceiver survive device reboots
- *    - Re-arms alarm automatically in MainActivity.onStop() whenever user closes/leaves the app
- * 4. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + fallback default_web_client_id).
+ * 1. Official microphone, notification (Android 13+), exact-alarm, foreground-service (remoteMessaging),
+ *    wake-lock, boot-completed & battery-exemption permissions.
+ * 2. ALWAYS-ON CLOSED-APP PUSH LISTENER SERVICE (GizaPushListenerService):
+ *    - Works EVEN AFTER pressing "إغلاق الكل" (Close All) on Samsung One UI / Xiaomi / Oppo
+ *    - Uses android:stopWithTask="false" + START_STICKY + foregroundServiceType="remoteMessaging"
+ *    - Requires ZERO Firebase Service Account Private Key & ZERO external server!
+ *    - Checks Firestore /announcements every 15 seconds (using persistent native FirebaseAuth token)
+ *      and GitHub Releases every 3 minutes, firing loud lock-screen notifications immediately
+ *    - Uses a silent IMPORTANCE_MIN service channel so it never clutters the status bar
+ * 3. Instant FCM Push Receiver (GizaFirebaseMessagingService) + Exact Alarm + WorkManager + BootReceiver
+ *    as additional layers (sharing seen announcement IDs to guarantee zero duplicate alerts).
+ * 4. Reliable Google Sign-In setup (rgcfaIncludeGoogle=true + google-services plugin + fallback client ID).
  * 5. Hardware-accelerated WebView & proper status bar insets (Android 15/16 safe).
  */
 import fs from 'node:fs';
@@ -61,6 +59,9 @@ function updateAndroidManifest() {
     'android.permission.VIBRATE',
     'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
     'android.permission.SCHEDULE_EXACT_ALARM',
+    'android.permission.USE_EXACT_ALARM',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING',
   ];
 
   const missingPerms = permissions
@@ -76,9 +77,9 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', '<application\n        android:hardwareAccelerated="true"');
   }
 
-  // Register FCM Messaging Service, default notification channel/icon/color, and closed-app receivers
-  if (!xml.includes('GizaFirebaseMessagingService')) {
-    const fcmAndReceiversXml = `
+  // Register GizaPushListenerService (survives "Close All"), FCM Messaging Service, and receivers
+  if (!xml.includes('GizaPushListenerService')) {
+    const servicesAndReceiversXml = `
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="giza_quality_updates_high_v2" />
@@ -88,6 +89,13 @@ function updateAndroidManifest() {
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@color/giza_emerald" />
+
+        <service
+            android:name=".GizaPushListenerService"
+            android:enabled="true"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="remoteMessaging" />
 
         <service
             android:name=".GizaFirebaseMessagingService"
@@ -113,11 +121,11 @@ function updateAndroidManifest() {
             android:enabled="true"
             android:exported="false" />
     </application>`;
-    xml = xml.replace('</application>', fcmAndReceiversXml);
+    xml = xml.replace('</application>', servicesAndReceiversXml);
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');
-  console.log('Updated AndroidManifest.xml with FCM, exact-alarm closed-app engine, audio & GPU acceleration.');
+  console.log('Updated AndroidManifest.xml with GizaPushListenerService (stopWithTask=false, remoteMessaging), FCM & audio.');
 }
 
 function updateGradleFiles() {
@@ -146,8 +154,27 @@ function updateGradleFiles() {
       gradle = gradle.replace(/dependencies\s*\{/, `dependencies {\n${depsToAdd.join('\n')}`);
     }
 
+    // Guarantee google-services plugin is applied whenever google-services.json is present
+    if (!gradle.includes('com.google.gms.google-services')) {
+      gradle += `\napply plugin: 'com.google.gms.google-services'\n`;
+    }
+
     fs.writeFileSync(gradlePath, gradle, 'utf8');
     console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, FCM + Auth + WorkManager).`);
+  }
+
+  // Ensure root android/build.gradle includes google-services classpath
+  const rootGradlePath = path.join('android', 'build.gradle');
+  if (fs.existsSync(rootGradlePath)) {
+    let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+    if (!rootGradle.includes('com.google.gms:google-services')) {
+      rootGradle = rootGradle.replace(
+        /dependencies\s*\{/,
+        `dependencies {\n        classpath 'com.google.gms:google-services:4.4.2'`
+      );
+      fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+      console.log('Added com.google.gms:google-services classpath to android/build.gradle.');
+    }
   }
 
   const varsPath = path.join('android', 'variables.gradle');
@@ -165,7 +192,6 @@ function updateStringsAndColorsXml() {
   const valuesDir = path.join('android', 'app', 'src', 'main', 'res', 'values');
   fs.mkdirSync(valuesDir, { recursive: true });
 
-  // Ensure @color/giza_emerald exists for FCM default notification accent color
   const colorsPath = path.join(valuesDir, 'colors.xml');
   if (fs.existsSync(colorsPath)) {
     let colorsXml = fs.readFileSync(colorsPath, 'utf8');
@@ -222,7 +248,198 @@ function updateStylesXml() {
 function writeNativeNotificationClasses() {
   fs.mkdirSync(PACKAGE_DIR, { recursive: true });
 
-  // 1. GizaFirebaseMessagingService.java — Instant 1-2s Push Receiver via Google Play Services
+  // 1. GizaPushListenerService.java — Always-On Closed-App Listener (Survives Samsung "Close All" / Swipe Away!)
+  const pushListenerServiceJava = `package ${PACKAGE_NAME};
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.util.Log;
+
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Lightweight, low-power native Android Foreground Service (remoteMessaging + stopWithTask=false).
+ * Stays alive even when the user presses "Close All" (إغلاق الكل) on Samsung One UI / Xiaomi / Oppo,
+ * checking Firestore /announcements every 15 seconds and GitHub Releases every 3 minutes —
+ * delivering loud lock-screen notifications with ZERO Firebase private key or external backend required.
+ */
+public class GizaPushListenerService extends Service {
+    private static final String TAG = "GizaPushListener";
+    private static final String SERVICE_CHANNEL_ID = "giza_push_service_silent_v1";
+    private static final int SERVICE_NOTIFICATION_ID = 202699;
+    private ScheduledExecutorService scheduler;
+    private long lastGithubCheckMs = 0L;
+
+    public static void startSafely(Context context, boolean fromForeground) {
+        if (context == null) return;
+        // Require notification permission on Android 13+ before starting foreground service
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        }
+        // From background (Android 12+), only start foreground service if battery optimization is ignored
+        if (!fromForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(context.getPackageName())) {
+                return;
+            }
+        }
+        try {
+            Intent intent = new Intent(context.getApplicationContext(), GizaPushListenerService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(context.getApplicationContext(), intent);
+            } else {
+                context.getApplicationContext().startService(intent);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Deferred starting push listener service: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureSilentServiceChannel();
+        UpdateCheckWorker.ensureNotificationChannel(this);
+        promoteToForeground();
+        startPollingLoop();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        promoteToForeground();
+        startPollingLoop();
+        return START_STICKY;
+    }
+
+    private void ensureSilentServiceChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager == null) return;
+            NotificationChannel channel = new NotificationChannel(
+                SERVICE_CHANNEL_ID,
+                "خدمة استقبال إشعارات وحدة الجودة",
+                NotificationManager.IMPORTANCE_MIN
+            );
+            channel.setDescription("قناة صامتة لضمان وصول الإشعارات حتى بعد إغلاق التطبيق.");
+            channel.setShowBadge(false);
+            channel.enableVibration(false);
+            channel.enableLights(false);
+            channel.setSound(null, null);
+            channel.setLockscreenVisibility(NotificationCompat.VISIBILITY_SECRET);
+            manager.createNotificationChannel(channel);
+        }
+    }
+
+    private void promoteToForeground() {
+        try {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                this,
+                SERVICE_NOTIFICATION_ID,
+                openIntent,
+                pendingFlags
+            );
+
+            Notification notification = new NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("وحدة ضمان الجودة")
+                .setContentText("استقبال الإشعارات الفورية مفعّل")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setOngoing(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setContentIntent(pendingIntent)
+                .build();
+
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    SERVICE_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+                );
+            } else {
+                startForeground(SERVICE_NOTIFICATION_ID, notification);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not promote listener service to foreground: " + e.getMessage());
+        }
+    }
+
+    private synchronized void startPollingLoop() {
+        if (scheduler != null && !scheduler.isShutdown()) {
+            return;
+        }
+        scheduler = Executors.newSingleThreadScheduledExecutor();
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                // 1. Check Admin Announcements in Firestore every 15 seconds (fast closed-app alerts!)
+                UpdateCheckWorker.checkFirestoreAdminAnnouncementsSafe(getApplicationContext());
+
+                // 2. Check GitHub Releases for new APK updates every 3 minutes
+                long now = System.currentTimeMillis();
+                if (now - lastGithubCheckMs >= 180_000L) {
+                    lastGithubCheckMs = now;
+                    UpdateCheckWorker.checkGithubAppUpdateSafe(getApplicationContext());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Push listener cycle skipped: " + e.getMessage());
+            }
+        }, 5, 15, TimeUnit.SECONDS);
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // User swiped the app away or tapped "Close All" (إغلاق الكل): keep alarms armed & stay alive!
+        UpdateAlarmReceiver.scheduleQuickAlarm(getApplicationContext(), 10_000L);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            scheduler = null;
+        }
+        UpdateAlarmReceiver.scheduleQuickAlarm(getApplicationContext(), 15_000L);
+        super.onDestroy();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
+`;
+
+  // 2. GizaFirebaseMessagingService.java — Instant 1-2s Push Receiver via Google Play Services (FCM)
   const fcmServiceJava = `package ${PACKAGE_NAME};
 
 import android.content.Context;
@@ -314,7 +531,6 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
                 downloadUrl = "https://github.com/${GITHUB_REPO}/releases/latest";
             }
 
-            // Skip notification if this phone is already running this or a newer version
             if (versionCodeStr != null && !versionCodeStr.isEmpty()) {
                 try {
                     long incomingCode = Long.parseLong(versionCodeStr.trim());
@@ -364,7 +580,7 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
 }
 `;
 
-  // 2. UpdateCheckWorker.java — Checks BOTH GitHub APK Updates AND Firestore Admin Announcements while app is CLOSED
+  // 3. UpdateCheckWorker.java — Checks BOTH GitHub APK Updates AND Firestore Admin Announcements
   const workerJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -452,13 +668,13 @@ public class UpdateCheckWorker extends Worker {
         prefs.edit().putString(KEY_CACHED_ID_TOKEN, token).apply();
     }
 
-    public static boolean isAnnouncementAlreadySeen(@NonNull Context context, @NonNull String id) {
+    public static synchronized boolean isAnnouncementAlreadySeen(@NonNull Context context, @NonNull String id) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         Set<String> seen = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
         return seen != null && seen.contains(id);
     }
 
-    public static void markAnnouncementSeen(@NonNull Context context, @NonNull String id) {
+    public static synchronized void markAnnouncementSeen(@NonNull Context context, @NonNull String id) {
         if (id.isEmpty()) return;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         Set<String> existing = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
@@ -467,7 +683,7 @@ public class UpdateCheckWorker extends Worker {
         prefs.edit().putStringSet(KEY_SEEN_ANNOUNCEMENTS, updated).apply();
     }
 
-    public static void markAnnouncementsSeenBatch(@NonNull Context context, @NonNull JSONArray ids) {
+    public static synchronized void markAnnouncementsSeenBatch(@NonNull Context context, @NonNull JSONArray ids) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         Set<String> existing = prefs.getStringSet(KEY_SEEN_ANNOUNCEMENTS, null);
         Set<String> updated = existing != null ? new HashSet<>(existing) : new HashSet<>();
@@ -493,19 +709,22 @@ public class UpdateCheckWorker extends Worker {
         }
     }
 
-    /**
-     * Runs BOTH closed-app checks directly (callable from UpdateAlarmReceiver.goAsync() AND WorkManager).
-     */
     public static void runAllBackgroundChecks(@NonNull Context context) {
         ensureNotificationChannel(context);
         UpdateAlarmReceiver.scheduleNextAlarm(context);
+        checkGithubAppUpdateSafe(context);
+        checkFirestoreAdminAnnouncementsSafe(context);
+    }
 
+    public static void checkGithubAppUpdateSafe(@NonNull Context context) {
         try {
             checkGithubAppUpdate(context);
         } catch (Exception e) {
             Log.w(TAG, "GitHub update check skipped: " + e.getMessage());
         }
+    }
 
+    public static void checkFirestoreAdminAnnouncementsSafe(@NonNull Context context) {
         try {
             checkFirestoreAdminAnnouncements(context);
         } catch (Exception e) {
@@ -546,15 +765,18 @@ public class UpdateCheckWorker extends Worker {
         markTagNotified(context, tag);
     }
 
-    private static String resolveFreshFirebaseIdToken(@NonNull Context context) {
-        // 1. Prefer native FirebaseAuth (persists across closed app & device reboot)
+    private static String resolveFreshFirebaseIdToken(@NonNull Context context, boolean forceRefresh) {
         try {
             if (FirebaseApp.getApps(context).isEmpty()) {
                 FirebaseApp.initializeApp(context);
             }
             FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
             if (currentUser != null) {
-                GetTokenResult tokenResult = Tasks.await(currentUser.getIdToken(true), 10, TimeUnit.SECONDS);
+                GetTokenResult tokenResult = Tasks.await(
+                    currentUser.getIdToken(forceRefresh),
+                    10,
+                    TimeUnit.SECONDS
+                );
                 if (tokenResult != null && tokenResult.getToken() != null && !tokenResult.getToken().isEmpty()) {
                     saveCachedIdToken(context, tokenResult.getToken());
                     return tokenResult.getToken();
@@ -564,13 +786,12 @@ public class UpdateCheckWorker extends Worker {
             Log.w(TAG, "Native FirebaseAuth token refresh fallback: " + e.getMessage());
         }
 
-        // 2. Fallback to cached token synced from WebView
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         return prefs.getString(KEY_CACHED_ID_TOKEN, "");
     }
 
     private static void checkFirestoreAdminAnnouncements(@NonNull Context context) throws Exception {
-        String idToken = resolveFreshFirebaseIdToken(context);
+        String idToken = resolveFreshFirebaseIdToken(context, false);
         if (idToken == null || idToken.isEmpty()) {
             return;
         }
@@ -588,6 +809,13 @@ public class UpdateCheckWorker extends Worker {
             + "}}";
 
         String responseText = httpPostJson(queryUrl, payload, idToken);
+        if (responseText == null || responseText.isEmpty()) {
+            // Token may have expired while app stayed closed for >1h; retry once with forced refresh
+            String refreshedToken = resolveFreshFirebaseIdToken(context, true);
+            if (refreshedToken != null && !refreshedToken.isEmpty() && !refreshedToken.equals(idToken)) {
+                responseText = httpPostJson(queryUrl, payload, refreshedToken);
+            }
+        }
         if (responseText == null || responseText.isEmpty()) {
             return;
         }
@@ -876,7 +1104,7 @@ public class UpdateCheckWorker extends Worker {
 }
 `;
 
-  // 3. UpdateAlarmReceiver.java — Direct goAsync() + WakeLock + Exact Doze-Safe Alarm every 2 min
+  // 4. UpdateAlarmReceiver.java — Self-healing Alarm Receiver (restarts PushListenerService + checks directly)
   const alarmReceiverJava = `package ${PACKAGE_NAME};
 
 import android.app.AlarmManager;
@@ -896,7 +1124,7 @@ import java.util.concurrent.Executors;
 public class UpdateAlarmReceiver extends BroadcastReceiver {
     private static final String TAG = "GizaAlarmReceiver";
     private static final int ALARM_REQUEST_CODE = 202655;
-    private static final long CHECK_INTERVAL_MS = 2L * 60L * 1000L; // Every 2 minutes while closed
+    private static final long CHECK_INTERVAL_MS = 2L * 60L * 1000L;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
     @Override
@@ -904,6 +1132,9 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
         if (context == null) return;
         final Context appContext = context.getApplicationContext();
         final PendingResult pendingResult = goAsync();
+
+        // Keep persistent closed-app listener alive whenever battery is unrestricted
+        GizaPushListenerService.startSafely(appContext, false);
 
         EXECUTOR.execute(() -> {
             PowerManager.WakeLock wakeLock = null;
@@ -933,6 +1164,10 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
     }
 
     public static void scheduleNextAlarm(@NonNull Context context) {
+        scheduleQuickAlarm(context, CHECK_INTERVAL_MS);
+    }
+
+    public static void scheduleQuickAlarm(@NonNull Context context, long delayMs) {
         AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return;
 
@@ -948,7 +1183,7 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
             flags
         );
 
-        long triggerAtMillis = System.currentTimeMillis() + CHECK_INTERVAL_MS;
+        long triggerAtMillis = System.currentTimeMillis() + Math.max(5_000L, delayMs);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (alarmManager.canScheduleExactAlarms()) {
@@ -988,7 +1223,7 @@ public class UpdateAlarmReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 4. BootUpdateReceiver.java — Re-arms closed-app checks & survives device reboot
+  // 5. BootUpdateReceiver.java — Re-arms closed-app listener & survives device reboot
   const receiverJava = `package ${PACKAGE_NAME};
 
 import android.content.BroadcastReceiver;
@@ -1015,6 +1250,7 @@ public class BootUpdateReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (context == null) return;
         UpdateCheckWorker.ensureNotificationChannel(context);
+        GizaPushListenerService.startSafely(context, false);
         scheduleBackgroundUpdateWorker(context, true);
     }
 
@@ -1055,7 +1291,7 @@ public class BootUpdateReceiver extends BroadcastReceiver {
 }
 `;
 
-  // 5. MainActivity.java — FCM topic sync, closed-app alarm re-arm onStop, JS bridge for seen/token/battery settings
+  // 6. MainActivity.java — Starts GizaPushListenerService on launch, subscribes to FCM, re-arms alarms onStop
   const mainActivityJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
@@ -1100,6 +1336,9 @@ public class MainActivity extends BridgeActivity {
         public void notifyAdminMessage(String id, String title, String body) {
             if (title == null || body == null) return;
             String safeId = (id != null && !id.isEmpty()) ? id : String.valueOf(System.currentTimeMillis());
+            if (UpdateCheckWorker.isAnnouncementAlreadySeen(MainActivity.this, safeId)) {
+                return;
+            }
             UpdateCheckWorker.postAdminBroadcastNotification(
                 MainActivity.this,
                 safeId,
@@ -1122,7 +1361,8 @@ public class MainActivity extends BridgeActivity {
                 } catch (Exception ignored) {
                 }
             }
-            // Re-arm closed-app background checks right after auth sync
+            // Start persistent closed-app push listener & arm exact alarms right after sign-in sync
+            GizaPushListenerService.startSafely(MainActivity.this, true);
             UpdateAlarmReceiver.scheduleNextAlarm(MainActivity.this);
         }
 
@@ -1199,7 +1439,6 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
 
-                // Fallback: open app notification settings
                 try {
                     Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                     intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
@@ -1234,7 +1473,7 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
-        // Keep WebView cleanly below the Android status bar & above navigation bar on all Android versions
+        // Keep WebView cleanly below the Android status bar & above navigation bar
         WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
@@ -1246,16 +1485,10 @@ public class MainActivity extends BridgeActivity {
             });
         }
 
-        // Prepare High-Importance Lock-Screen Notification Channel
         UpdateCheckWorker.ensureNotificationChannel(this);
-
-        // Subscribe to Firebase Cloud Messaging (FCM) topic for INSTANT closed-app push notifications
         subscribeToInstantUpdatePush();
-
-        // If user tapped a closed-app FCM update notification, immediately launch APK download
         handleUpdateNotificationIntent(getIntent());
 
-        // Request POST_NOTIFICATIONS permission on Android 13+ (API 33+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -1265,19 +1498,21 @@ public class MainActivity extends BridgeActivity {
                     REQ_POST_NOTIFICATIONS
                 );
             } else {
+                GizaPushListenerService.startSafely(this, true);
                 promptBatteryExemptionOnce();
             }
         } else {
+            GizaPushListenerService.startSafely(this, true);
             promptBatteryExemptionOnce();
         }
 
-        // Arm exact Doze-safe closed-app checker + WorkManager safety net
         BootUpdateReceiver.scheduleBackgroundUpdateWorker(this, false);
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        GizaPushListenerService.startSafely(this, true);
         if (!fcmSubscribed) {
             subscribeToInstantUpdatePush();
         }
@@ -1286,7 +1521,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         super.onStop();
-        // Guarantee closed-app alarm is freshly armed every time user closes/leaves the app
         UpdateAlarmReceiver.scheduleNextAlarm(this);
     }
 
@@ -1299,7 +1533,9 @@ public class MainActivity extends BridgeActivity {
 
     private void subscribeToInstantUpdatePush() {
         try {
-            FirebaseMessaging.getInstance()
+            FirebaseMessaging messaging = FirebaseMessaging.getInstance();
+            messaging.setAutoInitEnabled(true);
+            messaging
                 .subscribeToTopic(GizaFirebaseMessagingService.UPDATES_TOPIC)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
@@ -1335,6 +1571,7 @@ public class MainActivity extends BridgeActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_POST_NOTIFICATIONS) {
+            GizaPushListenerService.startSafely(this, true);
             subscribeToInstantUpdatePush();
             promptBatteryExemptionOnce();
             UpdateAlarmReceiver.scheduleNextAlarm(this);
@@ -1362,12 +1599,13 @@ public class MainActivity extends BridgeActivity {
 }
 `;
 
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaPushListenerService.java'), pushListenerServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaFirebaseMessagingService.java'), fcmServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateCheckWorker.java'), workerJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated upgraded closed-app Android notification engine (FCM + Direct Exact-Alarm Firestore/GitHub checker).');
+  console.log('Generated GizaPushListenerService (survives Close All) + FCM + Firestore closed-app notification classes.');
 }
 
 updateAndroidManifest();

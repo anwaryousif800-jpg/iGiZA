@@ -1,0 +1,41 @@
+name: Send Instant Closed-App Push Notification
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: 'عنوان الإشعار للمستخدمين'
+        required: true
+        type: string
+      body:
+        description: 'نص الرسالة'
+        required: true
+        type: string
+      priority:
+        description: 'الأهمية (normal أو urgent)'
+        required: true
+        default: 'normal'
+        type: choice
+        options:
+          - normal
+          - urgent
+
+jobs:
+  send-fcm-broadcast:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Send instant closed-app FCM push to all Android phones
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          PUSH_TITLE: ${{ inputs.title }}
+          PUSH_BODY: ${{ inputs.body }}
+          PUSH_PRIORITY: ${{ inputs.priority }}
+        run: node scripts/send-fcm-broadcast.mjs
