@@ -22,9 +22,11 @@ function readFirebaseWebApiKey(): string {
   }
 }
 
-async function verifyAdminFirebaseIdToken(idToken: string): Promise<boolean> {
+async function verifyFirebaseIdTokenAccount(
+  idToken: string
+): Promise<{ email: string; emailVerified: boolean } | null> {
   const webApiKey = readFirebaseWebApiKey();
-  if (!webApiKey || !idToken) return false;
+  if (!webApiKey || !idToken) return null;
   try {
     const res = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
@@ -34,20 +36,44 @@ async function verifyAdminFirebaseIdToken(idToken: string): Promise<boolean> {
         body: JSON.stringify({ idToken }),
       }
     );
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const data = (await res.json()) as {
       users?: Array<{ email?: string; emailVerified?: boolean }>;
     };
     const account = data.users?.[0];
-    return Boolean(
-      account &&
-        account.emailVerified === true &&
-        typeof account.email === 'string' &&
-        account.email.trim().toLowerCase() === ADMIN_EMAIL
-    );
+    if (!account || account.emailVerified !== true || typeof account.email !== 'string') {
+      return null;
+    }
+    return {
+      email: account.email.trim().toLowerCase(),
+      emailVerified: true,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function verifySignedInFirebaseIdToken(idToken: string): Promise<boolean> {
+  const account = await verifyFirebaseIdTokenAccount(idToken);
+  return Boolean(account && account.emailVerified);
+}
+
+async function verifyAdminFirebaseIdToken(idToken: string): Promise<boolean> {
+  const account = await verifyFirebaseIdTokenAccount(idToken);
+  return Boolean(account && account.emailVerified && account.email === ADMIN_EMAIL);
+}
+
+async function requireSignedInUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const authHeader = req.headers.authorization || '';
+  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const verified = await verifySignedInFirebaseIdToken(idToken);
+  if (!verified) {
+    res.status(401).json({
+      error: 'يُرجى تسجيل الدخول بحساب Google الموثّق لاستخدام المساعد الذكي.',
+    });
+    return;
+  }
+  next();
 }
 
 function base64UrlEncode(input: string): string {
@@ -706,8 +732,8 @@ async function startServer() {
     });
   });
 
-  // Voice dictation -> Transcription -> Structured Extraction -> Optional TTS
-  app.post('/api/assistant/voice', aiRateLimiter, async (req: Request, res: Response) => {
+  // Voice dictation -> Transcription -> Structured Extraction -> Optional TTS (Verified Firebase Auth required)
+  app.post('/api/assistant/voice', aiRateLimiter, requireSignedInUser, async (req: Request, res: Response) => {
     try {
       const {
         audioBase64,
@@ -793,8 +819,8 @@ async function startServer() {
     }
   });
 
-  // Natural language text command -> Structured Extraction -> Optional TTS
-  app.post('/api/assistant/text', aiRateLimiter, async (req: Request, res: Response) => {
+  // Natural language text command -> Structured Extraction -> Optional TTS (Verified Firebase Auth required)
+  app.post('/api/assistant/text', aiRateLimiter, requireSignedInUser, async (req: Request, res: Response) => {
     try {
       if (!process.env.GEMINI_API_KEY) {
         res.status(500).json({ error: 'خدمة الذكاء الاصطناعي غير مهيأة على الخادم حالياً.' });
@@ -857,8 +883,8 @@ async function startServer() {
     }
   });
 
-  // On-demand Arabic Text-to-Speech replay
-  app.post('/api/assistant/tts', aiRateLimiter, async (req: Request, res: Response) => {
+  // On-demand Arabic Text-to-Speech replay (Verified Firebase Auth required)
+  app.post('/api/assistant/tts', aiRateLimiter, requireSignedInUser, async (req: Request, res: Response) => {
     try {
       if (!checkAndIncrementDailyBudget()) {
         res.status(429).json({

@@ -130,8 +130,24 @@ export async function checkForAppUpdate(
       (a.name || '').toLowerCase().endsWith('.apk')
     );
 
-    const downloadUrl = apkAsset?.browser_download_url || release.html_url || '';
-    const releasePageUrl = release.html_url || '';
+    const isTrustedGithubReleaseUrl = (rawUrl: string): boolean => {
+      if (!rawUrl) return false;
+      try {
+        const parsed = new URL(rawUrl);
+        return (
+          parsed.protocol === 'https:' &&
+          parsed.hostname === 'github.com' &&
+          parsed.pathname.toLowerCase().startsWith(`/${repo.toLowerCase()}/`)
+        );
+      } catch {
+        return false;
+      }
+    };
+
+    const rawDownloadUrl = apkAsset?.browser_download_url || release.html_url || '';
+    const rawReleasePageUrl = release.html_url || '';
+    const downloadUrl = isTrustedGithubReleaseUrl(rawDownloadUrl) ? rawDownloadUrl : '';
+    const releasePageUrl = isTrustedGithubReleaseUrl(rawReleasePageUrl) ? rawReleasePageUrl : '';
 
     const hasNewerCode =
       CURRENT_APP_VERSION_CODE > 0 && latestVersionCode > CURRENT_APP_VERSION_CODE;

@@ -21,7 +21,21 @@ import {
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
+import { auth } from '../lib/firebase';
 import { parseArabicCommandLocally } from '../lib/onDeviceVoiceParser';
+
+async function buildAuthJsonHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const idToken = await auth.currentUser?.getIdToken();
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+  } catch {
+    // Fallback handled gracefully by server auth check / on-device parser
+  }
+  return headers;
+}
 
 interface BrowserSpeechRecognitionEvent {
   results: {
@@ -216,9 +230,10 @@ export function VoiceAssistantStudio({
     }
     try {
       setIsPlayingAudio(true);
+      const headers = await buildAuthJsonHeaders();
       const res = await fetch(buildApiUrl('/api/assistant/tts'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ text }),
       });
       const data = await res.json();
@@ -415,9 +430,10 @@ export function VoiceAssistantStudio({
         try {
           const audioBase64 = await blobToBase64(blob);
           const ctx = buildContextPayload();
+          const headers = await buildAuthJsonHeaders();
           const res = await fetch(buildApiUrl('/api/assistant/voice'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               audioBase64,
               mimeType: cleanMime,
@@ -515,9 +531,10 @@ export function VoiceAssistantStudio({
         return;
       }
       const ctx = buildContextPayload();
+      const headers = await buildAuthJsonHeaders();
       const res = await fetch(buildApiUrl('/api/assistant/text'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           text: trimmed,
           ...ctx,
