@@ -35,7 +35,7 @@ import {
   updateEvaluationRecord,
   type AdminAnnouncement,
 } from './lib/firebase';
-import { isNativeMobileApp } from './lib/apiConfig';
+import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
   getQualitativePresetForScore,
@@ -208,6 +208,8 @@ function QualityPortalApp() {
               } catch {
                 // ignore bridge invocation error
               }
+            } else if (notifyDesktop(latest.title, latest.body)) {
+              // Native Windows 10/11 OS notification delivered via Electron tray/main process
             } else if (
               !isNativeMobileApp() &&
               typeof window !== 'undefined' &&
@@ -507,36 +509,37 @@ function QualityPortalApp() {
 
         {/* Floating Royal Emerald Sidebar Rail */}
         <aside
-          className={`fixed lg:sticky top-0 lg:top-4 right-0 z-40 h-screen lg:h-[calc(100vh-2rem)] lg:my-4 lg:mr-4 w-[278px] shrink-0 glass-sidebar-emerald lg:rounded-[26px] text-white flex flex-col justify-between overflow-hidden transition-transform duration-150 ease-out lg:translate-x-0 ${
+          className={`fixed lg:sticky top-0 lg:top-4 right-0 z-40 h-[100dvh] lg:h-[calc(100vh-2rem)] lg:my-4 lg:mr-4 w-[min(86vw,304px)] lg:w-[278px] shrink-0 glass-sidebar-emerald lg:rounded-[26px] text-white flex flex-col overflow-hidden transition-transform duration-150 ease-out lg:translate-x-0 ${
             mobileMenuOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
           }`}
         >
-          <div>
-            {/* Brand Header */}
-            <div className="px-5 pb-5 border-b border-white/14 flex items-center justify-between gap-2 pt-[max(1.25rem,calc(env(safe-area-inset-top)+0.5rem))]">
-              <div className="flex items-center gap-3 min-w-0">
-                <InstituteCrest size={44} />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-[#F3DC9B] truncate">
-                    معهد الجيزة العالي
-                  </p>
-                  <h1 className="text-sm font-extrabold text-white leading-snug truncate">
-                    وحدة ضمان الجودة
-                  </h1>
-                </div>
+          {/* Fixed Brand Header */}
+          <div className="shrink-0 px-4 pb-3.5 border-b border-white/14 flex items-center justify-between gap-2 pt-[max(1rem,calc(env(safe-area-inset-top)+0.45rem))]">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <InstituteCrest size={40} />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-bold text-[#F3DC9B] truncate">
+                  معهد الجيزة العالي
+                </p>
+                <h1 className="text-[13px] sm:text-sm font-extrabold text-white leading-snug">
+                  وحدة ضمان الجودة
+                </h1>
               </div>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="إغلاق القائمة"
-                className="lg:hidden p-2 rounded-xl text-white/80 hover:bg-white/12 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="إغلاق القائمة"
+              className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-white/85 hover:bg-white/12 shrink-0 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
+          {/* Scrollable Navigation + User Footer (guarantees zero bottom clipping on any Android phone/font size) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col justify-between">
             {/* Navigation Links */}
-            <nav className="p-3.5 space-y-2" aria-label="التنقل الرئيسي">
+            <nav className="p-3 space-y-1.5" aria-label="التنقل الرئيسي">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = safeActiveTab === item.id;
@@ -548,20 +551,20 @@ function QualityPortalApp() {
                       setActiveTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-right transition-all duration-180 cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all duration-180 cursor-pointer ${
                       active
                         ? 'bg-white/16 text-white ring-1 ring-[#F1D78C]/55 shadow-[0_10px_22px_-12px_rgba(4,47,36,0.5)]'
-                        : 'text-white/78 hover:bg-white/10 hover:text-white'
+                        : 'text-white/80 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <GlassIcon variant={active ? 'gold' : 'emerald'} size="sm">
                       <Icon className="w-4 h-4" />
                     </GlassIcon>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-extrabold truncate">{item.label}</div>
+                      <div className="text-xs font-extrabold leading-snug">{item.label}</div>
                       <div
                         className={`text-[11px] truncate mt-0.5 ${
-                          active ? 'text-[#F3DC9B]' : 'text-white/62'
+                          active ? 'text-[#F3DC9B]' : 'text-white/65'
                         }`}
                       >
                         {item.subtitle}
@@ -571,84 +574,84 @@ function QualityPortalApp() {
                 );
               })}
             </nav>
-          </div>
 
-          {/* Authenticated User Footer */}
-          <div className="p-4 border-t border-white/14 bg-[#04392B]/90">
-            <div className="flex items-center gap-3 mb-3.5">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-10 h-10 rounded-full object-cover ring-2 ring-[#F1D78C]/75"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F1D78C] to-[#C69834] text-[#042F24] flex items-center justify-center text-sm font-extrabold">
-                  {displayName.slice(0, 1)}
+            {/* Authenticated User Footer */}
+            <div className="p-3.5 pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] border-t border-white/14 bg-[#04392B]/90">
+              <div className="flex items-center gap-2.5 mb-3">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-full object-cover ring-2 ring-[#F1D78C]/75 shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#F1D78C] to-[#C69834] text-[#042F24] flex items-center justify-center text-sm font-extrabold shrink-0">
+                    {displayName.slice(0, 1)}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-extrabold text-white truncate">{displayName}</p>
+                  <p className="text-[11px] text-[#F3DC9B]/90 truncate">{user.email}</p>
                 </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-extrabold text-white truncate">{displayName}</p>
-                <p className="text-[11px] text-[#F3DC9B]/90 truncate">{user.email}</p>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 mb-2">
+              <div className="grid grid-cols-2 gap-2 mb-2">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  disabled={evaluations.length === 0}
+                  className="flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer"
+                  title="تنزيل نسخة احتياطية JSON بملف محمي برمز تحقق"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
+                  <span>نسخ احتياطي</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  disabled={restoringBackup}
+                  className="flex items-center justify-center gap-1 px-2 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer"
+                  title="استعادة نسخة احتياطية JSON مع التحقق التلقائي من السلامة"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
+                  <span>{restoringBackup ? 'استعادة...' : 'استعادة'}</span>
+                </button>
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void handleRestoreBackupFile(e)}
+                  className="hidden"
+                  aria-label="استعادة ملف نسخة احتياطية JSON"
+                />
+              </div>
+              <SidebarUpdateCheckButton onNotify={showToast} />
               <button
                 type="button"
-                onClick={handleExportBackup}
-                disabled={evaluations.length === 0}
-                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold transition-colors cursor-pointer"
-                title="تنزيل نسخة احتياطية JSON بملف محمي برمز تحقق"
+                onClick={() => void handleSignOut()}
+                className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/18 text-white text-xs font-bold transition-colors cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
-                <span>نسخ احتياطي</span>
+                <LogOut className="w-3.5 h-3.5 text-[#F3DC9B]" />
+                <span>تسجيل الخروج</span>
               </button>
-              <button
-                type="button"
-                onClick={() => backupFileInputRef.current?.click()}
-                disabled={restoringBackup}
-                className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/18 disabled:opacity-45 border border-white/16 text-white text-[11px] font-bold transition-colors cursor-pointer"
-                title="استعادة نسخة احتياطية JSON مع التحقق التلقائي من السلامة"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#F3DC9B] shrink-0" />
-                <span>{restoringBackup ? 'جارٍ الاستعادة...' : 'استعادة'}</span>
-              </button>
-              <input
-                ref={backupFileInputRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={(e) => void handleRestoreBackupFile(e)}
-                className="hidden"
-                aria-label="استعادة ملف نسخة احتياطية JSON"
-              />
             </div>
-            <SidebarUpdateCheckButton onNotify={showToast} />
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/18 text-white text-xs font-bold transition-colors cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5 text-[#F3DC9B]" />
-              <span>تسجيل الخروج</span>
-            </button>
           </div>
         </aside>
 
         {/* Main Frosted Glass Workspace Viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Clean Frosted White Glass Top Header */}
-          <header className="sticky top-0 z-20 glass-header px-5 sm:px-8 flex items-center justify-between gap-4 pt-[env(safe-area-inset-top)] min-h-17">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="sticky top-0 z-20 glass-header px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 pt-[env(safe-area-inset-top)] min-h-14 sm:min-h-16 overflow-x-clip">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="فتح القائمة"
-                className="lg:hidden p-2 rounded-xl text-[#064E3B] hover:bg-[#ECFDF5] cursor-pointer"
+                className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-[#064E3B] hover:bg-[#ECFDF5] shrink-0 cursor-pointer"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <div className="flex items-center gap-2 text-sm min-w-0">
+              <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
                 <span className="text-[#547166] hidden sm:inline whitespace-nowrap">
                   وحدة ضمان الجودة
                 </span>
@@ -659,7 +662,7 @@ function QualityPortalApp() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {/* Always-visible Installed App Version Box */}
               <HeaderVersionBox />
 
@@ -669,7 +672,7 @@ function QualityPortalApp() {
                 onClick={() => setAnnouncementsModalOpen(true)}
                 aria-label="عرض إشعارات الإدارة"
                 title="إشعارات ورسائل الإدارة"
-                className="relative p-2 rounded-xl bg-white border border-[#065F46]/16 text-[#064E3B] hover:bg-[#ECFDF5] transition-colors cursor-pointer shrink-0"
+                className="relative min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-white border border-[#065F46]/16 text-[#064E3B] hover:bg-[#ECFDF5] transition-colors cursor-pointer shrink-0"
               >
                 <Bell className="w-4 h-4" />
                 {unreadAnnouncementsCount > 0 && (
@@ -688,7 +691,7 @@ function QualityPortalApp() {
                   )
                 }
                 disabled={evaluations.length === 0}
-                className="btn-frost-glass hidden sm:inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-frost-glass hidden md:inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Printer className="w-4 h-4 text-[#065F46]" />
                 <span>طباعة التقرير</span>
@@ -700,24 +703,25 @@ function QualityPortalApp() {
                   setEditingRecord(null);
                   setModalOpen(true);
                 }}
-                className="btn-gold-glass inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-gold-glass inline-flex items-center justify-center gap-1 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ClipboardCheck className="w-4 h-4 text-[#042F24]" />
-                <span>تقييم جديد</span>
+                <ClipboardCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#042F24] shrink-0" />
+                <span className="hidden min-[380px]:inline">تقييم جديد</span>
+                <span className="min-[380px]:hidden">تقييم</span>
               </button>
             </div>
           </header>
 
           {/* Toast Feedback Banner */}
           {toast && (
-            <div className="fixed bottom-5 left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#064E3B] text-white text-xs font-bold shadow-[0_14px_28px_-10px_rgba(4,47,36,0.45)] border border-[#F1D78C]/55">
+            <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#064E3B] text-white text-xs font-bold shadow-[0_14px_28px_-10px_rgba(4,47,36,0.45)] border border-[#F1D78C]/55">
               <CheckCircle2 className="w-4 h-4 text-[#F3DC9B] shrink-0" />
-              <span>{toast}</span>
+              <span className="leading-relaxed">{toast}</span>
             </div>
           )}
 
           {/* Main Airy Content Container */}
-          <main className="flex-1 p-5 sm:p-8 max-w-[1440px] w-full mx-auto space-y-7">
+          <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-5 sm:space-y-7">
             {/* Automatic In-App APK Update Notification Banner */}
             <UpdateNotifier onNotify={showToast} />
 
@@ -729,79 +733,96 @@ function QualityPortalApp() {
               onOpenAll={() => setAnnouncementsModalOpen(true)}
             />
 
-            {/* 4-Column Translucent Glass Executive KPI Summary Strip */}
+            {/* 4-Column Translucent Glass Executive KPI Summary Strip (2x2 balanced on phones) */}
             <section
               aria-label="مؤشرات الأداء الرئيسية"
-              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5"
+              className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5"
             >
-              <div className="glass-panel rounded-[22px] p-5 flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#4C6A5F]">إجمالي التقييمات المسجلة</p>
-                  <p className="text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
+              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                    إجمالي التقييمات
+                  </p>
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
                     {kpis.total}
                   </p>
-                  <p className="text-[11px] text-[#5F7B70] mt-1.5">
-                    محفوظة سحابياً في Firebase
+                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 truncate">
+                    محفوظة سحابياً
                   </p>
                 </div>
-                <GlassIcon variant="emerald-mist" size="md">
-                  <ClipboardCheck className="w-5 h-5" />
-                </GlassIcon>
+                <div className="hidden min-[380px]:block shrink-0">
+                  <GlassIcon variant="emerald-mist" size="sm">
+                    <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </GlassIcon>
+                </div>
               </div>
 
-              <div className="glass-panel rounded-[22px] p-5 flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#4C6A5F]">متوسط الأداء التدريسي</p>
-                  <p className="text-[1.75rem] font-extrabold text-[#065F46] mt-1 leading-tight">
+              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                    متوسط الأداء
+                  </p>
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold text-[#065F46] mt-1 leading-tight truncate">
                     {kpis.total > 0 ? getQualitativePresetForScore(kpis.avgPerformance).label : '—'}
                   </p>
-                  <p className="text-[11px] text-[#5F7B70] mt-1.5 font-tabular">
-                    {kpis.total > 0 ? `مؤشر ${kpis.avgPerformance}% · الجودة الأكاديمية` : 'بانتظار أول تقييم'}
+                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 font-tabular truncate">
+                    {kpis.total > 0 ? `مؤشر ${kpis.avgPerformance}%` : 'بانتظار تقييم'}
                   </p>
                 </div>
-                <GlassIcon variant="emerald-mist" size="md">
-                  <TrendingUp className="w-5 h-5" />
-                </GlassIcon>
+                <div className="hidden min-[380px]:block shrink-0">
+                  <GlassIcon variant="emerald-mist" size="sm">
+                    <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </GlassIcon>
+                </div>
               </div>
 
-              <div className="glass-panel rounded-[22px] p-5 flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#4C6A5F]">متوسط رضا الطلاب</p>
-                  <p className="text-[1.75rem] font-extrabold text-[#9A7520] mt-1 leading-tight">
+              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                    متوسط رضا الطلاب
+                  </p>
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold text-[#9A7520] mt-1 leading-tight truncate">
                     {kpis.total > 0 ? getQualitativePresetForScore(kpis.avgSatisfaction).label : '—'}
                   </p>
-                  <p className="text-[11px] text-[#5F7B70] mt-1.5 font-tabular">
-                    {kpis.total > 0 ? `مؤشر ${kpis.avgSatisfaction}% · التقييم اليومي` : 'بانتظار أول تقييم'}
+                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 font-tabular truncate">
+                    {kpis.total > 0 ? `مؤشر ${kpis.avgSatisfaction}%` : 'بانتظار تقييم'}
                   </p>
                 </div>
-                <GlassIcon variant="gold-mist" size="md">
-                  <Award className="w-5 h-5" />
-                </GlassIcon>
+                <div className="hidden min-[380px]:block shrink-0">
+                  <GlassIcon variant="gold-mist" size="sm">
+                    <Award className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </GlassIcon>
+                </div>
               </div>
 
-              <div className="glass-panel rounded-[22px] p-5 flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#4C6A5F]">الأعضاء المقيّمون</p>
-                  <p className="text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
+              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                    الأعضاء المقيّمون
+                  </p>
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
                     {kpis.uniqueFaculty + kpis.uniqueAssistants}
                   </p>
-                  <p className="text-[11px] text-[#5F7B70] mt-1.5">
-                    {kpis.uniqueFaculty} تدريس · {kpis.uniqueAssistants} هيئة معاونة
+                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 truncate">
+                    {kpis.uniqueFaculty} تدريس · {kpis.uniqueAssistants} معاونة
                   </p>
                 </div>
-                <GlassIcon variant="crystal" size="md">
-                  <Users className="w-5 h-5" />
-                </GlassIcon>
+                <div className="hidden min-[380px]:block shrink-0">
+                  <GlassIcon variant="crystal" size="sm">
+                    <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                  </GlassIcon>
+                </div>
               </div>
             </section>
 
             {/* Dynamic Workspace View */}
             {safeActiveTab === 'voice' && (
-              <div className="space-y-7">
+              <div className="space-y-5 sm:space-y-7">
                 <VoiceAssistantStudio
                   evaluations={evaluations}
                   voiceLogs={voiceLogs}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
+                  onPrintReport={handlePrintReport}
                 />
                 <div className="perf-section">
                   <PerformanceChartsView

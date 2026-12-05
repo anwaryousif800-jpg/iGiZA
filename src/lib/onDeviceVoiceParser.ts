@@ -4,6 +4,10 @@ import {
   type AssistantApiResponse,
   type PerformanceEvaluation,
 } from '../types/quality';
+import {
+  findMatchingPersonReports,
+  isPersonSearchIntent,
+} from './personReportEngine';
 
 function normalizeArabic(text: string): string {
   return text
@@ -481,6 +485,31 @@ export function parseArabicCommandLocally(
   const trimmed = text.trim();
   const normAll = normalizeArabic(trimmed);
   const existingNames = Array.from(new Set(evaluations.map((e) => e.facultyName)));
+
+  // 1. Instant Person Search & Individual Detailed Reports (single or multiple names)
+  if (isPersonSearchIntent(trimmed, evaluations)) {
+    const reports = findMatchingPersonReports(trimmed, evaluations);
+    if (reports.length > 0) {
+      const matchedNames = reports.map((r) => r.facultyName);
+      const assistantReply =
+        reports.length === 1
+          ? reports[0].spokenSummary
+          : `تم العثور على ${reports.length} أشخاص وإعداد تقرير مفصل مستقل لكل شخص على حدة: ${reports
+              .map(
+                (r) =>
+                  `${r.facultyName} (العمل: ${r.avgPerformance}% ${r.overallGrade} · رضا الطلاب: ${r.avgSatisfaction}%)`
+              )
+              .join('، و')}.`;
+      return {
+        action: 'person_report',
+        transcript: trimmed,
+        assistantReply,
+        evaluations: [],
+        matchedNames,
+        audioReplyBase64: null,
+      };
+    }
+  }
 
   const queryRes = handleRichQuery(normAll, trimmed, evaluations);
   if (queryRes) return queryRes;

@@ -5,6 +5,8 @@ import {
   buildBackupPayload,
   parseAndValidateBackupJson,
 } from '../src/lib/backupRestore';
+import { findMatchingPersonReports } from '../src/lib/personReportEngine';
+import { extractEvaluationsFromDocumentTextLocally } from '../src/lib/documentParser';
 
 let passed = 0;
 
@@ -37,6 +39,25 @@ const sampleHistory: PerformanceEvaluation[] = [
     performanceGrade: 'ممتاز',
     notes: 'التزام كامل ومتميز.',
     source: 'manual',
+    voiceTranscript: '',
+    status: 'active',
+  },
+  {
+    id: 'eval_2',
+    ownerId: 'u1',
+    facultyName: 'م. سارة إبراهيم حسن',
+    academicCategory: 'assistant',
+    academicTitle: 'معيدة',
+    department: 'الاقتصاد والعلوم السياسية',
+    courseName: 'الاقتصاد الكلي',
+    evaluationDate: '2026-12-03',
+    performanceScore: 86,
+    studentSatisfaction: 91,
+    commitmentScore: 88,
+    academicQuality: 89,
+    performanceGrade: 'جيد جداً',
+    notes: 'تفاعل متميز في السكاشن.',
+    source: 'voice_ai',
     voiceTranscript: '',
     status: 'active',
   },
@@ -114,7 +135,43 @@ runTest('Parser answers live summary queries without creating phantom records', 
   const res = parseArabicCommandLocally('كم عدد التقييمات المسجلة حتى الآن؟', sampleHistory);
   assert.equal(res.action, 'answer_query');
   assert.equal(res.evaluations.length, 0);
-  assert.match(res.assistantReply, /1/);
+  assert.match(res.assistantReply, /2/);
+});
+
+runTest('Instant person search returns separate individual reports when saying multiple names', () => {
+  const res = parseArabicCommandLocally(
+    'ابحث عن الدكتور طارق الشافعي والمعيدة سارة إبراهيم وهات تقرير مفصل',
+    sampleHistory
+  );
+  assert.equal(res.action, 'person_report');
+  assert.equal(res.evaluations.length, 0);
+  assert.equal(res.matchedNames?.length, 2);
+  const reports = findMatchingPersonReports(res.transcript, sampleHistory, res.matchedNames);
+  assert.equal(reports.length, 2);
+  assert.ok(reports.some((r) => r.facultyName.includes('طارق')));
+  assert.ok(reports.some((r) => r.facultyName.includes('سارة')));
+});
+
+runTest('Saying only person name(s) without rating immediately triggers individual report search', () => {
+  const res = parseArabicCommandLocally('طارق الشافعي وسارة إبراهيم', sampleHistory);
+  assert.equal(res.action, 'person_report');
+  assert.equal(res.evaluations.length, 0);
+  assert.equal(res.matchedNames?.length, 2);
+});
+
+runTest('Document parser extracts structured rows from Excel/CSV tabular reports cleanly', () => {
+  const tsv = [
+    'الاسم\tالقسم\tالمقرر\tالأداء في العمل\tرضا الطلاب\tالالتزام\tجودة المحاضرات\tالتاريخ\tملاحظات',
+    'د. خالد منصور\tإدارة الأعمال\tمبادئ الإدارة\t82\t48\t85\t50\t2026-12-04\tممتاز في الشغل ولكن يحتاج تحسين مع الطلاب',
+    'م. ندى يوسف\tنظم المعلومات الإدارية\tقواعد بيانات\t92\t94\t95\t91\t2026-12-04\tأداء متميز في السكاشن',
+  ].join('\n');
+  const extracted = extractEvaluationsFromDocumentTextLocally(tsv, 'report.xlsx', sampleHistory);
+  assert.equal(extracted.length, 2);
+  assert.equal(extracted[0].facultyName, 'د. خالد منصور');
+  assert.equal(extracted[0].performanceScore, 82);
+  assert.equal(extracted[0].studentSatisfaction, 48);
+  assert.equal(extracted[1].academicCategory, 'assistant');
+  assert.equal(extracted[1].performanceScore, 92);
 });
 
 // 2. Input Sanitization & Boundary Tests
@@ -145,24 +202,24 @@ runTest('sanitizeEvaluationInput clamps out-of-range scores and fixes invalid da
 // 3. Verified Backup & Restore Tests (Checklist #15)
 runTest('Backup round-trip exports valid checksum and restores cleanly', () => {
   const payload = buildBackupPayload(sampleHistory, 'مسؤول الجودة');
-  assert.equal(payload.recordCount, 1);
+  assert.equal(payload.recordCount, sampleHistory.length);
   assert.ok(payload.checksum.length === 16);
 
   // Restore into empty database
   const restored = parseAndValidateBackupJson(JSON.stringify(payload), []);
   assert.equal(restored.ok, true);
   if (restored.ok) {
-    assert.equal(restored.recordsToImport.length, 1);
+    assert.equal(restored.recordsToImport.length, sampleHistory.length);
     assert.equal(restored.skippedDuplicates, 0);
     assert.equal(restored.recordsToImport[0].facultyName, 'أ.د. طارق محمود الشافعي');
   }
 
-  // Restore into database that already contains the record -> deduplicates
+  // Restore into database that already contains the records -> deduplicates
   const deduped = parseAndValidateBackupJson(JSON.stringify(payload), sampleHistory);
   assert.equal(deduped.ok, true);
   if (deduped.ok) {
     assert.equal(deduped.recordsToImport.length, 0);
-    assert.equal(deduped.skippedDuplicates, 1);
+    assert.equal(deduped.skippedDuplicates, sampleHistory.length);
   }
 });
 

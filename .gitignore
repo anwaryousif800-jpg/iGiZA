@@ -18,8 +18,11 @@ coverage/
 *-adminsdk-*.json
 secrets/
 *.apk
+*.exe
 android/
 ios/
+release-win/
+electron/icon.ico
+electron/icon.png
+electron/logo-256.png
 public/assets/aistudio/
-
-

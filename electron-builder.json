@@ -1,0 +1,43 @@
+{
+  "appId": "edu.giza.quality.desktop",
+  "productName": "GizaQualityPortal",
+  "copyright": "Copyright © Giza Higher Institute of Administrative Sciences",
+  "directories": {
+    "output": "release-win"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "!dist/assets/aistudio/**/*"
+  ],
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "win": {
+    "icon": "electron/icon.ico",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "unicode": true,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "وحدة ضمان الجودة - معهد الجيزة",
+    "artifactName": "giza-quality-setup-v${version}.exe",
+    "deleteAppDataOnUninstall": false
+  },
+  "portable": {
+    "artifactName": "giza-quality-portable-v${version}.exe"
+  }
+}

@@ -9,6 +9,35 @@ import { Capacitor } from '@capacitor/core';
 const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').trim();
 export const API_BASE_URL = RAW_API_BASE.replace(/\/+$/, '');
 
+interface GizaDesktopBridge {
+  isDesktop?: boolean;
+  platform?: string;
+  notify?: (title: string, body: string) => void;
+  openExternal?: (url: string) => void;
+}
+
+export function isDesktopApp(): boolean {
+  try {
+    const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
+    return Boolean(bridge && bridge.isDesktop);
+  } catch {
+    return false;
+  }
+}
+
+export function notifyDesktop(title: string, body: string): boolean {
+  try {
+    const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
+    if (bridge && typeof bridge.notify === 'function') {
+      bridge.notify(title, body);
+      return true;
+    }
+  } catch {
+    // ignore bridge errors
+  }
+  return false;
+}
+
 export function isNativeMobileApp(): boolean {
   try {
     return Capacitor.isNativePlatform();
@@ -18,7 +47,7 @@ export function isNativeMobileApp(): boolean {
 }
 
 export function isNativeApiMissing(): boolean {
-  return isNativeMobileApp() && !API_BASE_URL;
+  return (isNativeMobileApp() || isDesktopApp()) && !API_BASE_URL;
 }
 
 export function buildApiUrl(path: string): string {

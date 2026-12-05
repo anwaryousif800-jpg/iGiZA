@@ -61,9 +61,10 @@ export interface VoiceInteractionLog {
 
 export interface AssistantApiResponse {
   transcript: string;
-  action: 'create_evaluations' | 'answer_query' | 'clarify';
+  action: 'create_evaluations' | 'person_report' | 'answer_query' | 'clarify';
   assistantReply: string;
   evaluations: Array<Omit<EvaluationDraftInput, 'source' | 'voiceTranscript'>>;
+  matchedNames?: string[];
   audioReplyBase64: string | null;
 }
 

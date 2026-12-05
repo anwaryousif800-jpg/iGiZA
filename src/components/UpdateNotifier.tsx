@@ -8,27 +8,27 @@ import {
   isUpdateDismissed,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
-import { isNativeMobileApp } from '../lib/apiConfig';
+import { isDesktopApp, isNativeMobileApp, notifyDesktop } from '../lib/apiConfig';
 import { GlassIcon } from './GlassIcon';
 
 export function HeaderVersionBox() {
   const isNative = isNativeMobileApp();
   return (
     <div
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#ECFDF5] border border-[#065F46]/18 text-[#064E3B] shrink-0"
+      className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-[#ECFDF5] border border-[#065F46]/18 text-[#064E3B] shrink-0"
       title={
         CURRENT_APP_VERSION_CODE > 0
           ? `الإصدار المثبّت حالياً: v${CURRENT_APP_VERSION} (بناء رقم ${CURRENT_APP_VERSION_CODE})`
           : `الإصدار الحالي للتطبيق: v${CURRENT_APP_VERSION}`
       }
     >
-      <Tag className="w-3.5 h-3.5 text-[#9A7520] shrink-0" />
+      <Tag className="w-3.5 h-3.5 text-[#9A7520] shrink-0 hidden sm:block" />
       <span className="text-[11px] font-bold text-[#4C6A5F] hidden md:inline">الإصدار</span>
-      <span className="text-xs font-extrabold font-tabular text-[#064E3B]">
+      <span className="text-[11px] sm:text-xs font-extrabold font-tabular text-[#064E3B] whitespace-nowrap">
         v{CURRENT_APP_VERSION}
       </span>
       {CURRENT_APP_VERSION_CODE > 0 && (
-        <span className="text-[10px] font-bold font-tabular text-[#9A7520] hidden sm:inline">
+        <span className="text-[10px] font-bold font-tabular text-[#9A7520] hidden md:inline">
           (#{CURRENT_APP_VERSION_CODE})
         </span>
       )}
@@ -54,6 +54,15 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     if (isUpdateDismissed(update.latestVersion)) return;
     setUpdateInfo(update);
     setVisible(true);
+    // On Windows Desktop (Electron), fire a native Windows OS notification
+    if (
+      notifyDesktop(
+        `تحديث جديد متاح لتطبيق وحدة الجودة (v${update.latestVersion})`,
+        'اضغط لتحميل إصدار الويندوز المحدّث وتثبيته مباشرةً.'
+      )
+    ) {
+      return;
+    }
     // On web browsers with Notification permission granted, also fire a desktop/OS notification
     if (
       !isNativeMobileApp() &&
@@ -253,7 +262,13 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
       </div>
 
       <div className="flex items-center justify-between text-[10px] text-white/65 px-1">
-        <span>{isNative ? 'نسخة أندرويد (APK)' : 'نسخة الويب'}</span>
+        <span>
+          {isDesktopApp()
+            ? 'نسخة ويندوز (EXE)'
+            : isNative
+              ? 'نسخة أندرويد (APK)'
+              : 'نسخة الويب'}
+        </span>
         {CURRENT_APP_VERSION_CODE > 0 && (
           <span className="font-tabular">رقم البناء #{CURRENT_APP_VERSION_CODE}</span>
         )}

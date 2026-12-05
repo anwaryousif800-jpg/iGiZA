@@ -1,4 +1,4 @@
-name: Build Giza Quality Android APK
+name: Build Giza Quality (Android APK & Windows EXE)
 
 on:
   workflow_dispatch:
@@ -177,16 +177,141 @@ jobs:
           path: giza-quality-v${{ steps.version.outputs.name }}.apk
           retention-days: 30
 
-      - name: Publish GitHub Release for automatic in-app update notifications
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Compute auto-incrementing app version
+        id: version
+        shell: pwsh
+        run: |
+          $versionCode = "${{ github.run_number }}"
+          $versionName = "1.0.${{ github.run_number }}"
+          "code=$versionCode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "name=$versionName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building Giza Quality Windows EXE v$versionName (versionCode $versionCode)"
+
+      - name: Install project dependencies
+        shell: pwsh
+        run: npm install --legacy-peer-deps
+
+      - name: Build web bundle with version metadata
+        shell: pwsh
+        env:
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
+          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          npm run build
+          if (Test-Path "dist/assets/aistudio") {
+            Remove-Item -Recurse -Force "dist/assets/aistudio"
+          }
+
+      - name: Generate 256x256 Windows .ico & tray icon from Giza logo
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $srcPath = (Resolve-Path "public\giza-logo.png").Path
+          $tmpPath = Join-Path (Get-Location).Path "electron\logo-256.png"
+          $srcImg = [System.Drawing.Image]::FromFile($srcPath)
+          $bmp = New-Object System.Drawing.Bitmap(256, 256)
+          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+          $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+          $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+          $graphics.DrawImage($srcImg, 0, 0, 256, 256)
+          $bmp.Save($tmpPath, [System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose()
+          $bmp.Dispose()
+          $srcImg.Dispose()
+          node scripts/build-windows-icon.mjs electron/logo-256.png
+          Remove-Item -Force $tmpPath
+
+      - name: Install Electron & electron-builder for Windows packaging
+        shell: pwsh
+        run: npm install --no-save electron@^34.0.0 electron-builder@^25.1.8 --legacy-peer-deps
+
+      - name: Build Windows Installer (Setup EXE) & Portable EXE
+        shell: pwsh
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm version "$env:VERSION_NAME" --no-git-tag-version --allow-same-version
+          npx electron-builder --win --x64 --config electron-builder.json --publish never
+          Get-ChildItem -Path release-win -Filter "*.exe"
+
+      - name: Upload downloadable Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: giza-quality-windows-exe
+          path: |
+            release-win/giza-quality-setup-v*.exe
+            release-win/giza-quality-portable-v*.exe
+          retention-days: 30
+
+  publish-release:
+    needs: [build-android-apk, build-windows-exe]
+    if: always() && (needs.build-android-apk.result == 'success' || needs.build-windows-exe.result == 'success')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Compute release version
+        id: version
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Download Android APK artifact
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: giza-quality-android-apk
+          path: release-assets
+
+      - name: Download Windows EXE artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: giza-quality-windows-exe
+          path: release-assets
+
+      - name: List packaged release files
+        run: ls -lh release-assets/
+
+      - name: Publish unified GitHub Release (Android APK + Windows EXE)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
-          name: "تحديث تطبيق وحدة الجودة v${{ steps.version.outputs.name }}"
+          name: "تحديث تطبيق وحدة الجودة v${{ steps.version.outputs.name }} (أندرويد + ويندوز)"
           make_latest: true
           body: |
             إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v${{ steps.version.outputs.name }}).
-            يمكن تثبيت هذا الملف مباشرةً فوق النسخة السابقة بدون حذف التطبيق أو فقدان البيانات.
-          files: giza-quality-v${{ steps.version.outputs.name }}.apk
+
+            ### ملفات التحميل:
+            - **للأندرويد:** `giza-quality-v${{ steps.version.outputs.name }}.apk` (يمكن تثبيته مباشرةً فوق النسخة السابقة بدون حذف البيانات).
+            - **للويندوز (تثبيت كامل):** `giza-quality-setup-v${{ steps.version.outputs.name }}.exe` (مثبّت رسمي بإنشاء أيقونة على سطح المكتب وقائمة ابدأ + إشعارات ويندوز في الخلفية).
+            - **للويندوز (نسخة محمولة بدون تثبيت):** `giza-quality-portable-v${{ steps.version.outputs.name }}.exe` (تعمل مباشرةً بنقرة مزدوجة).
+          files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -198,4 +323,5 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/send-fcm-update-push.mjs
+
 

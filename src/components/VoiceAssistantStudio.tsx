@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Mic,
   Square,
@@ -10,19 +10,35 @@ import {
   Clock,
   MessageSquareText,
   AudioLines,
+  FileUp,
+  FileText,
+  Search,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   getCategoryLabel,
   getTodayIsoDate,
+  sanitizeEvaluationInput,
   type AssistantApiResponse,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
   type VoiceInteractionLog,
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
+import { IndividualPersonReportCards } from './IndividualPersonReportCards';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import { parseArabicCommandLocally } from '../lib/onDeviceVoiceParser';
+import {
+  extractEvaluationsFromDocumentTextLocally,
+  prepareDocumentForAssistant,
+} from '../lib/documentParser';
+import {
+  findMatchingPersonReports,
+  isPersonSearchIntent,
+  type IndividualPersonReport,
+} from '../lib/personReportEngine';
 
 async function buildAuthJsonHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -63,7 +79,7 @@ const VOICE_PRISM_SRC = '/src/assets/images/voice_ai_prism_1796323980633.jpg';
 const SAMPLE_VOICE_PROMPTS = [
   'الدكتور طارق الشافعي النهارده أداؤه هايل وممتاز في محاضرة المحاسبة والطلاب مبسوطين منه جداً وكان ملتزم بالوقت',
   'الدكتور أحمد محمود كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات في قسم إدارة الأعمال',
-  'المعيدة سارة إبراهيم اليوم أداؤها كويس جداً ورضا الطلاب عنها عالي في سكشن الاقتصاد بقسم الاقتصاد والعلوم السياسية',
+  'ابحث عن الدكتور طارق الشافعي والمعيدة سارة إبراهيم وهات تقرير مفصل لكل شخص على حدة',
 ];
 
 interface VoiceAssistantStudioProps {
@@ -73,6 +89,7 @@ interface VoiceAssistantStudioProps {
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
   ) => Promise<void>;
+  onPrintReport?: (records: PerformanceEvaluation[], filterDesc: string) => void;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -92,6 +109,7 @@ export function VoiceAssistantStudio({
   evaluations,
   voiceLogs,
   onSaveExtractedEvaluations,
+  onPrintReport,
 }: VoiceAssistantStudioProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -103,6 +121,13 @@ export function VoiceAssistantStudio({
   const [error, setError] = useState<string | null>(null);
   const [lastFailedCommand, setLastFailedCommand] = useState<string | null>(null);
   const [prismImgFailed, setPrismImgFailed] = useState(false);
+  const [matchedReports, setMatchedReports] = useState<IndividualPersonReport[]>([]);
+  const [pendingDocImport, setPendingDocImport] = useState<{
+    fileName: string;
+    assistantReply: string;
+    items: EvaluationDraftInput[];
+  } | null>(null);
+  const [savingDocImport, setSavingDocImport] = useState(false);
   const [lastResult, setLastResult] = useState<{
     transcript: string;
     assistantReply: string;
@@ -121,6 +146,12 @@ export function VoiceAssistantStudio({
   const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const speechTranscriptRef = useRef<string>('');
   const visualizerBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const uniqueRegisteredNames = useMemo(
+    () => Array.from(new Set(evaluations.map((e) => e.facultyName))).slice(0, 8),
+    [evaluations]
+  );
 
   const applyVisualizerLevels = (levels: number[]) => {
     for (let i = 0; i < 16; i++) {
@@ -257,19 +288,38 @@ export function VoiceAssistantStudio({
       voiceTranscript: data.transcript,
     }));
 
+    // Detect individual person report search results (either from Gemini matchedNames or direct name match)
+    const shouldBuildPersonReports =
+      draftItems.length === 0 &&
+      (data.action === 'person_report' ||
+        (Array.isArray(data.matchedNames) && data.matchedNames.length > 0) ||
+        isPersonSearchIntent(data.transcript, evaluations));
+
+    const foundReports = shouldBuildPersonReports
+      ? findMatchingPersonReports(data.transcript, evaluations, data.matchedNames)
+      : [];
+    setMatchedReports(foundReports);
+
+    const finalReply =
+      foundReports.length > 0 && data.action !== 'person_report'
+        ? foundReports.length === 1
+          ? foundReports[0].spokenSummary
+          : `تم العثور على ${foundReports.length} أشخاص وإعداد تقرير مفصل مستقل لكل شخص على حدة.`
+        : data.assistantReply;
+
     setStatusLabel(
       draftItems.length > 0 ? 'جارٍ اعتماد وحفظ التقييم في قاعدة بيانات وحدة الجودة...' : ''
     );
 
     await onSaveExtractedEvaluations(draftItems, {
       transcript: data.transcript,
-      assistantReply: data.assistantReply,
+      assistantReply: finalReply,
       inputMode,
     });
 
     setLastResult({
       transcript: data.transcript,
-      assistantReply: data.assistantReply,
+      assistantReply: finalReply,
       savedCount: draftItems.length,
       items: draftItems,
       audioBase64: data.audioReplyBase64,
@@ -278,8 +328,159 @@ export function VoiceAssistantStudio({
     if (autoSpeak) {
       if (data.audioReplyBase64) {
         playBase64Wav(data.audioReplyBase64);
-      } else if (data.assistantReply) {
-        speakWithDeviceTts(data.assistantReply);
+      } else if (finalReply) {
+        speakWithDeviceTts(finalReply);
+      }
+    }
+  };
+
+  const handleDocumentFileSelect = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || processing) return;
+
+    setError(null);
+    setLastFailedCommand(null);
+    setPendingDocImport(null);
+    setMatchedReports([]);
+    setProcessing(true);
+    setStatusLabel(`جارٍ قراءة وتحليل الملف «${file.name}» لاستخراج التقييمات والأداء...`);
+
+    try {
+      const prepared = await prepareDocumentForAssistant(file);
+      const ctx = buildContextPayload();
+
+      let extractedItems: EvaluationDraftInput[] = [];
+      let replyText = '';
+      let audioBase64: string | null = null;
+
+      if (!isNativeApiMissing()) {
+        try {
+          const headers = await buildAuthJsonHeaders();
+          const res = await fetch(buildApiUrl('/api/assistant/document'), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              fileName: prepared.fileName,
+              fileKind: prepared.fileKind,
+              pdfBase64: prepared.pdfBase64,
+              extractedText: prepared.extractedText,
+              todayDate: ctx.todayDate,
+              existingNames: ctx.existingNames,
+              speakReply: autoSpeak,
+            }),
+          });
+          const data = (await res.json()) as AssistantApiResponse & { error?: string };
+          if (!res.ok) {
+            throw new Error(data.error || 'تعذر تحليل الملف على الخادم.');
+          }
+          extractedItems = (data.evaluations ?? []).slice(0, 50).map((item) =>
+            sanitizeEvaluationInput({
+              ...item,
+              source: 'text_ai',
+              voiceTranscript: `استيراد من ملف: ${prepared.fileName}`,
+            })
+          );
+          replyText = data.assistantReply;
+          audioBase64 = data.audioReplyBase64;
+        } catch (serverErr) {
+          if (prepared.fileKind === 'pdf' || !prepared.extractedText) {
+            throw serverErr;
+          }
+          extractedItems = extractEvaluationsFromDocumentTextLocally(
+            prepared.extractedText,
+            prepared.fileName,
+            evaluations
+          );
+          replyText =
+            extractedItems.length > 0
+              ? `تمت قراءة الملف «${prepared.fileName}» محلياً واستخراج ${extractedItems.length} تقييم جاهز للاعتماد.`
+              : `لم يتم العثور على تقييمات واضحة داخل الملف «${prepared.fileName}».`;
+        }
+      } else {
+        if (prepared.fileKind === 'pdf' || !prepared.extractedText) {
+          throw new Error(
+            'قراءة ملفات PDF تتطلب اتصالاً بخادم الذكاء الاصطناعي؛ يمكنك رفع ملف Word (.docx) أو Excel (.xlsx / .csv) للتحليل المباشر.'
+          );
+        }
+        extractedItems = extractEvaluationsFromDocumentTextLocally(
+          prepared.extractedText,
+          prepared.fileName,
+          evaluations
+        );
+        replyText =
+          extractedItems.length > 0
+            ? `تمت قراءة الملف «${prepared.fileName}» واستخراج ${extractedItems.length} تقييم جاهز للمراجعة والاعتماد.`
+            : `لم يتم العثور على أسماء وتقييمات واضحة داخل الملف «${prepared.fileName}».`;
+      }
+
+      if (extractedItems.length === 0) {
+        setError(
+          replyText ||
+            `لم نتمكن من العثور على تقييمات أعضاء هيئة تدريس داخل «${prepared.fileName}». تأكد من وجود أسماء وتقييمات واضحة.`
+        );
+        return;
+      }
+
+      setPendingDocImport({
+        fileName: prepared.fileName,
+        assistantReply: replyText,
+        items: extractedItems,
+      });
+
+      if (autoSpeak) {
+        if (audioBase64) playBase64Wav(audioBase64);
+        else if (replyText) speakWithDeviceTts(replyText);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر قراءة الملف المرفوع.');
+    } finally {
+      setProcessing(false);
+      setStatusLabel('');
+    }
+  };
+
+  const handleConfirmDocumentImport = async () => {
+    if (!pendingDocImport || pendingDocImport.items.length === 0 || savingDocImport) return;
+    setSavingDocImport(true);
+    setError(null);
+    try {
+      const itemsToSave = pendingDocImport.items.slice(0, 50);
+      await onSaveExtractedEvaluations(itemsToSave, {
+        transcript: `استيراد تقرير من ملف: ${pendingDocImport.fileName}`,
+        assistantReply: `تم اعتماد وحفظ ${itemsToSave.length} تقييم من ملف «${pendingDocImport.fileName}» بنجاح.`,
+        inputMode: 'text',
+      });
+      setLastResult({
+        transcript: `استيراد تقرير من ملف: ${pendingDocImport.fileName}`,
+        assistantReply: `تم اعتماد وحفظ ${itemsToSave.length} تقييم من ملف «${pendingDocImport.fileName}» بنجاح وتحديث الجداول والرسوم البيانية.`,
+        savedCount: itemsToSave.length,
+        items: itemsToSave,
+        audioBase64: null,
+      });
+      setPendingDocImport(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء حفظ تقييمات الملف.');
+    } finally {
+      setSavingDocImport(false);
+    }
+  };
+
+  const handleQuickPersonLookup = (name: string) => {
+    const reports = findMatchingPersonReports(name, evaluations, [name]);
+    setPendingDocImport(null);
+    setError(null);
+    setMatchedReports(reports);
+    if (reports.length > 0) {
+      setLastResult({
+        transcript: `تقرير مفصل عن ${name}`,
+        assistantReply: reports[0].spokenSummary,
+        savedCount: 0,
+        items: [],
+        audioBase64: null,
+      });
+      if (autoSpeak) {
+        speakWithDeviceTts(reports[0].spokenSummary);
       }
     }
   };
@@ -576,22 +777,22 @@ export function VoiceAssistantStudio({
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start">
       {/* Main Frosted Glass Voice AI Command Studio */}
-      <div className="xl:col-span-8 glass-panel rounded-[26px] overflow-hidden">
+      <div className="xl:col-span-8 glass-panel rounded-[22px] sm:rounded-[26px] overflow-hidden min-w-0">
         {/* Studio Header */}
-        <div className="px-6 py-5 border-b border-[#065F46]/10 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-l from-[#ECFDF5]/60 via-white/35 to-[#FCF8EC]/65">
-          <div className="flex items-center gap-3.5">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-[#065F46]/10 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-l from-[#ECFDF5]/60 via-white/35 to-[#FCF8EC]/65">
+          <div className="flex items-center gap-3 min-w-0">
             <GlassIcon variant="emerald-mist" size="md">
               <AudioLines className="w-5 h-5" />
             </GlassIcon>
-            <div>
-              <h2 className="text-lg font-extrabold text-[#064E3B]">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#064E3B] leading-snug">
                 المساعد الصوتي الشخصي لوحدة الجودة
               </h2>
-              <p className="text-xs text-[#4C6A5F] mt-0.5">
-                تحدث بشكل طبيعي عن أداء الدكتور أو المعيد ورضا الطلاب، وسيتولى المساعد التفريغ
-                والتقييم والحفظ الفوري
+              <p className="text-xs text-[#4C6A5F] mt-0.5 leading-relaxed">
+                سجّل بالصوت، أو ارفع ملف PDF / Word / Excel، أو اذكر أسماء الأشخاص لاستخراج تقرير
+                مفصل لكل شخص على حدة
               </p>
             </div>
           </div>
@@ -599,7 +800,7 @@ export function VoiceAssistantStudio({
           <button
             type="button"
             onClick={() => setAutoSpeak((v) => !v)}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
               autoSpeak
                 ? 'bg-[#ECFDF5]/85 border border-[#047857]/25 text-[#065F46] shadow-xs'
                 : 'btn-frost-glass text-[#4C6A5F]'
@@ -611,11 +812,11 @@ export function VoiceAssistantStudio({
         </div>
 
         {/* Central Interactive Voice Orb Area */}
-        <div className="p-6 sm:p-8">
-          <div className="flex flex-col md:flex-row items-center gap-8 pb-7 border-b border-[#065F46]/10">
+        <div className="p-4 sm:p-6 lg:p-8">
+          <div className="flex flex-col md:flex-row items-center gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-[#065F46]/10">
             {/* Optical Emerald-Gold Voice Orb (GPU-fast, zero backdrop-blur jank) */}
             <div className="relative flex flex-col items-center shrink-0">
-              <div className="p-2.5 rounded-full bg-white border border-[#065F46]/12 shadow-[0_14px_30px_-12px_rgba(6,78,59,0.20)]">
+              <div className="p-2 rounded-full bg-white border border-[#065F46]/12 shadow-[0_14px_30px_-12px_rgba(6,78,59,0.20)]">
                 <button
                   type="button"
                   disabled={processing}
@@ -623,7 +824,7 @@ export function VoiceAssistantStudio({
                   aria-label={
                     isRecording ? 'إيقاف التسجيل وإرسال التقييم' : 'بدء التحدث مع المساعد الصوتي'
                   }
-                  className={`group relative w-36 h-36 rounded-full p-1.5 transition-transform duration-150 ease-out cursor-pointer disabled:opacity-60 ${
+                  className={`group relative w-28 h-28 sm:w-36 sm:h-36 rounded-full p-1.5 transition-transform duration-150 ease-out cursor-pointer disabled:opacity-60 ${
                     isRecording
                       ? 'scale-105 ring-4 ring-[#D4AF4A]/70 shadow-[0_12px_28px_-8px_rgba(168,127,36,0.48)]'
                       : 'hover:scale-[1.03] ring-2 ring-[#D4AF4A]/55 shadow-[0_10px_24px_-10px_rgba(6,78,59,0.28)]'
@@ -725,23 +926,23 @@ export function VoiceAssistantStudio({
             </div>
           </div>
 
-          {/* Direct Natural-Language Text Dictation Input */}
-          <form onSubmit={handleFormSubmit} className="mt-6">
+          {/* Direct Natural-Language Text Dictation & Person Search Input */}
+          <form onSubmit={handleFormSubmit} className="mt-5 sm:mt-6">
             <label
               htmlFor="assistant-command-input"
               className="block text-xs font-bold text-[#064E3B] mb-2"
             >
-              أو اكتب تقييمك أو استفسارك مباشرةً للمساعد الذكي
+              اكتب تقييماً جديداً، أو اذكر اسم شخص (أو عدة أسماء) لإظهار تقرير مفصل لكل شخص على حدة
             </label>
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
               <input
                 id="assistant-command-input"
                 type="text"
                 value={textInput}
                 disabled={processing || isRecording}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder="مثال: الدكتور محمد كمال النهارده أداؤه كويس جداً والطلاب مبسوطين من شرحه في مقرر التسويق..."
-                className="glass-input flex-1 px-4 py-3 rounded-2xl text-sm text-[#06281F]"
+                placeholder="مثال: الدكتور أحمد كويس في الشغل لكن ليس كويس مع الطلاب — أو: تقرير طارق الشافعي وسارة إبراهيم"
+                className="glass-input flex-1 px-4 py-3 rounded-2xl text-sm text-[#06281F] min-w-0"
               />
               <button
                 type="submit"
@@ -753,10 +954,186 @@ export function VoiceAssistantStudio({
                 ) : (
                   <Send className="w-4 h-4" />
                 )}
-                <span>تنفيذ وحفظ تلقائي</span>
+                <span>تنفيذ / بحث فوري</span>
               </button>
             </div>
           </form>
+
+          {/* Document Import Bar (PDF / Word / Excel) + Quick Person Lookup */}
+          <div className="mt-4 pt-4 border-t border-[#065F46]/10 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-[#F8FCFA] border border-[#065F46]/14 p-3.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <FileText className="w-4 h-4 text-[#065F46] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#064E3B]">
+                    استيراد التقرير والأداء من ملف (PDF · Word · Excel)
+                  </p>
+                  <p className="text-[11px] text-[#4C6A5F] mt-0.5 leading-relaxed">
+                    ارفع ملف <span className="font-tabular font-bold">.pdf</span> أو{' '}
+                    <span className="font-tabular font-bold">.docx</span> أو{' '}
+                    <span className="font-tabular font-bold">.xlsx / .csv</span> ليستخرج المساعد
+                    كل التقييمات تلقائياً
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={processing || isRecording}
+                onClick={() => docFileInputRef.current?.click()}
+                className="btn-emerald-glass inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-55"
+              >
+                <FileUp className="w-4 h-4 text-[#F3DC9B]" />
+                <span>رفع ملف تقرير</span>
+              </button>
+              <input
+                ref={docFileInputRef}
+                type="file"
+                accept=".pdf,.docx,.xlsx,.csv,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
+                onChange={(e) => void handleDocumentFileSelect(e)}
+                className="hidden"
+                aria-label="رفع ملف تقرير PDF أو Word أو Excel"
+              />
+            </div>
+
+            {uniqueRegisteredNames.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#547166]">
+                  <Search className="w-3.5 h-3.5 text-[#9A7520]" />
+                  <span>تقرير فردي سريع:</span>
+                </span>
+                {uniqueRegisteredNames.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    disabled={processing}
+                    onClick={() => handleQuickPersonLookup(name)}
+                    className="px-2.5 py-1.5 rounded-xl bg-white border border-[#065F46]/16 hover:bg-[#ECFDF5] hover:border-[#047857]/35 text-[11px] font-bold text-[#064E3B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pending Document Import Review & 1-Click Confirm Card */}
+          {pendingDocImport && !processing && (
+            <div className="mt-5 rounded-[22px] border border-[#C8A24A]/45 bg-[#FFFDF7] p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold text-[#9A7520]">
+                    نتائج قراءة الملف: {pendingDocImport.fileName}
+                  </p>
+                  <p className="text-sm font-bold text-[#064E3B] mt-0.5">
+                    تم استخراج {pendingDocImport.items.length} تقييم — راجعهم ثم اضغط اعتماد وحفظ
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDocImport(null)}
+                  aria-label="إلغاء الاستيراد"
+                  className="p-1.5 rounded-xl text-[#547166] hover:bg-[#065F46]/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="overflow-x-auto border border-[#065F46]/12 rounded-2xl bg-white">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-[#064E3B] text-white">
+                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">الاسم</th>
+                      <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">القسم</th>
+                      <th className="px-2.5 py-2 text-center font-semibold whitespace-nowrap">
+                        العمل
+                      </th>
+                      <th className="px-2.5 py-2 text-center font-semibold whitespace-nowrap">
+                        الطلاب
+                      </th>
+                      <th className="px-2.5 py-2 text-center font-semibold whitespace-nowrap">
+                        المحاضرات
+                      </th>
+                      <th className="px-2.5 py-2 text-center font-semibold whitespace-nowrap">
+                        التقدير
+                      </th>
+                      <th className="px-2 py-2 text-center font-semibold">حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#065F46]/10">
+                    {pendingDocImport.items.map((item, idx) => (
+                      <tr key={idx} className="hover:bg-[#ECFDF5]/40">
+                        <td className="px-3 py-2 font-bold text-[#064E3B] whitespace-nowrap">
+                          {item.facultyName}
+                        </td>
+                        <td className="px-3 py-2 text-[#3E5C51] whitespace-nowrap">
+                          {item.department}
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-extrabold font-tabular text-[#065F46]">
+                          {item.performanceScore}%
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-extrabold font-tabular text-[#9A7520]">
+                          {item.studentSatisfaction}%
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-extrabold font-tabular text-[#047857]">
+                          {item.academicQuality}%
+                        </td>
+                        <td className="px-2.5 py-2 text-center font-bold text-[#06281F] whitespace-nowrap">
+                          {item.performanceGrade}
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingDocImport((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.filter((_, i) => i !== idx),
+                                    }
+                                  : null
+                              )
+                            }
+                            aria-label="إزالة الصف"
+                            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEE2E2] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingDocImport || pendingDocImport.items.length === 0}
+                  onClick={() => void handleConfirmDocumentImport()}
+                  className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-55"
+                >
+                  {savingDocImport ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[#042F24]" />
+                  )}
+                  <span>
+                    {savingDocImport
+                      ? 'جارٍ الحفظ في السجل...'
+                      : `اعتماد وحفظ جميع التقييمات (${pendingDocImport.items.length})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingDocImport}
+                  onClick={() => setPendingDocImport(null)}
+                  className="btn-frost-glass px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Processing Feedback */}
           {processing && statusLabel && (
@@ -875,6 +1252,16 @@ export function VoiceAssistantStudio({
                     </tbody>
                   </table>
                 </div>
+              )}
+
+              {/* Individual Detailed Person Reports (one separate card per matched person) */}
+              {matchedReports.length > 0 && (
+                <IndividualPersonReportCards
+                  reports={matchedReports}
+                  isPlayingAudio={isPlayingAudio}
+                  onSpeakSummary={(txt) => void replayTextAloud(txt)}
+                  onPrintPersonReport={onPrintReport}
+                />
               )}
             </div>
           )}

@@ -216,16 +216,24 @@ const EVALUATION_RESPONSE_SCHEMA = {
     action: {
       type: Type.STRING,
       description:
-        "One of: 'create_evaluations' (when one or more faculty/assistant evaluations are dictated or requested to be recorded), 'answer_query' (when the user asks a question about existing evaluations or quality assurance without recording a new evaluation), or 'clarify' (when essential details like the person's name are completely missing).",
+        "One of: 'create_evaluations' (when one or more faculty/assistant evaluations are dictated or extracted from a file to be recorded), 'person_report' (when the user searches for one or more people by name or asks for individual detailed reports/performance history for specific people), 'answer_query' (when the user asks a general institute/department summary question), or 'clarify' (when essential details like the person's name are completely missing).",
     },
     assistantReply: {
       type: Type.STRING,
       description:
-        'A warm, polished, concise Modern Standard Arabic reply confirming what was recorded or answering the question clearly.',
+        'A warm, polished, concise Modern Standard Arabic reply confirming what was recorded, summarizing the matched individual reports, or answering the question clearly.',
+    },
+    matchedNames: {
+      type: Type.ARRAY,
+      description:
+        'When action is person_report, list the exact canonical facultyName(s) from existingNames for every person mentioned by the user so the UI renders a separate detailed report for each person. Empty array otherwise.',
+      items: {
+        type: Type.STRING,
+      },
     },
     evaluations: {
       type: Type.ARRAY,
-      description: 'Extracted evaluation records. Empty array if action is answer_query or clarify.',
+      description: 'Extracted evaluation records. Empty array if action is person_report, answer_query, or clarify.',
       items: {
         type: Type.OBJECT,
         properties: {
@@ -298,7 +306,7 @@ const EVALUATION_RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ['action', 'assistantReply', 'evaluations'],
+  required: ['action', 'assistantReply', 'matchedNames', 'evaluations'],
 };
 
 function buildSystemInstruction(todayDate: string, existingNames: string[], summaryContext: string): string {
@@ -336,7 +344,9 @@ ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
 4. إذا ذكر المستخدم "النهارده" أو "اليوم" أو لم يذكر تاريخاً، استخدم تاريخ اليوم ${todayDate}. وإذا ذكر "أمس" أو "امبارح" أو "أول امبارح" أو يوم أسبوع سابق، احسب التاريخ الدقيق بصيغة YYYY-MM-DD.
 5. حدد performanceGrade بدقة من هذه القيم فقط: 'ممتاز' (>=90)، 'جيد جداً' (80-89)، 'جيد' (70-79)، 'مقبول' (60-69)، 'يحتاج تحسين' (<60).
 6. صنّف academicCategory بدقة: 'assistant' إذا ذُكر معيد / معيدة / مدرس مساعد / هيئة معاونة / سكشن، و'faculty' إذا ذُكر دكتور / دكتورة / أستاذ / أستاذ مساعد / مدرس / هيئة تدريس / محاضرة.
-7. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى). عند وجود تباين (مثل كويس في الشغل لكن ليس كويس مع الطلاب)، اذكر الجانبين بوضوح في الرد ليطمئن المسؤول أن النظام فصل بين الأداء في العمل ورضا الطلاب في المحاضرات بدقة.`;
+7. البحث الفوري والتقارير الفردية المفصلة (action = "person_report"):
+   - إذا ذكر المستخدم اسم شخص واحد أو أكثر من الأسماء المسجلة (سواء طلب «ابحث عن... / تقرير مفصل عن... / أخبار...» أو حتى ذكر أسماءهم فقط دون تقييم جديد مثل «الدكتور طارق الشافعي والمعيدة سارة»)، فاجعل action = "person_report"، وضع أسماءهم الدقيقة من القائمة المسجلة داخل مصفوفة matchedNames، واجعل evaluations فارغة []، واكتب في assistantReply ملخصاً موجزاً يوضح أنه تم إعداد تقرير مفصل مستقل لكل شخص على حدة.
+8. اجعل assistantReply رداً عربياً راقياً ومختصراً (جملتين كحد أقصى). عند وجود تباين (مثل كويس في الشغل لكن ليس كويس مع الطلاب)، اذكر الجانبين بوضوح في الرد ليطمئن المسؤول أن النظام فصل بين الأداء في العمل ورضا الطلاب في المحاضرات بدقة.`;
 }
 
 async function generateArabicTts(text: string): Promise<string | null> {
@@ -420,6 +430,79 @@ async function runWithBackoff<T>(fn: () => Promise<T>, maxRetries = 2): Promise<
       throw err;
     }
   }
+  throw lastError;
+}
+
+async function parseDocumentEvaluations(params: {
+  fileName: string;
+  fileKind: 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt';
+  pdfBase64?: string;
+  extractedText?: string;
+  todayDate: string;
+  existingNames: string[];
+}) {
+  const docSystemInstruction = `أنت محلل تقارير جودة أكاديمية خبير في وحدة ضمان الجودة بمعهد الجيزة العالي للعلوم الإدارية.
+مهمتك قراءة الملف المرفق (${params.fileName} - صيغة ${params.fileKind.toUpperCase()}) واستخراج كل تقييمات أداء أعضاء هيئة التدريس والهيئة المعاونة الموجودة به بدقة عالية.
+تاريخ اليوم الافتراضي إذا لم يُذكر تاريخ داخل الملف: ${params.todayDate}.
+الأسماء المسجلة سابقاً بالنظام (طابقها عند تشابه الاسم): ${params.existingNames.length > 0 ? params.existingNames.join('، ') : 'لا توجد أسماء مسجلة بعد.'}
+
+قواعد الاستخراج الصارمة:
+1. استخرج كل شخص/صف تقييم موجود في التقرير أو الجدول (بحد أقصى 50 تقييماً في الملف الواحد) واجعل action = "create_evaluations" ومصفوفة matchedNames فارغة [].
+2. افصل بدقة بين: الأداء في العمل (performanceScore)، ورضا الطلاب والتعامل (studentSatisfaction)، والالتزام (commitmentScore)، وجودة المحاضرات والشرح (academicQuality).
+3. إذا وردت الدرجة بالوصف فقط (ممتاز / جيد جداً / جيد / مقبول / ضعيف) حوّلها لرقم متوازن (95 / 85 / 76 / 65 / 48). وإذا وردت درجة من 10 أو 5 حوّلها لنسبة مئوية من 100.
+4. صنّف academicCategory إلى 'assistant' للمعيدين والمدرسين المساعدين و'faculty' للدكاترة والأساتذة والمدرسين.
+5. اكتب في notes ملخصاً واضحاً للملاحظات الواردة في الملف لكل شخص.
+6. إذا لم يحتوي الملف على أي تقييمات أو أسماء أعضاء، اجعل action = "clarify" وأخبر المستخدم بلطف في assistantReply.`;
+
+  const config = {
+    systemInstruction: docSystemInstruction,
+    responseMimeType: 'application/json',
+    responseSchema: EVALUATION_RESPONSE_SCHEMA,
+  };
+
+  const contents =
+    params.fileKind === 'pdf' && params.pdfBase64
+      ? {
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'application/pdf',
+                data: params.pdfBase64,
+              },
+            },
+            {
+              text: `اقرأ ملف PDF المرفق (${params.fileName}) بالكامل واستخرج جميع تقارير وتقييمات أعضاء هيئة التدريس والهيئة المعاونة في صيغة JSON المنظمة.`,
+            },
+          ],
+        }
+      : `محتوى ملف التقرير (${params.fileName}):\n\n${(params.extractedText ?? '').slice(0, 58000)}`;
+
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+  let lastError: unknown;
+
+  for (const model of modelsToTry) {
+    try {
+      const response = await runWithBackoff(
+        () =>
+          ai.models.generateContent({
+            model,
+            contents,
+            config,
+          }),
+        2
+      );
+      const rawText = (response.text ?? '{}').trim();
+      return JSON.parse(rawText);
+    } catch (err) {
+      lastError = err;
+      if (isTransientDemandError(err) || isNotFoundError(err)) {
+        console.warn(`Document parser fallback from ${model}:`, getErrorText(err));
+        continue;
+      }
+      throw err;
+    }
+  }
+
   throw lastError;
 }
 
@@ -669,7 +752,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   // Strict Origin Allowlist CORS (Checklist #04 — zero wildcard *)
   const allowedOrigins = new Set<string>([
@@ -805,6 +888,7 @@ async function startServer() {
         transcript,
         action: parsed.action,
         assistantReply: parsed.assistantReply,
+        matchedNames: Array.isArray(parsed.matchedNames) ? parsed.matchedNames : [],
         evaluations: Array.isArray(parsed.evaluations) ? parsed.evaluations : [],
         audioReplyBase64,
       });
@@ -869,6 +953,7 @@ async function startServer() {
         transcript: text.trim().slice(0, 2000),
         action: parsed.action,
         assistantReply: parsed.assistantReply,
+        matchedNames: Array.isArray(parsed.matchedNames) ? parsed.matchedNames : [],
         evaluations: Array.isArray(parsed.evaluations) ? parsed.evaluations : [],
         audioReplyBase64,
       });
@@ -879,6 +964,109 @@ async function startServer() {
         message: getErrorText(error).slice(0, 300),
       });
       const formatted = formatAssistantError(error, 'حدث خطأ أثناء تحليل التقييم.');
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Document import (PDF / Word / Excel / CSV / TXT) -> Structured Extraction (Verified Firebase Auth required)
+  app.post('/api/assistant/document', aiRateLimiter, requireSignedInUser, async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(500).json({ error: 'خدمة الذكاء الاصطناعي غير مهيأة على الخادم حالياً.' });
+        return;
+      }
+      if (!checkAndIncrementDailyBudget()) {
+        res.status(429).json({
+          error: 'تم الوصول إلى الحد اليومي المخصص لطلبات الذكاء الاصطناعي. يُرجى المحاولة غداً.',
+        });
+        return;
+      }
+
+      const {
+        fileName = 'report',
+        fileKind = 'txt',
+        pdfBase64,
+        extractedText,
+        todayDate = new Date().toISOString().slice(0, 10),
+        existingNames = [],
+        speakReply = false,
+      } = req.body ?? {};
+
+      const allowedKinds = new Set(['pdf', 'docx', 'xlsx', 'csv', 'txt']);
+      if (typeof fileKind !== 'string' || !allowedKinds.has(fileKind)) {
+        res.status(400).json({ error: 'صيغة الملف غير مدعومة.' });
+        return;
+      }
+
+      const safeFileName =
+        typeof fileName === 'string' && fileName.trim()
+          ? fileName.trim().slice(0, 140)
+          : `report.${fileKind}`;
+
+      const safeTodayDate =
+        typeof todayDate === 'string' && ISO_DATE_RE.test(todayDate)
+          ? todayDate
+          : new Date().toISOString().slice(0, 10);
+
+      const safeNames = Array.isArray(existingNames)
+        ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
+        : [];
+
+      if (fileKind === 'pdf') {
+        if (typeof pdfBase64 !== 'string' || pdfBase64.length < 32) {
+          res.status(400).json({ error: 'لم يتم استلام محتوى ملف PDF بشكل صحيح.' });
+          return;
+        }
+        if (pdfBase64.length > 8_800_000) {
+          res.status(413).json({ error: 'حجم ملف PDF يتجاوز الحد المسموح (6 ميجابايت).' });
+          return;
+        }
+        const headerBytes = Buffer.from(pdfBase64.slice(0, 16), 'base64').toString('ascii');
+        if (!headerBytes.startsWith('%PDF-')) {
+          res.status(400).json({ error: 'الملف المرفوع ليس ملف PDF صالحاً.' });
+          return;
+        }
+      } else {
+        if (typeof extractedText !== 'string' || !extractedText.trim()) {
+          res.status(400).json({ error: 'لم يتم العثور على نص مقروء داخل الملف.' });
+          return;
+        }
+      }
+
+      const parsed = await parseDocumentEvaluations({
+        fileName: safeFileName,
+        fileKind: fileKind as 'pdf' | 'docx' | 'xlsx' | 'csv' | 'txt',
+        pdfBase64: fileKind === 'pdf' ? pdfBase64 : undefined,
+        extractedText: fileKind !== 'pdf' ? String(extractedText).slice(0, 58000) : undefined,
+        todayDate: safeTodayDate,
+        existingNames: safeNames,
+      });
+
+      const evaluations = Array.isArray(parsed.evaluations) ? parsed.evaluations.slice(0, 50) : [];
+      const assistantReply =
+        typeof parsed.assistantReply === 'string' && parsed.assistantReply.trim()
+          ? parsed.assistantReply.trim()
+          : evaluations.length > 0
+            ? `تمت قراءة ملف «${safeFileName}» واستخراج ${evaluations.length} تقييم جاهز للمراجعة والاعتماد.`
+            : `لم يتم العثور على تقييمات واضحة داخل ملف «${safeFileName}».`;
+
+      const audioReplyBase64 = speakReply ? await generateArabicTts(assistantReply) : null;
+
+      res.json({
+        transcript: `استيراد ملف: ${safeFileName}`,
+        action: evaluations.length > 0 ? 'create_evaluations' : 'clarify',
+        assistantReply,
+        matchedNames: [],
+        evaluations,
+        audioReplyBase64,
+      });
+    } catch (error) {
+      logEvent('error', {
+        requestId: res.locals.requestId,
+        route: '/api/assistant/document',
+        message: getErrorText(error).slice(0, 300),
+      });
+      const formatted = formatAssistantError(error, 'حدث خطأ أثناء قراءة وتحليل الملف.');
       res.status(formatted.status).json({ error: formatted.message });
     }
   });

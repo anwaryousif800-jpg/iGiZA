@@ -1,3 +1,5 @@
+import { isDesktopApp } from './apiConfig';
+
 export interface AppUpdateInfo {
   currentVersion: string;
   currentVersionCode: number;
@@ -126,9 +128,14 @@ export async function checkForAppUpdate(
 
     const latestVersion = tag.replace(/^v/i, '');
     const latestVersionCode = parseVersionCodeFromTag(tag);
-    const apkAsset = (release.assets ?? []).find((a) =>
-      (a.name || '').toLowerCase().endsWith('.apk')
-    );
+    const assets = release.assets ?? [];
+    const desktopMode = isDesktopApp();
+    const targetAsset = desktopMode
+      ? assets.find((a) => {
+          const name = (a.name || '').toLowerCase();
+          return name.endsWith('.exe') && name.includes('setup');
+        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'))
+      : assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
 
     const isTrustedGithubReleaseUrl = (rawUrl: string): boolean => {
       if (!rawUrl) return false;
@@ -144,7 +151,7 @@ export async function checkForAppUpdate(
       }
     };
 
-    const rawDownloadUrl = apkAsset?.browser_download_url || release.html_url || '';
+    const rawDownloadUrl = targetAsset?.browser_download_url || release.html_url || '';
     const rawReleasePageUrl = release.html_url || '';
     const downloadUrl = isTrustedGithubReleaseUrl(rawDownloadUrl) ? rawDownloadUrl : '';
     const releasePageUrl = isTrustedGithubReleaseUrl(rawReleasePageUrl) ? rawReleasePageUrl : '';

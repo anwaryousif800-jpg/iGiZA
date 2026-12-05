@@ -13,7 +13,8 @@
     "test": "tsx tests/security-and-parser.test.ts",
     "mobile:prepare": "npm run build && npx cap sync",
     "mobile:android": "npx cap open android",
-    "mobile:ios": "npx cap open ios"
+    "mobile:ios": "npx cap open ios",
+    "desktop:icon": "node scripts/build-windows-icon.mjs"
   },
   "dependencies": {
     "@capacitor-firebase/authentication": "^8.7.0",
