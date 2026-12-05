@@ -240,7 +240,7 @@ jobs:
         shell: pwsh
         run: npm install -D electron@^34.0.0 electron-builder@^25.1.8 --legacy-peer-deps
 
-      - name: Build Windows Installer (Setup EXE) & Portable EXE
+      - name: Build Windows Installer (Optimized Setup EXE)
         shell: pwsh
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
@@ -248,15 +248,13 @@ jobs:
         run: |
           npm version "$env:VERSION_NAME" --no-git-tag-version --allow-same-version
           npx electron-builder --win --x64 --config electron-builder.json --publish never
-          Get-ChildItem -Path release-win -Filter "*.exe"
+          Get-ChildItem -Path release-win -Filter "*.exe" | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
 
-      - name: Upload downloadable Windows EXE Artifacts
+      - name: Upload downloadable Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
           name: giza-quality-windows-exe
-          path: |
-            release-win/giza-quality-setup-v*.exe
-            release-win/giza-quality-portable-v*.exe
+          path: release-win/giza-quality-setup-v*.exe
           retention-days: 30
 
   publish-release:
@@ -307,10 +305,10 @@ jobs:
           body: |
             إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v${{ steps.version.outputs.name }}).
 
-            ### ملفات التحميل:
-            - **للأندرويد:** `giza-quality-v${{ steps.version.outputs.name }}.apk` (يمكن تثبيته مباشرةً فوق النسخة السابقة بدون حذف البيانات).
-            - **للويندوز (تثبيت كامل):** `giza-quality-setup-v${{ steps.version.outputs.name }}.exe` (مثبّت رسمي بإنشاء أيقونة على سطح المكتب وقائمة ابدأ + إشعارات ويندوز في الخلفية).
-            - **للويندوز (نسخة محمولة بدون تثبيت):** `giza-quality-portable-v${{ steps.version.outputs.name }}.exe` (تعمل مباشرةً بنقرة مزدوجة).
+            ### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):
+            - **للأندرويد:** `giza-quality-v${{ steps.version.outputs.name }}.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).
+            - **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v${{ steps.version.outputs.name }}.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).
+            - **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

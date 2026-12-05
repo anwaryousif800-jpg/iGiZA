@@ -5,10 +5,13 @@
   "directories": {
     "output": "release-win"
   },
+  "compression": "maximum",
+  "electronLanguages": ["ar", "en-US"],
   "files": [
     "dist/**/*",
     "electron/**/*",
-    "!dist/assets/aistudio/**/*"
+    "!dist/assets/aistudio/**/*",
+    "!node_modules/**/*"
   ],
   "npmRebuild": false,
   "extraMetadata": {
@@ -19,10 +22,6 @@
     "target": [
       {
         "target": "nsis",
-        "arch": ["x64"]
-      },
-      {
-        "target": "portable",
         "arch": ["x64"]
       }
     ]
@@ -37,8 +36,5 @@
     "shortcutName": "وحدة ضمان الجودة - معهد الجيزة",
     "artifactName": "giza-quality-setup-v${version}.exe",
     "deleteAppDataOnUninstall": false
-  },
-  "portable": {
-    "artifactName": "giza-quality-portable-v${version}.exe"
   }
 }

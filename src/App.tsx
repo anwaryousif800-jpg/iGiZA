@@ -56,6 +56,7 @@ import {
   SidebarUpdateCheckButton,
   UpdateNotifier,
 } from './components/UpdateNotifier';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
   AdminBroadcastPanel,
   AnnouncementsBanner,
@@ -625,6 +626,7 @@ function QualityPortalApp() {
                   aria-label="استعادة ملف نسخة احتياطية JSON"
                 />
               </div>
+              <PWAInstallButton variant="sidebar" onNotify={showToast} />
               <SidebarUpdateCheckButton onNotify={showToast} />
               <button
                 type="button"
@@ -663,6 +665,9 @@ function QualityPortalApp() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Direct Windows / Mobile PWA Install Button (hidden when already installed) */}
+              <PWAInstallButton variant="header" onNotify={showToast} />
+
               {/* Always-visible Installed App Version Box */}
               <HeaderVersionBox />
 
@@ -992,6 +997,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <QualityPortalApp />
+      <OfflineIndicator />
     </ErrorBoundary>
   );
 }
