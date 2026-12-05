@@ -10,6 +10,7 @@
     "electron/**/*",
     "!dist/assets/aistudio/**/*"
   ],
+  "npmRebuild": false,
   "extraMetadata": {
     "main": "electron/main.cjs"
   },

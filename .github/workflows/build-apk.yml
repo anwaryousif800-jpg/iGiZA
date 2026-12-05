@@ -238,7 +238,7 @@ jobs:
 
       - name: Install Electron & electron-builder for Windows packaging
         shell: pwsh
-        run: npm install --no-save electron@^34.0.0 electron-builder@^25.1.8 --legacy-peer-deps
+        run: npm install -D electron@^34.0.0 electron-builder@^25.1.8 --legacy-peer-deps
 
       - name: Build Windows Installer (Setup EXE) & Portable EXE
         shell: pwsh
