@@ -39,6 +39,7 @@ import {
   isPersonSearchIntent,
   type IndividualPersonReport,
 } from '../lib/personReportEngine';
+import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
 
 async function buildAuthJsonHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -74,7 +75,7 @@ interface BrowserSpeechRecognition {
   stop: () => void;
 }
 
-const VOICE_PRISM_SRC = '/src/assets/images/voice_ai_prism_1796323980633.jpg';
+const VOICE_PRISM_SRC = `${import.meta.env.BASE_URL}src/assets/images/voice_ai_prism_1796323980633.jpg`;
 
 const SAMPLE_VOICE_PROMPTS = [
   'الدكتور طارق الشافعي النهارده أداؤه هايل وممتاز في محاضرة المحاسبة والطلاب مبسوطين منه جداً وكان ملتزم بالوقت',
@@ -175,9 +176,7 @@ export function VoiceAssistantStudio({
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopDeviceSpeech();
     };
   }, []);
 
@@ -234,27 +233,44 @@ export function VoiceAssistantStudio({
     }
   };
 
+  const stopAllPlayback = () => {
+    if (activeAudioRef.current) {
+      try {
+        activeAudioRef.current.pause();
+        activeAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      activeAudioRef.current = null;
+    }
+    stopDeviceSpeech();
+    setIsPlayingAudio(false);
+  };
+
   const speakWithDeviceTts = (text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'ar-EG';
-      utterance.rate = 1.0;
-      utterance.onstart = () => setIsPlayingAudio(true);
-      utterance.onend = () => setIsPlayingAudio(false);
-      utterance.onerror = () => setIsPlayingAudio(false);
-      window.speechSynthesis.speak(utterance);
-    } catch {
+    if (!text.trim()) return;
+    const started = speakArabicOnDevice(text, {
+      onStart: () => setIsPlayingAudio(true),
+      onEnd: () => setIsPlayingAudio(false),
+      onError: () => setIsPlayingAudio(false),
+    });
+    if (!started) {
       setIsPlayingAudio(false);
+      setError('تعذر تشغيل النطق الصوتي على هذا المتصفح حالياً.');
     }
   };
 
   const replayTextAloud = async (text: string, cachedBase64?: string | null) => {
+    if (!text.trim()) return;
+    if (isPlayingAudio) {
+      stopAllPlayback();
+      return;
+    }
     if (cachedBase64) {
       playBase64Wav(cachedBase64);
       return;
     }
+    // Prefer instant on-device Arabic TTS when native API URL is not configured (Android APK / GitHub Pages PWA)
     if (isNativeApiMissing()) {
       speakWithDeviceTts(text);
       return;
@@ -1179,14 +1195,17 @@ export function VoiceAssistantStudio({
                 </div>
                 <button
                   type="button"
-                  disabled={isPlayingAudio}
                   onClick={() =>
                     void replayTextAloud(lastResult.assistantReply, lastResult.audioBase64)
                   }
-                  className="btn-gold-glass inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  className="btn-gold-glass inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  <span>{isPlayingAudio ? 'جارٍ التشغيل...' : 'استماع للرد'}</span>
+                  {isPlayingAudio ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isPlayingAudio ? 'إيقاف الصوت' : 'استماع للرد'}</span>
                 </button>
               </div>
 
@@ -1308,11 +1327,16 @@ export function VoiceAssistantStudio({
                   </span>
                   <button
                     type="button"
-                    onClick={() => void replayTextAloud(log.assistantReply)}
-                    className="text-[#9A7520] hover:text-[#064E3B] font-bold cursor-pointer"
-                    title="تشغيل الرد صوتياً"
+                    onClick={() => void replayTextAloud(log.assistantReply || log.transcript)}
+                    className="inline-flex items-center gap-1 text-[#9A7520] hover:text-[#064E3B] font-bold cursor-pointer"
+                    title="تشغيل أو إيقاف الرد صوتياً"
                   >
-                    استماع
+                    {isPlayingAudio ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isPlayingAudio ? 'إيقاف' : 'استماع'}</span>
                   </button>
                 </div>
                 <p className="text-xs font-bold text-[#06281F] leading-relaxed mb-1.5 line-clamp-2">

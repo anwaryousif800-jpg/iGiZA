@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import {
   FileSpreadsheet,
+  FileText,
   Download,
   Printer,
   Plus,
@@ -24,7 +25,11 @@ import {
   type PerformanceEvaluation,
   type PerformanceGrade,
 } from '../types/quality';
-import { exportExcelCsvUtf8, exportExcelWorkbookXlsx } from '../lib/excelExport';
+import {
+  exportExcelCsvUtf8,
+  exportExcelWorkbookXlsx,
+  exportWordDocumentDoc,
+} from '../lib/excelExport';
 import { GlassIcon } from './GlassIcon';
 
 interface EvaluationMatrixViewProps {
@@ -114,6 +119,15 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
     onNotify('تم تحميل ملف إكسيل المتوافق (CSV بترميز عربي UTF-8) بنجاح.');
   };
 
+  const handleExportWord = () => {
+    if (filteredEvaluations.length === 0) {
+      onNotify('لا توجد سجلات لتصديرها حالياً.');
+      return;
+    }
+    exportWordDocumentDoc(filteredEvaluations, viewMode, filterDescription);
+    onNotify('تم تحميل التقرير بصيغة وورد (Word .doc) بنجاح.');
+  };
+
   const handleSeed = async () => {
     setSeeding(true);
     try {
@@ -185,12 +199,22 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
 
           <button
             type="button"
+            onClick={handleExportWord}
+            disabled={filteredEvaluations.length === 0}
+            className="btn-frost-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-[#064E3B] disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileText className="w-4 h-4 text-[#047857]" />
+            <span>تحميل وورد (.doc)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onPrintReport(filteredEvaluations, filterDescription)}
             disabled={filteredEvaluations.length === 0}
             className="btn-frost-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Printer className="w-4 h-4 text-[#065F46]" />
-            <span>طباعة التقرير الرسمي</span>
+            <span>طباعة / PDF</span>
           </button>
 
           <button

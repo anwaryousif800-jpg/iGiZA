@@ -6,16 +6,11 @@ import {
   getTodayIsoDate,
   type PerformanceEvaluation,
 } from '../types/quality';
+import { saveExportFile } from './deviceActions';
 
-function triggerDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+async function triggerDownload(blob: Blob, filename: string, mime?: string): Promise<boolean> {
+  const res = await saveExportFile(blob, filename, mime);
+  return res.ok;
 }
 
 function escapeCsvCell(value: string | number): string {
@@ -157,7 +152,11 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
   const blob = new Blob([wbout], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(blob, `تقرير_وحدة_الجودة_معهد_الجيزة_${today}.xlsx`);
+  void triggerDownload(
+    blob,
+    `تقرير_وحدة_الجودة_معهد_الجيزة_${today}.xlsx`,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
 }
 
 /**
@@ -250,5 +249,116 @@ export function exportExcelCsvUtf8(
   const csvContent = '\uFEFF' + lines.join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const suffix = mode === 'matrix' ? 'مصفوفة' : 'تفصيلي';
-  triggerDownload(blob, `وحدة_الجودة_معهد_الجيزة_${suffix}_${today}.csv`);
+  void triggerDownload(blob, `وحدة_الجودة_معهد_الجيزة_${suffix}_${today}.csv`, 'text/csv');
+}
+
+function escapeWordHtml(value: string | number): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Version 3: Formatted RTL Microsoft Word Document (.doc) compatible with Word, WPS, Google Docs & Android Office
+ */
+export function exportWordDocumentDoc(
+  evaluations: PerformanceEvaluation[],
+  mode: 'detailed' | 'matrix',
+  filterDescription = 'جميع أعضاء هيئة التدريس والهيئة المعاونة'
+): void {
+  const today = getTodayIsoDate();
+  const avgPerf =
+    evaluations.length > 0
+      ? Math.round(evaluations.reduce((s, e) => s + e.performanceScore, 0) / evaluations.length)
+      : 0;
+  const avgSat =
+    evaluations.length > 0
+      ? Math.round(evaluations.reduce((s, e) => s + e.studentSatisfaction, 0) / evaluations.length)
+      : 0;
+
+  let tableHtml = '';
+  if (mode === 'matrix') {
+    const { dates, rows } = buildPerformanceMatrix(evaluations);
+    const headerCells = [
+      '<th>م</th>',
+      '<th>الاسم</th>',
+      '<th>الفئة</th>',
+      '<th>القسم</th>',
+      ...dates.map((d) => `<th>${escapeWordHtml(d)}</th>`),
+      '<th>متوسط الأداء</th>',
+      '<th>رضا الطلاب</th>',
+      '<th>التقدير</th>',
+    ].join('');
+    const bodyRows = rows
+      .map((r, idx) => {
+        const dateCells = dates
+          .map((d) => {
+            const cell = r.scoresByDate[d];
+            return `<td>${cell ? `${cell.performanceScore}% / رضا ${cell.studentSatisfaction}%` : '—'}</td>`;
+          })
+          .join('');
+        return `<tr><td>${idx + 1}</td><td>${escapeWordHtml(r.facultyName)}</td><td>${escapeWordHtml(getCategoryLabel(r.academicCategory))}</td><td>${escapeWordHtml(r.department)}</td>${dateCells}<td><strong>${r.avgPerformance}%</strong></td><td>${r.avgSatisfaction}%</td><td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
+      })
+      .join('');
+    tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  } else {
+    const bodyRows = evaluations
+      .map(
+        (ev, idx) => `<tr>
+          <td>${idx + 1}</td>
+          <td>${escapeWordHtml(ev.facultyName)}</td>
+          <td>${escapeWordHtml(getCategoryLabel(ev.academicCategory))}</td>
+          <td>${escapeWordHtml(ev.department)}</td>
+          <td>${escapeWordHtml(ev.courseName || '—')}</td>
+          <td>${escapeWordHtml(ev.evaluationDate)}</td>
+          <td><strong>${ev.performanceScore}%</strong></td>
+          <td>${ev.studentSatisfaction}%</td>
+          <td>${ev.commitmentScore}%</td>
+          <td>${ev.academicQuality}%</td>
+          <td>${escapeWordHtml(ev.performanceGrade)}</td>
+          <td>${escapeWordHtml(ev.notes || '—')}</td>
+        </tr>`
+      )
+      .join('');
+    tableHtml = `<table>
+      <thead>
+        <tr>
+          <th>م</th><th>الاسم</th><th>الفئة</th><th>القسم</th><th>المقرر</th><th>التاريخ</th><th>الأداء</th><th>رضا الطلاب</th><th>الالتزام</th><th>الجودة</th><th>التقدير</th><th>الملاحظات</th>
+        </tr>
+      </thead>
+      <tbody>${bodyRows}</tbody>
+    </table>`;
+  }
+
+  const wordHtml = `\uFEFF<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>تقرير وحدة ضمان الجودة — معهد الجيزة العالي للعلوم الإدارية</title>
+  <style>
+    body { font-family: 'Cairo', 'Arial', sans-serif; direction: rtl; color: #06281F; padding: 24px; }
+    h1 { color: #064E3B; font-size: 18pt; margin: 0 0 6px; }
+    p { font-size: 10.5pt; line-height: 1.6; margin: 3px 0; }
+    .summary { background: #ECFDF5; border: 1px solid #A7F3D0; padding: 10px 14px; margin: 12px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 9.5pt; }
+    th { background: #064E3B; color: #FFFFFF; padding: 7px 6px; border: 1px solid #064E3B; text-align: right; }
+    td { padding: 6px; border: 1px solid #CBD5E1; text-align: right; }
+  </style>
+</head>
+<body>
+  <p style="color:#9A7520;font-weight:bold;">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة</p>
+  <h1>تقرير تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة</h1>
+  <div class="summary">
+    <p><strong>نطاق التقرير:</strong> ${escapeWordHtml(filterDescription)} · <strong>تاريخ الإصدار:</strong> ${today}</p>
+    <p><strong>عدد السجلات:</strong> ${evaluations.length} · <strong>متوسط الأداء العام:</strong> ${avgPerf}% · <strong>متوسط رضا الطلاب:</strong> ${avgSat}%</p>
+  </div>
+  ${tableHtml}
+</body>
+</html>`;
+
+  const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' });
+  const suffix = mode === 'matrix' ? 'مصفوفة' : 'تفصيلي';
+  void triggerDownload(blob, `تقرير_وحدة_الجودة_${suffix}_${today}.doc`, 'application/msword');
 }

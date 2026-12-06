@@ -58,8 +58,16 @@ export function isStandalonePwa(): boolean {
   }
 }
 
+export function isStaticHostedSite(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+  } catch {
+    return false;
+  }
+}
+
 export function isNativeApiMissing(): boolean {
-  return (isNativeMobileApp() || isDesktopApp()) && !API_BASE_URL;
+  return (isNativeMobileApp() || isDesktopApp() || isStaticHostedSite()) && !API_BASE_URL;
 }
 
 export function buildApiUrl(path: string): string {

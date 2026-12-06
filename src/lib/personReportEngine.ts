@@ -6,6 +6,7 @@ import {
   type PerformanceEvaluation,
   type PerformanceGrade,
 } from '../types/quality';
+import { saveExportFile } from './deviceActions';
 
 export interface IndividualPersonReport {
   facultyKey: string;
@@ -121,13 +122,13 @@ const GENERIC_QUERY_TOKENS = new Set([
 ]);
 
 const PERSON_SEARCH_TRIGGER_RE =
-  /(ابحث|بحث عن|تقرير|تقارير|تفاصيل|مفصل|ملف|بيانات|سجل |هات|اعرض|طلع|وريني|قولي عن|اخبار|عامل ايه|عامله ايه|ايه اخبار|مستوي|اداء .* ايه|تقييم .* ايه|حاله )/;
+  /(ابحث|بحث عن|تقرير|تقارير|تفاصيل|مفصل|ملف|بيانات|سجل |هات|اعرض|طلع|وريني|قولي عن|قولي |عايز اعرف|اريد اعرف|اخبار|عامل ايه|عامله ايه|ايه اخبار|تقييمه ايه|تقييمها ايه|تقييمه كام|تقييمها كام|تقييمه اي|مستواه ايه|مستواها ايه|اداؤه ايه|اداءه ايه|ادائه ايه|ادائها ايه|مستوي|اداء .* ايه|تقييم .* ايه|حاله )/;
 
 const NEW_EVALUATION_INTENT_RE =
   /(?:^|\s)(?:سجل|قيم|اضف|اضافه)\s+(?:تقييم\s+)?(?:ال)?(?:دكتور|دكتوره|استاذ|معيد|معيده|مدرس|مهندس|د\.|م\.)/;
 
 const RATING_SENTIMENT_OR_SCORE_RE =
-  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|كويس|كويسه|جيد|جيده|وحش|وحشه|ضعيف|ضعيفه|سيء|سيئ|سيئه|متوسط|متوسطه|مقبول|مقبوله|مقصر|مقصره|مش كويس|ليس كويس|مبسوطين|بيشتكوا|غير ملتزم|ملتزم|منتظم|\b(?:[3-9]\d|100)\s*(?:%|في الميه|بالميه)|\b[5-9]\s*(?:من|\/)\s*10|خمسه و\s*تسعين|تسعين|خمسه و\s*تمانين|تمانين|سبعين|ستين|خمسين)/;
+  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|كويس|كويسه|جيد|جيده|وحش|وحشه|ضعيف|ضعيفه|سيء|سيئ|سيئه|متوسط|متوسطه|مقبول|مقبوله|مقصر|مقصره|مش كويس|ليس كويس|مبسوطين|بيشتكوا|غير ملتزم|غير منضبط|مش منضبط|ملتزم|منتظم|\b(?:[3-9]\d|100)\s*(?:%|في الميه|بالميه)|\b[5-9]\s*(?:من|\/)\s*10|خمسه و\s*تسعين|تسعين|خمسه و\s*تمانين|تمانين|سبعين|ستين|خمسين)/;
 
 export function buildIndividualPersonReport(
   records: PerformanceEvaluation[]
@@ -458,5 +459,82 @@ export function exportIndividualPersonExcel(report: IndividualPersonReport): voi
   XLSX.utils.book_append_sheet(wb, wsHistory, 'سجل التقييمات');
 
   const safeFileName = report.facultyName.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_');
-  XLSX.writeFile(wb, `تقرير_${safeFileName}_${report.latestDate}.xlsx`);
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  void saveExportFile(blob, `تقرير_${safeFileName}_${report.latestDate}.xlsx`);
+}
+
+function escapeHtml(text: string): string {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function exportIndividualPersonWord(report: IndividualPersonReport): void {
+  const safeFileName = report.facultyName.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_');
+  const rowsHtml = report.records
+    .map(
+      (r, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${escapeHtml(r.evaluationDate)}</td>
+        <td>${escapeHtml(r.department)}</td>
+        <td>${escapeHtml(r.courseName || '—')}</td>
+        <td>${r.performanceScore}%</td>
+        <td>${r.studentSatisfaction}%</td>
+        <td>${r.commitmentScore}%</td>
+        <td>${r.academicQuality}%</td>
+        <td>${escapeHtml(r.performanceGrade)}</td>
+        <td>${escapeHtml(r.notes || '—')}</td>
+      </tr>`
+    )
+    .join('');
+
+  const wordHtml = `\uFEFF<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>التقرير الفردي — ${escapeHtml(report.facultyName)}</title>
+  <style>
+    body { font-family: 'Cairo', 'Arial', sans-serif; direction: rtl; color: #06281F; padding: 24px; }
+    h1 { color: #064E3B; font-size: 20pt; margin: 0 0 6px; }
+    h2 { color: #065F46; font-size: 13pt; margin: 18px 0 8px; border-bottom: 2px solid #C8A24A; padding-bottom: 4px; }
+    p { font-size: 11pt; line-height: 1.7; margin: 4px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 10pt; }
+    th { background: #064E3B; color: #FFFFFF; padding: 8px 6px; border: 1px solid #064E3B; text-align: right; }
+    td { padding: 7px 6px; border: 1px solid #CBD5E1; text-align: right; }
+    .meta { background: #ECFDF5; border: 1px solid #A7F3D0; padding: 12px; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <p style="color:#9A7520;font-weight:bold;">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة</p>
+  <h1>التقرير التفصيلي الفردي: ${escapeHtml(report.facultyName)}</h1>
+  <div class="meta">
+    <p><strong>الفئة الأكاديمية:</strong> ${escapeHtml(getCategoryLabel(report.academicCategory))} · <strong>الدرجة:</strong> ${escapeHtml(report.academicTitle)}</p>
+    <p><strong>الأقسام:</strong> ${escapeHtml(report.departments.join('، ') || 'العلوم الإدارية')} · <strong>عدد التقييمات:</strong> ${report.totalEvaluations}</p>
+    <p><strong>متوسط الأداء العام:</strong> ${report.avgPerformance}% (${escapeHtml(report.overallGrade)}) · <strong>رضا الطلاب:</strong> ${report.avgSatisfaction}% (${escapeHtml(report.satisfactionGrade)})</p>
+    <p><strong>الالتزام والانضباط:</strong> ${report.avgCommitment}% · <strong>جودة المحاضرات:</strong> ${report.avgQuality}%</p>
+  </div>
+  <h2>نقاط القوة وجوانب التحسين والتوصية</h2>
+  <p><strong>نقاط القوة:</strong> ${escapeHtml(report.strengths.join(' | '))}</p>
+  <p><strong>جوانب التحسين:</strong> ${escapeHtml(report.improvementAreas.join(' | ') || 'لا توجد ملاحظات سلبية')}</p>
+  <p><strong>توصية وحدة الجودة:</strong> ${escapeHtml(report.recommendation)}</p>
+  <h2>سجل التقييمات التفصيلي</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>م</th><th>التاريخ</th><th>القسم</th><th>المقرر</th><th>الأداء</th><th>رضا الطلاب</th><th>الالتزام</th><th>الجودة</th><th>التقدير</th><th>الملاحظات</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+</body>
+</html>`;
+
+  const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' });
+  void saveExportFile(blob, `تقرير_${safeFileName}_${report.latestDate}.doc`, 'application/msword');
 }

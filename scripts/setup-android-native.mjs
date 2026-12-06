@@ -1296,19 +1296,30 @@ public class BootUpdateReceiver extends BroadcastReceiver {
 
 import android.Manifest;
 import android.app.AlarmManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.util.Base64;
 import android.util.Log;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -1324,12 +1335,21 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.util.Locale;
+
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "GizaMainActivity";
     private static final int REQ_POST_NOTIFICATIONS = 4012;
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
     private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
     private volatile boolean fcmSubscribed = false;
+    private TextToSpeech arabicTts = null;
+    private volatile boolean ttsReady = false;
+    private volatile String pendingTtsText = null;
+    private WebView printWebViewRef = null;
 
     public class GizaNativeNotificationsBridge {
         @JavascriptInterface
@@ -1449,9 +1469,200 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    public class GizaNativeToolsBridge {
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public String saveFileBase64(String fileName, String mimeType, String base64Data) {
+            JSONObject result = new JSONObject();
+            try {
+                if (base64Data == null || base64Data.isEmpty()) {
+                    result.put("ok", false);
+                    result.put("error", "Empty file payload");
+                    return result.toString();
+                }
+
+                String rawName = (fileName != null && !fileName.trim().isEmpty())
+                    ? fileName.trim()
+                    : ("giza-report-" + System.currentTimeMillis() + ".bin");
+                // Strip any path separators to prevent path traversal
+                String safeName = rawName.replace("/", "_").replace("\\\\", "_").replace("..", "_");
+                String safeMime = (mimeType != null && !mimeType.trim().isEmpty())
+                    ? mimeType.trim()
+                    : "application/octet-stream";
+
+                byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                Uri savedUri = null;
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, safeMime);
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GizaQuality");
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                    savedUri = resolver.insert(collection, values);
+                    if (savedUri == null) {
+                        throw new Exception("MediaStore insert returned null");
+                    }
+                    try (OutputStream out = resolver.openOutputStream(savedUri)) {
+                        if (out == null) throw new Exception("Unable to open output stream");
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(savedUri, values, null, null);
+                } else {
+                    File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (dir == null || (!dir.exists() && !dir.mkdirs())) {
+                        dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    }
+                    if (dir == null) {
+                        dir = getFilesDir();
+                    }
+                    File outFile = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    savedUri = Uri.fromFile(outFile);
+                }
+
+                final Uri finalUri = savedUri;
+                final String displaySavedName = safeName;
+                final String finalMime = safeMime;
+                runOnUiThread(() -> {
+                    Toast.makeText(
+                        MainActivity.this,
+                        "تم حفظ الملف في التنزيلات (Downloads/GizaQuality): " + displaySavedName,
+                        Toast.LENGTH_LONG
+                    ).show();
+                    if (finalUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        try {
+                            Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                            viewIntent.setDataAndType(finalUri, finalMime);
+                            viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(Intent.createChooser(viewIntent, "فتح الملف"));
+                        } catch (Exception ignored) {
+                            // File is safely saved in Downloads even if no external viewer is installed
+                        }
+                    }
+                });
+
+                result.put("ok", true);
+                result.put("fileName", safeName);
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to save file: " + e.getMessage());
+                try {
+                    result.put("ok", false);
+                    result.put("error", e.getMessage());
+                } catch (Exception ignored) {
+                }
+            }
+            return result.toString();
+        }
+
+        @JavascriptInterface
+        public void printHtmlAsPdf(String htmlContent, String jobName) {
+            if (htmlContent == null || htmlContent.trim().isEmpty()) return;
+            final String safeJob = (jobName != null && !jobName.trim().isEmpty())
+                ? jobName.trim()
+                : "تقرير وحدة ضمان الجودة - معهد الجيزة";
+            runOnUiThread(() -> {
+                try {
+                    WebView printView = new WebView(MainActivity.this);
+                    printView.getSettings().setJavaScriptEnabled(false);
+                    printView.getSettings().setAllowFileAccess(true);
+                    printView.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public void onPageFinished(WebView view, String url) {
+                            try {
+                                PrintManager printManager = (PrintManager) getSystemService(PRINT_SERVICE);
+                                if (printManager != null) {
+                                    PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeJob);
+                                    printManager.print(safeJob, adapter, new PrintAttributes.Builder().build());
+                                }
+                            } catch (Exception e) {
+                                Log.e(TAG, "Android PrintManager failed: " + e.getMessage());
+                            }
+                        }
+                    });
+                    printWebViewRef = printView;
+                    printView.loadDataWithBaseURL("file:///android_asset/public/", htmlContent, "text/html", "UTF-8", null);
+                } catch (Exception e) {
+                    Log.e(TAG, "printHtmlAsPdf error: " + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void speakArabic(String text) {
+            if (text == null || text.trim().isEmpty()) return;
+            String clean = text.trim();
+            if (clean.length() > 3500) {
+                clean = clean.substring(0, 3500);
+            }
+            final String finalText = clean;
+            runOnUiThread(() -> {
+                initArabicTts();
+                if (ttsReady && arabicTts != null) {
+                    arabicTts.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "giza_tts_" + System.currentTimeMillis());
+                } else {
+                    pendingTtsText = finalText;
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            pendingTtsText = null;
+            runOnUiThread(() -> {
+                if (arabicTts != null) {
+                    try {
+                        arabicTts.stop();
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+    }
+
+    private void initArabicTts() {
+        if (arabicTts != null) return;
+        try {
+            arabicTts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS && arabicTts != null) {
+                    int res = arabicTts.setLanguage(new Locale("ar", "EG"));
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        res = arabicTts.setLanguage(new Locale("ar"));
+                    }
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        arabicTts.setLanguage(Locale.getDefault());
+                    }
+                    arabicTts.setSpeechRate(1.0f);
+                    ttsReady = true;
+                    String queued = pendingTtsText;
+                    pendingTtsText = null;
+                    if (queued != null && !queued.trim().isEmpty()) {
+                        arabicTts.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "giza_tts_" + System.currentTimeMillis());
+                    }
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "Arabic TTS init failed: " + e.getMessage());
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        initArabicTts();
 
         try {
             if (FirebaseApp.getApps(this).isEmpty()) {
@@ -1467,6 +1678,7 @@ public class MainActivity extends BridgeActivity {
             webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
             webView.addJavascriptInterface(new GizaNativeNotificationsBridge(), "GizaNativeNotifications");
+            webView.addJavascriptInterface(new GizaNativeToolsBridge(), "GizaNativeTools");
             WebSettings settings = webView.getSettings();
             if (settings != null) {
                 settings.setCacheMode(WebSettings.LOAD_DEFAULT);
@@ -1522,6 +1734,21 @@ public class MainActivity extends BridgeActivity {
     public void onStop() {
         super.onStop();
         UpdateAlarmReceiver.scheduleNextAlarm(this);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (arabicTts != null) {
+            try {
+                arabicTts.stop();
+                arabicTts.shutdown();
+            } catch (Exception ignored) {
+            }
+            arabicTts = null;
+            ttsReady = false;
+        }
+        printWebViewRef = null;
+        super.onDestroy();
     }
 
     @Override

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Printer, Download, X, TableProperties, Grid3X3, CheckCircle2 } from 'lucide-react';
+import {
+  Printer,
+  Download,
+  FileText,
+  X,
+  TableProperties,
+  Grid3X3,
+  CheckCircle2,
+} from 'lucide-react';
 import {
   buildPerformanceMatrix,
   getCategoryLabel,
@@ -7,6 +15,8 @@ import {
   getTodayIsoDate,
   type PerformanceEvaluation,
 } from '../types/quality';
+import { exportWordDocumentDoc } from '../lib/excelExport';
+import { printHtmlDocument, saveExportFile } from '../lib/deviceActions';
 import { InstituteCrest } from './GlassIcon';
 
 interface PrintableReportProps {
@@ -401,50 +411,18 @@ export function PrintableReport({
       logoSrc: embeddedLogoSrc,
     });
 
-    // Use a dedicated hidden print iframe for reliable printing across desktop & mobile browsers
-    try {
-      const existingFrame = document.getElementById('giza-print-iframe');
-      if (existingFrame) existingFrame.remove();
-
-      const iframe = document.createElement('iframe');
-      iframe.id = 'giza-print-iframe';
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.style.visibility = 'hidden';
-      document.body.appendChild(iframe);
-
-      const frameDoc = iframe.contentWindow?.document;
-      if (frameDoc && iframe.contentWindow) {
-        frameDoc.open();
-        frameDoc.write(html);
-        frameDoc.close();
-        iframe.contentWindow.focus();
-        window.setTimeout(() => {
-          try {
-            iframe.contentWindow?.print();
-          } catch {
-            window.print();
-          }
-        }, 250);
-      } else {
-        window.print();
-      }
+    const ok = printHtmlDocument(
+      html,
+      `تقرير وحدة ضمان الجودة - معهد الجيزة (${today})`
+    );
+    if (!ok) {
       setPrintHintVisible(true);
-    } catch {
-      try {
-        window.print();
-      } catch {
-        // Fallback handled via download button hint
-      }
-      setPrintHintVisible(true);
+    } else {
+      onNotify?.('تم فتح نافذة الطباعة / الحفظ بصيغة PDF بنجاح.');
     }
   };
 
-  const handleDownloadPrintableFile = () => {
+  const handleDownloadPrintableFile = async () => {
     const html = buildStandaloneReportHtml({
       evaluations,
       evaluatorName,
@@ -453,15 +431,23 @@ export function PrintableReport({
       logoSrc: embeddedLogoSrc,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `تقرير-وحدة-الجودة-معهد-الجيزة-${today}.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    onNotify?.('تم تنزيل ملف التقرير الرسمي للطباعة. افتحه على هاتفك أو جهازك واضغط طباعة أو حفظ كـ PDF.');
+    const res = await saveExportFile(
+      blob,
+      `تقرير-وحدة-الجودة-معهد-الجيزة-${today}.html`,
+      'text/html'
+    );
+    if (res.ok) {
+      onNotify?.(
+        res.savedNative
+          ? 'تم حفظ ملف التقرير في مجلد التنزيلات (Downloads/GizaQuality). افتحه لطباعته أو حفظه كـ PDF.'
+          : 'تم تنزيل ملف التقرير الرسمي للطباعة. افتحه واضغط طباعة أو حفظ كـ PDF.'
+      );
+    }
+  };
+
+  const handleDownloadWordFile = () => {
+    exportWordDocumentDoc(evaluations, reportMode, filterDescription);
+    onNotify?.('تم تنزيل التقرير بصيغة Word (.doc) بنجاح.');
   };
 
   return (
@@ -520,11 +506,19 @@ export function PrintableReport({
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadPrintableFile}
+                  onClick={handleDownloadWordFile}
+                  className="btn-frost-glass inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-[#064E3B] whitespace-nowrap cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-[#047857]" />
+                  <span>تنزيل وورد (.doc)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPrintableFile()}
                   className="btn-emerald-glass inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
                 >
                   <Download className="w-4 h-4 text-[#F3DC9B]" />
-                  <span>تنزيل نسخة للطباعة (للهاتف)</span>
+                  <span>تنزيل نسخة للطباعة</span>
                 </button>
                 <button
                   type="button"

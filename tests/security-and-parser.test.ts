@@ -174,6 +174,21 @@ runTest('Document parser extracts structured rows from Excel/CSV tabular reports
   assert.equal(extracted[1].performanceScore, 92);
 });
 
+runTest('Parser treats غير منضبط as negative score instead of positive default', () => {
+  const res = parseArabicCommandLocally('دكتور يوسف انور اداؤه غير منضبط', []);
+  assert.equal(res.action, 'create_evaluations');
+  assert.equal(res.evaluations.length, 1);
+  assert.ok(res.evaluations[0].performanceScore <= 55);
+  assert.equal(res.evaluations[0].performanceGrade, 'يحتاج تحسين');
+});
+
+runTest('Colloquial person query (عايز اعرف تقييمه ايه) returns person report without phantom record', () => {
+  const res = parseArabicCommandLocally('عايز اعرف الدكتور طارق محمود تقييمه ايه', sampleHistory);
+  assert.equal(res.action, 'person_report');
+  assert.equal(res.evaluations.length, 0);
+  assert.ok((res.matchedNames ?? []).length >= 1);
+});
+
 // 2. Input Sanitization & Boundary Tests
 runTest('sanitizeEvaluationInput clamps out-of-range scores and fixes invalid dates', () => {
   const clean = sanitizeEvaluationInput({

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   FileSpreadsheet,
+  FileText,
   Printer,
   TrendingDown,
   TrendingUp,
@@ -18,6 +19,7 @@ import {
 import { getCategoryLabel, type PerformanceEvaluation } from '../types/quality';
 import {
   exportIndividualPersonExcel,
+  exportIndividualPersonWord,
   type IndividualPersonReport,
 } from '../lib/personReportEngine';
 import { GlassIcon } from './GlassIcon';
@@ -116,6 +118,14 @@ export function IndividualPersonReportCards({
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-[#047857]" />
                   <span>إكسيل</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportIndividualPersonWord(report)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FCF8EC] border border-[#C8A24A]/35 text-[#6E4F0E] hover:bg-[#FEF3C7] text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#9A7520]" />
+                  <span>وورد</span>
                 </button>
                 {onPrintPersonReport && (
                   <button
