@@ -74,7 +74,7 @@ export function InstituteCrest({ size = 44, className = '' }: InstituteCrestProp
       className={`inline-flex items-center justify-center shrink-0 rounded-full bg-white p-0.5 ring-2 ring-[#D4AF4A]/70 shadow-[0_6px_16px_rgba(4,47,36,0.22)] overflow-hidden ${className}`}
     >
       <img
-        src="/giza-logo.png"
+        src={`${import.meta.env.BASE_URL}giza-logo.png`}
         alt="شعار معهد الجيزة العالي للعلوم الإدارية"
         className="w-full h-full object-contain rounded-full"
         draggable={false}

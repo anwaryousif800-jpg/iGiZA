@@ -220,7 +220,7 @@ function QualityPortalApp() {
               try {
                 new Notification(latest.title, {
                   body: latest.body,
-                  icon: '/giza-logo.png',
+                  icon: `${import.meta.env.BASE_URL}giza-logo.png`,
                 });
               } catch {
                 // ignore browser notification restrictions

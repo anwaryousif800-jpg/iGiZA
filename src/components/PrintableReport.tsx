@@ -343,7 +343,8 @@ export function PrintableReport({
 }: PrintableReportProps) {
   const [reportMode, setReportMode] = useState<'detailed' | 'matrix'>(initialViewMode);
   const [printHintVisible, setPrintHintVisible] = useState(false);
-  const [embeddedLogoSrc, setEmbeddedLogoSrc] = useState<string>('/giza-logo.png');
+  const defaultLogoUrl = `${import.meta.env.BASE_URL}giza-logo.png`;
+  const [embeddedLogoSrc, setEmbeddedLogoSrc] = useState<string>(defaultLogoUrl);
 
   useEffect(() => {
     if (open) {
@@ -351,7 +352,7 @@ export function PrintableReport({
       setPrintHintVisible(false);
       // Preload official institute logo as inline Data URL so downloaded standalone HTML works offline
       let active = true;
-      fetch('/giza-logo.png')
+      fetch(defaultLogoUrl)
         .then((r) => (r.ok ? r.blob() : null))
         .then((blob) => {
           if (!blob || !active) return;

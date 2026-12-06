@@ -46,6 +46,18 @@ export function isNativeMobileApp(): boolean {
   }
 }
 
+export function isStandalonePwa(): boolean {
+  try {
+    if (isNativeMobileApp() || isDesktopApp()) return false;
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isNativeApiMissing(): boolean {
   return (isNativeMobileApp() || isDesktopApp()) && !API_BASE_URL;
 }

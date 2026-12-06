@@ -8,11 +8,24 @@ import {
   isUpdateDismissed,
   type AppUpdateInfo,
 } from '../lib/appUpdater';
-import { isDesktopApp, isNativeMobileApp, notifyDesktop } from '../lib/apiConfig';
+import {
+  isDesktopApp,
+  isNativeMobileApp,
+  isStandalonePwa,
+  notifyDesktop,
+} from '../lib/apiConfig';
+import {
+  applyPwaInstantUpdate,
+  checkForPwaSwUpdate,
+  initPwaUpdateChannel,
+} from '../lib/pwaUpdater';
 import { GlassIcon } from './GlassIcon';
+
+const isWebOrPwaRuntime = () => !isNativeMobileApp() && !isDesktopApp();
 
 export function HeaderVersionBox() {
   const isNative = isNativeMobileApp();
+  const isPwa = isStandalonePwa();
   return (
     <div
       className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-[#ECFDF5] border border-[#065F46]/18 text-[#064E3B] shrink-0"
@@ -32,7 +45,10 @@ export function HeaderVersionBox() {
           (#{CURRENT_APP_VERSION_CODE})
         </span>
       )}
-      {!isNative && CURRENT_APP_VERSION_CODE === 0 && (
+      {isPwa && (
+        <span className="text-[10px] font-bold text-[#065F46] hidden xl:inline">· ويندوز</span>
+      )}
+      {!isNative && !isPwa && CURRENT_APP_VERSION_CODE === 0 && (
         <span className="text-[10px] font-bold text-[#547166] hidden xl:inline">· ويب</span>
       )}
     </div>
@@ -46,46 +62,66 @@ interface UpdateNotifierProps {
 
 export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierProps) {
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [pwaSwReady, setPwaSwReady] = useState(false);
+  const [applyingPwaUpdate, setApplyingPwaUpdate] = useState(false);
   const [visible, setVisible] = useState(false);
 
+  const webOrPwa = isWebOrPwaRuntime();
+  const logoIconUrl = `${import.meta.env.BASE_URL}giza-logo.png`;
+
+  const fireUpdateOsNotification = useCallback(
+    (versionLabel: string) => {
+      if (
+        notifyDesktop(
+          `تحديث جديد متاح لتطبيق وحدة الجودة (${versionLabel})`,
+          'اضغط لتحديث إصدار الويندوز مباشرةً.'
+        )
+      ) {
+        return;
+      }
+      if (
+        !isNativeMobileApp() &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(`تحديث جديد متاح لتطبيق وحدة الجودة (${versionLabel})`, {
+            body: 'اضغط على زر «تحديث الآن» داخل التطبيق لتثبيت النسخة الأحدث فوراً.',
+            icon: logoIconUrl,
+          });
+        } catch {
+          // Ignore browser notification restrictions
+        }
+      }
+    },
+    [logoIconUrl]
+  );
+
   const runCheck = useCallback(async () => {
+    if (webOrPwa) {
+      await checkForPwaSwUpdate();
+    }
     const { update } = await checkForAppUpdate();
     if (!update || !update.hasUpdate) return;
     if (isUpdateDismissed(update.latestVersion)) return;
     setUpdateInfo(update);
     setVisible(true);
-    // On Windows Desktop (Electron), fire a native Windows OS notification
-    if (
-      notifyDesktop(
-        `تحديث جديد متاح لتطبيق وحدة الجودة (v${update.latestVersion})`,
-        'اضغط لتحميل إصدار الويندوز المحدّث وتثبيته مباشرةً.'
-      )
-    ) {
-      return;
-    }
-    // On web browsers with Notification permission granted, also fire a desktop/OS notification
-    if (
-      !isNativeMobileApp() &&
-      typeof window !== 'undefined' &&
-      'Notification' in window &&
-      Notification.permission === 'granted'
-    ) {
-      try {
-        new Notification(`تحديث جديد متاح لتطبيق وحدة الجودة (v${update.latestVersion})`, {
-          body: 'اضغط لتحميل الإصدار المحدث وتثبيته مباشرةً.',
-          icon: '/giza-logo.png',
-        });
-      } catch {
-        // Ignore browser notification restrictions
-      }
-    }
-  }, []);
+    fireUpdateOsNotification(`v${update.latestVersion}`);
+  }, [webOrPwa, fireUpdateOsNotification]);
 
   useEffect(() => {
+    // Subscribe to Windows/Web PWA Service Worker refresh alerts
+    const unsubscribeSw = initPwaUpdateChannel(() => {
+      setPwaSwReady(true);
+      setVisible(true);
+      fireUpdateOsNotification('إصدار جديد');
+    });
+
     // 1. Check on launch
     const initialTimer = window.setTimeout(() => void runCheck(), 1200);
 
-    // 2. Re-check automatically whenever user returns to the app from background on Android/iOS
+    // 2. Re-check automatically whenever user returns to the app from background on Android/Windows
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void runCheck();
@@ -99,18 +135,29 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     const interval = window.setInterval(() => void runCheck(), 180_000);
 
     return () => {
+      unsubscribeSw();
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [runCheck]);
+  }, [runCheck, fireUpdateOsNotification]);
 
-  if (!visible || !updateInfo) return null;
+  if (!visible || (!updateInfo && !pwaSwReady)) return null;
+
+  const targetVersionLabel = updateInfo ? `v${updateInfo.latestVersion}` : 'إصدار محدث';
 
   const handleDismiss = () => {
-    dismissUpdateVersion(updateInfo.latestVersion);
+    if (updateInfo) {
+      dismissUpdateVersion(updateInfo.latestVersion);
+    }
     setVisible(false);
+  };
+
+  const handleInstantPwaUpdate = async () => {
+    setApplyingPwaUpdate(true);
+    onNotify?.('جارٍ تحميل النسخة المحدّثة وتطبيقها الآن بدون فقدان بياناتك...');
+    await applyPwaInstantUpdate();
   };
 
   return (
@@ -133,30 +180,50 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
               <span>يتوفر تحديث جديد للتطبيق!</span>
             </h3>
             <span className="text-[11px] font-extrabold font-tabular px-2.5 py-0.5 rounded-full bg-[#064E3B] text-[#F3DC9B]">
-              الإصدار v{updateInfo.latestVersion}
+              {targetVersionLabel}
             </span>
           </div>
           <p className="text-xs text-[#3E5C51] leading-relaxed mt-1">
-            إصدارك الحالي <span className="font-tabular font-bold">v{updateInfo.currentVersion}</span>. اضغط على زر التحديث لتحميل النسخة الأحدث وتثبيتها مباشرةً فوق التطبيق بدون فقدان بياناتك.
+            إصدارك الحالي{' '}
+            <span className="font-tabular font-bold">v{CURRENT_APP_VERSION}</span>.{' '}
+            {webOrPwa
+              ? 'اضغط «تحديث الآن» لتثبيت النسخة المحدّثة فوراً على جهازك بدون فقدان بياناتك أو إعدادات الإشعارات.'
+              : 'اضغط على زر التحديث لتحميل النسخة الأحدث وتثبيتها مباشرةً فوق التطبيق بدون فقدان بياناتك.'}
           </p>
         </div>
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <a
-          href={updateInfo.downloadUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() =>
-            onNotify?.(
-              `جارٍ فتح تحميل الإصدار المحدث v${updateInfo.latestVersion} — اضغط على الملف بعد التحميل للتحديث مباشرةً.`
-            )
-          }
-          className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
-        >
-          <Download className="w-4 h-4 text-[#042F24]" />
-          <span>تحميل التحديث الآن</span>
-        </a>
+        {webOrPwa ? (
+          <button
+            type="button"
+            disabled={applyingPwaUpdate}
+            onClick={() => void handleInstantPwaUpdate()}
+            className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-70"
+          >
+            {applyingPwaUpdate ? (
+              <RefreshCw className="w-4 h-4 text-[#042F24] animate-spin" />
+            ) : (
+              <Download className="w-4 h-4 text-[#042F24]" />
+            )}
+            <span>{applyingPwaUpdate ? 'جارٍ التحديث...' : 'تحديث الآن'}</span>
+          </button>
+        ) : (
+          <a
+            href={updateInfo?.downloadUrl || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              onNotify?.(
+                `جارٍ فتح تحميل الإصدار المحدث ${targetVersionLabel} — اضغط على الملف بعد التحميل للتحديث مباشرةً.`
+              )
+            }
+            className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 text-[#042F24]" />
+            <span>تحميل التحديث الآن</span>
+          </a>
+        )}
         <button
           type="button"
           onClick={handleDismiss}
@@ -190,9 +257,20 @@ interface NativeBridgeWindow extends Window {
 
 export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonProps) {
   const [checking, setChecking] = useState(false);
+  const [applyingPwaUpdate, setApplyingPwaUpdate] = useState(false);
   const [foundUpdate, setFoundUpdate] = useState<AppUpdateInfo | null>(null);
+  const [pwaSwReady, setPwaSwReady] = useState(false);
   const [needsClosedAppSetup, setNeedsClosedAppSetup] = useState(false);
+  const [webNotifPermission, setWebNotifPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => {
+      if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+      return Notification.permission;
+    }
+  );
   const isNative = isNativeMobileApp();
+  const isElectron = isDesktopApp();
+  const isPwa = isStandalonePwa();
+  const webOrPwa = !isNative && !isElectron;
 
   const refreshClosedAppStatus = useCallback(() => {
     if (!isNative) return;
@@ -211,12 +289,16 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
   }, [isNative]);
 
   useEffect(() => {
+    const unsubscribeSw = initPwaUpdateChannel(() => {
+      setPwaSwReady(true);
+    });
     refreshClosedAppStatus();
-    if (!isNative) return;
+    if (!isNative) return unsubscribeSw;
     const onResume = () => refreshClosedAppStatus();
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onResume);
     return () => {
+      unsubscribeSw();
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
@@ -230,15 +312,39 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
     }
   };
 
+  const handleEnableWebNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    try {
+      const result = await Notification.requestPermission();
+      setWebNotifPermission(result);
+      if (result === 'granted') {
+        onNotify('تم تفعيل إشعارات الويندوز بنجاح! ستصلك رسائل الإدارة والتحديثات فوراً.');
+      } else {
+        onNotify('لم يتم السماح بالإشعارات. يمكنك تفعيلها من أيقونة القفل بجانب شريط العنوان.');
+      }
+    } catch {
+      // ignore permission request errors
+    }
+  };
+
   const handleCheck = async () => {
     setChecking(true);
     try {
+      if (webOrPwa) {
+        await checkForPwaSwUpdate();
+      }
       const { update, error } = await checkForAppUpdate();
       if (error) {
         onNotify(error);
       } else if (update && update.hasUpdate) {
         setFoundUpdate(update);
-        onNotify(`يتوفر تحديث جديد v${update.latestVersion}! اضغط على زر التحميل للتثبيت.`);
+        onNotify(
+          webOrPwa
+            ? `يتوفر تحديث جديد v${update.latestVersion}! اضغط على زر «تحديث الآن» لتثبيته فوراً.`
+            : `يتوفر تحديث جديد v${update.latestVersion}! اضغط على زر التحميل للتثبيت.`
+        );
+      } else if (pwaSwReady) {
+        onNotify('يتوفر تحديث جديد جاهز للتطبيق! اضغط على زر «تحديث الآن».');
       } else {
         setFoundUpdate(null);
         onNotify(`أنت تستخدم أحدث إصدار من التطبيق (v${CURRENT_APP_VERSION}).`);
@@ -247,6 +353,14 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
       setChecking(false);
     }
   };
+
+  const handleApplyPwaUpdate = async () => {
+    setApplyingPwaUpdate(true);
+    onNotify('جارٍ تحميل النسخة المحدّثة وتطبيقها الآن...');
+    await applyPwaInstantUpdate();
+  };
+
+  const hasAvailableUpdate = Boolean(foundUpdate) || (webOrPwa && pwaSwReady);
 
   return (
     <div className="rounded-2xl bg-white/8 border border-white/14 p-2.5 mb-2.5 space-y-2">
@@ -263,11 +377,13 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
 
       <div className="flex items-center justify-between text-[10px] text-white/65 px-1">
         <span>
-          {isDesktopApp()
+          {isElectron
             ? 'نسخة ويندوز (EXE)'
-            : isNative
-              ? 'نسخة أندرويد (APK)'
-              : 'نسخة الويب'}
+            : isPwa
+              ? 'نسخة ويندوز (تطبيق مثبّت)'
+              : isNative
+                ? 'نسخة أندرويد (APK)'
+                : 'نسخة الويب'}
         </span>
         {CURRENT_APP_VERSION_CODE > 0 && (
           <span className="font-tabular">رقم البناء #{CURRENT_APP_VERSION_CODE}</span>
@@ -285,16 +401,49 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
         </button>
       )}
 
-      {foundUpdate ? (
-        <a
-          href={foundUpdate.downloadUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer"
+      {webOrPwa && webNotifPermission === 'default' && (
+        <button
+          type="button"
+          onClick={() => void handleEnableWebNotifications()}
+          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FEF3C7]/18 hover:bg-[#FEF3C7]/28 border border-[#F1D78C]/45 text-[#F3DC9B] text-[11px] font-extrabold transition-colors cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" />
-          <span>تحديث متاح (v{foundUpdate.latestVersion})</span>
-        </a>
+          <BellRing className="w-3.5 h-3.5 shrink-0" />
+          <span>تفعيل إشعارات الويندوز</span>
+        </button>
+      )}
+
+      {hasAvailableUpdate ? (
+        webOrPwa ? (
+          <button
+            type="button"
+            disabled={applyingPwaUpdate}
+            onClick={() => void handleApplyPwaUpdate()}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer disabled:opacity-70"
+          >
+            {applyingPwaUpdate ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {applyingPwaUpdate
+                ? 'جارٍ التحديث...'
+                : foundUpdate
+                  ? `تحديث الآن (v${foundUpdate.latestVersion})`
+                  : 'تحديث الآن'}
+            </span>
+          </button>
+        ) : (
+          <a
+            href={foundUpdate?.downloadUrl || '#'}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>تحديث متاح (v{foundUpdate?.latestVersion})</span>
+          </a>
+        )
       ) : (
         <button
           type="button"
