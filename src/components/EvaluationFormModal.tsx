@@ -326,7 +326,7 @@ export function EvaluationFormModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-extrabold text-[#064E3B]">
-                  اختر التقييم الوصفي (يتم تحويله تلقائياً لمؤشرات ورسوم بيانية)
+                  اختر التقييم الوصفي (يتم تحويله تلقائياً لدرجة معتمدة في السجل)
                 </p>
                 <p className="text-[11px] text-[#547166] mt-0.5">
                   لا حاجة لتخمين أرقام دقيقة — اختر المستوى الوصفي المناسب لكل معيار بنقرة واحدة

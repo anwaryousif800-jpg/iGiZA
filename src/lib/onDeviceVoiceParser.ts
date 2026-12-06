@@ -71,10 +71,10 @@ const AVERAGE_RE =
   /(متوسط|متوسطه|نص نص|عادي|عاديه|مقبول|مقبوله|معقول|معقوله|ماشي حاله|ماشي حالها|شويه|الي حد ما|لا باس|لاباس|مش بطال|يمشي الحال|متذبذب|متذبذبه)/;
 
 const EXCELLENT_RE =
-  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|روعه|عظيم|عظيمه|فوق الممتاز|متميز جدا|متميزه جدا|متميز|متميزه|توب|خرافي|مبهر|فوق الرائع|زي الفل|مبسوطين منه جدا|مبسوطين منها جدا|راضيين عنه تماما|راضين عنه تماما|اعلي مستوي|التزام كامل)/;
+  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|روعه|عظيم|عظيمه|فوق الممتاز|متميز جدا|متميزه جدا|متميز|متميزه|توب|خرافي|مبهر|فوق الرائع|زي الفل|ميه ميه|عشره علي عشره|في المظبوط|مبسوطين منه جدا|مبسوطين منها جدا|راضيين عنه تماما|راضين عنه تماما|اعلي مستوي|التزام كامل)/;
 
 const VERY_GOOD_RE =
-  /(جيد جدا|جيده جدا|كويس جدا|كويسه جدا|حلو جدا|حلوه جدا|عالي جدا|عالي|عاليه|مرتفع|مرتفعه|محترم جدا|محترمه جدا|شاطر جدا|شاطره جدا|مبسوطين جدا|مبسوطين منه|مبسوطين منها|راضيين جدا|راضين جدا|مظبوط جدا|قوي جدا|تفاعل عالي|تفاعل ممتاز|ممتاز في|كويس اوي|كويسه اوي)/;
+  /(جيد جدا|جيده جدا|كويس جدا|كويسه جدا|حلو جدا|حلوه جدا|عالي جدا|عالي|عاليه|مرتفع|مرتفعه|محترم جدا|محترمه جدا|شاطر جدا|شاطره جدا|مبسوطين جدا|مبسوطين منه|مبسوطين منها|راضيين جدا|راضين جدا|مظبوط جدا|قوي جدا|تفاعل عالي|تفاعل ممتاز|ممتاز في|كويس اوي|كويسه اوي|تمام التمام)/;
 
 const GOOD_RE =
   /(كويس|كويسه|جيد|جيده|حلو|حلوه|مرضي|مرضيه|راضيين|راضين|مبسوطين|مرتاحين|ملتزم|ملتزمه|منتظم|منتظمه|شاطر|شاطره|واضح|واضحه|منظم|منظمه|تفاعل كويس|شرحه حلو|شرحه واضح|شرحها حلو|شرحها واضح|محترم|محترمه|متعاون|متعاونه|تمام|شغال كويس)/;
@@ -92,7 +92,55 @@ const COMMITMENT_AXIS_RE =
 const WORK_AXIS_RE =
   /(في الشغل|الشغل|شغله|شغلها|شغل|في العمل|العمل|عمله|عملها|عمل|الاداء|اداء|اداؤه|ادائه|اداؤها|ادائها|مهني|مهنيا|اداريا|كفاءه|كفاءته|كفاءتها|مستواه|مستواها|تقييمه|تقييمها)/;
 
+const ONE_TO_FIVE_SCORE_MAP: Record<number, number> = {
+  1: 45,
+  1.5: 53,
+  2: 62,
+  2.5: 68,
+  3: 75,
+  3.5: 81,
+  4: 86,
+  4.5: 91,
+  5: 96,
+};
+
+function mapOneToFiveToPct(val: number): number {
+  const rounded = Math.max(1, Math.min(5, Math.round(val * 2) / 2));
+  return ONE_TO_FIVE_SCORE_MAP[rounded] ?? Math.round(35 + rounded * 12.2);
+}
+
 function extractExplicitPercent(normText: string): number | null {
+  // 1. Explicit 1-to-5 numeric or spoken scale (e.g., "4 من 5", "أربعة ونص من خمسة", "ياخد 5 من 5")
+  const digitOutOfFive = normText.match(/\b([1-5](?:[.,]5)?)\s*(?:من|\/|علي)\s*(?:5|خمسه)\b/);
+  if (digitOutOfFive) {
+    const val = Number(digitOutOfFive[1].replace(',', '.'));
+    if (Number.isFinite(val) && val >= 1 && val <= 5) {
+      return mapOneToFiveToPct(val);
+    }
+  }
+  const spokenOutOfFive: Array<{ pattern: RegExp; val: number }> = [
+    { pattern: /(?:اربعه|اربع)\s*و\s*نص(?:ف)?\s*(?:من|علي)\s*(?:5|خمسه)/, val: 4.5 },
+    { pattern: /(?:تلاته|ثلاثه|تلات|ثلاث)\s*و\s*نص(?:ف)?\s*(?:من|علي)\s*(?:5|خمسه)/, val: 3.5 },
+    { pattern: /(?:اتنين|اثنين)\s*و\s*نص(?:ف)?\s*(?:من|علي)\s*(?:5|خمسه)/, val: 2.5 },
+    { pattern: /واحد\s*و\s*نص(?:ف)?\s*(?:من|علي)\s*(?:5|خمسه)/, val: 1.5 },
+    { pattern: /(?:خمسه|خمس)\s*(?:من|علي)\s*(?:5|خمسه)/, val: 5 },
+    { pattern: /(?:اربعه|اربع)\s*(?:من|علي)\s*(?:5|خمسه)/, val: 4 },
+    { pattern: /(?:تلاته|ثلاثه|تلات|ثلاث)\s*(?:من|علي)\s*(?:5|خمسه)/, val: 3 },
+    { pattern: /(?:اتنين|اثنين)\s*(?:من|علي)\s*(?:5|خمسه)/, val: 2 },
+    { pattern: /واحد\s*(?:من|علي)\s*(?:5|خمسه)/, val: 1 },
+  ];
+  for (const sp of spokenOutOfFive) {
+    if (sp.pattern.test(normText)) return mapOneToFiveToPct(sp.val);
+  }
+
+  // 2. Explicit out-of-10 scale
+  const outOfTen = normText.match(/(\d{1,2})\s*(?:من|\/)\s*10/);
+  if (outOfTen) {
+    const val = Number(outOfTen[1]) * 10;
+    if (val >= 0 && val <= 100) return val;
+  }
+
+  // 3. Explicit percentage (20-100)
   const digitMatch = normText.match(
     /(\d{1,3})\s*(?:%|في الميه|بالميه|درجه|نقطه)?(?=\s|$|[،,.])/
   );
@@ -102,11 +150,13 @@ function extractExplicitPercent(normText: string): number | null {
       return num;
     }
   }
-  const outOfTen = normText.match(/(\d{1,2})\s*(?:من|\/)\s*10/);
-  if (outOfTen) {
-    const val = Number(outOfTen[1]) * 10;
-    if (val >= 0 && val <= 100) return val;
+
+  // 4. Contextual bare 1-to-5 rating after rating verbs (e.g., "تقييمه 4", "ياخد 5", "اديله 3")
+  const contextualFive = normText.match(/(?:تقييمه|تقييمها|ياخد|تاخد|اديله|اديلها|نديه|نديها|تقديره)\s*([1-5])(?=\s|$|[،,.])/);
+  if (contextualFive) {
+    return mapOneToFiveToPct(Number(contextualFive[1]));
   }
+
   for (const spoken of SPOKEN_ARABIC_NUMBERS) {
     if (spoken.pattern.test(normText)) return spoken.value;
   }
@@ -666,7 +716,7 @@ export function parseArabicCommandLocally(
       action: 'clarify',
       transcript: trimmed,
       assistantReply:
-        'من فضلك اذكر اسم الدكتور أو المعيد مع وصف الأداء (مثال: «الدكتور أحمد كويس في الشغل لكن ليس كويس مع الطلاب في المحاضرات»).',
+        'معلش يا صديقي ما لقطتش الاسم أو التقييم كويس — قولي اسم الدكتور ووصف أداؤه أو تقييمه من 1 لـ 5، وهسجّلهولك على طول.',
       evaluations: [],
       audioReplyBase64: null,
     };
@@ -677,8 +727,8 @@ export function parseArabicCommandLocally(
     const satGrade = computePerformanceGrade(item.studentSatisfaction);
     const hasContrast = Math.abs(item.performanceScore - item.studentSatisfaction) >= 15;
     const assistantReply = hasContrast
-      ? `تم تسجيل تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate}: الأداء في العمل «${item.performanceGrade}» (${item.performanceScore}%)، بينما التعامل ورضا الطلاب في المحاضرات «${satGrade}» (${item.studentSatisfaction}%)، وتم حفظ التفاصيل والملاحظات بدقة.`
-      : `تم تسجيل تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate} بتقدير «${item.performanceGrade}» (${item.performanceScore}%)، ورضا طلاب «${satGrade}» (${item.studentSatisfaction}%).`;
+      ? `تمام يا صديقي، سجلتلك تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate} بدقة: الأداء في العمل «${item.performanceGrade}» (${item.performanceScore}%)، لكن التعامل مع الطلاب في المحاضرات «${satGrade}» (${item.studentSatisfaction}%). كله اتحفظ في السجل!`
+      : `عاش يا صديقي، سجلنا تقييم ${item.facultyName} (${item.department}) بتاريخ ${item.evaluationDate} بتقدير «${item.performanceGrade}» (${item.performanceScore}%) ورضا طلاب «${satGrade}» (${item.studentSatisfaction}%).`;
 
     return {
       action: 'create_evaluations',
@@ -695,7 +745,7 @@ export function parseArabicCommandLocally(
   return {
     action: 'create_evaluations',
     transcript: trimmed,
-    assistantReply: `تم تسجيل وحفظ ${extracted.length} تقييمات دفعة واحدة: ${namesSummary}، وتم تحديث الجداول والرسوم البيانية تلقائياً.`,
+    assistantReply: `تمام يا باشا، حفظتلك ${extracted.length} تقييمات دفعة واحدة في السجل: ${namesSummary}. كله متسجّل ومظبوط!`,
     evaluations: extracted,
     audioReplyBase64: null,
   };

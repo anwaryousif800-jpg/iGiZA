@@ -7,6 +7,12 @@ import {
 } from '../src/lib/backupRestore';
 import { findMatchingPersonReports } from '../src/lib/personReportEngine';
 import { extractEvaluationsFromDocumentTextLocally } from '../src/lib/documentParser';
+import {
+  buildEvaluationDraftFromSurvey,
+  extractSurveyCandidates,
+  parseOneToFiveAnswer,
+  ratingOneToFiveToPercent,
+} from '../src/lib/surveyCallEngine';
 
 let passed = 0;
 
@@ -187,6 +193,41 @@ runTest('Colloquial person query (عايز اعرف تقييمه ايه) returns
   assert.equal(res.action, 'person_report');
   assert.equal(res.evaluations.length, 0);
   assert.ok((res.matchedNames ?? []).length >= 1);
+});
+
+runTest('Parser extracts explicit 1-to-5 spoken & numeric ratings accurately', () => {
+  const res = parseArabicCommandLocally(
+    'الدكتور طارق الشافعي أداؤه في الشغل أربعة ونص من خمسة والطلاب 5 من 5',
+    sampleHistory
+  );
+  assert.equal(res.action, 'create_evaluations');
+  assert.equal(res.evaluations.length, 1);
+  assert.equal(res.evaluations[0].performanceScore, 91);
+  assert.equal(res.evaluations[0].studentSatisfaction, 96);
+});
+
+runTest('Survey call engine activates only when doctor data exists and parses 1-5 Arabic voice replies', () => {
+  assert.equal(extractSurveyCandidates([]).length, 0);
+  const candidates = extractSurveyCandidates(sampleHistory);
+  assert.equal(candidates.length, 2);
+
+  assert.equal(parseOneToFiveAnswer('أربعة من خمسة').rating, 4);
+  assert.equal(parseOneToFiveAnswer('تلاتة ونص').rating, 3.5);
+  assert.equal(parseOneToFiveAnswer('٥').rating, 5);
+  assert.equal(parseOneToFiveAnswer('ممتاز').rating, 5);
+  assert.equal(parseOneToFiveAnswer('مش كويس').rating, 1);
+  assert.equal(parseOneToFiveAnswer('عيد السؤال تاني').kind, 'repeat');
+  assert.equal(parseOneToFiveAnswer('انهي المكالمة').kind, 'end_call');
+
+  const draft = buildEvaluationDraftFromSurvey(candidates[0], {
+    work: 4,
+    students: 5,
+    commitment: 4,
+    lectures: 4.5,
+  });
+  assert.equal(draft.performanceScore, ratingOneToFiveToPercent(4));
+  assert.equal(draft.studentSatisfaction, ratingOneToFiveToPercent(5));
+  assert.match(draft.notes, /4\/5/);
 });
 
 // 2. Input Sanitization & Boundary Tests

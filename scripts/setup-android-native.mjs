@@ -1645,7 +1645,8 @@ public class MainActivity extends BridgeActivity {
                     if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                         arabicTts.setLanguage(Locale.getDefault());
                     }
-                    arabicTts.setSpeechRate(1.0f);
+                    arabicTts.setSpeechRate(0.96f);
+                    arabicTts.setPitch(0.97f);
                     ttsReady = true;
                     String queued = pendingTtsText;
                     pendingTtsText = null;

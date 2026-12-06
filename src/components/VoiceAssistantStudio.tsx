@@ -27,6 +27,7 @@ import {
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
 import { IndividualPersonReportCards } from './IndividualPersonReportCards';
+import { SurveyCallStudio } from './SurveyCallStudio';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import { parseArabicCommandLocally } from '../lib/onDeviceVoiceParser';
@@ -360,7 +361,7 @@ export function VoiceAssistantStudio({
     setPendingDocImport(null);
     setMatchedReports([]);
     setProcessing(true);
-    setStatusLabel(`جارٍ قراءة وتحليل الملف «${file.name}» لاستخراج التقييمات والأداء...`);
+    setStatusLabel(`جارٍ قراءة الملف «${file.name}» لاستخراج التقييمات...`);
 
     try {
       const prepared = await prepareDocumentForAssistant(file);
@@ -469,7 +470,7 @@ export function VoiceAssistantStudio({
       });
       setLastResult({
         transcript: `استيراد تقرير من ملف: ${pendingDocImport.fileName}`,
-        assistantReply: `تم اعتماد وحفظ ${itemsToSave.length} تقييم من ملف «${pendingDocImport.fileName}» بنجاح وتحديث الجداول والرسوم البيانية.`,
+        assistantReply: `تم اعتماد وحفظ ${itemsToSave.length} تقييم من ملف «${pendingDocImport.fileName}» بنجاح وتحديث السجل تلقائياً.`,
         savedCount: itemsToSave.length,
         items: itemsToSave,
         audioBase64: null,
@@ -573,13 +574,13 @@ export function VoiceAssistantStudio({
         speechTranscriptRef.current = '';
         if (!spoken) return;
         setProcessing(true);
-        setStatusLabel('جارٍ تحليل التقييم الصوتي وحفظه تلقائياً...');
+        setStatusLabel('جارٍ تسجيل التقييم الصوتي وحفظه تلقائياً...');
         try {
           const parsed = parseArabicCommandLocally(spoken, evaluations);
           await handleAssistantPayload(parsed, 'voice');
           setTextInput('');
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'حدث خطأ أثناء تحليل التقييم.');
+          setError(err instanceof Error ? err.message : 'حدث خطأ أثناء معالجة التقييم.');
         } finally {
           setProcessing(false);
           setStatusLabel('');
@@ -643,7 +644,7 @@ export function VoiceAssistantStudio({
         }
 
         setProcessing(true);
-        setStatusLabel('جارٍ تفريغ الصوت وتحليل درجات التقييم عبر الذكاء الاصطناعي...');
+        setStatusLabel('جارٍ تفريغ الصوت واستخراج درجات التقييم...');
         try {
           const audioBase64 = await blobToBase64(blob);
           const ctx = buildContextPayload();
@@ -739,7 +740,7 @@ export function VoiceAssistantStudio({
     setError(null);
     setLastFailedCommand(null);
     setProcessing(true);
-    setStatusLabel('جارٍ تحليل التقييم واستخراج المؤشرات وحفظها تلقائياً...');
+    setStatusLabel('جارٍ استخراج التقييم وحفظه تلقائياً...');
     try {
       if (isNativeApiMissing()) {
         const localResult = parseArabicCommandLocally(trimmed, evaluations);
@@ -829,6 +830,13 @@ export function VoiceAssistantStudio({
 
         {/* Central Interactive Voice Orb Area */}
         <div className="p-4 sm:p-6 lg:p-8">
+          {/* Data-Aware Interactive Telecom Survey Call Studio (1-to-5 ratings when doctors exist) */}
+          <SurveyCallStudio
+            evaluations={evaluations}
+            autoSpeak={autoSpeak}
+            onSaveExtractedEvaluations={onSaveExtractedEvaluations}
+          />
+
           <div className="flex flex-col md:flex-row items-center gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-[#065F46]/10">
             {/* Optical Emerald-Gold Voice Orb (GPU-fast, zero backdrop-blur jank) */}
             <div className="relative flex flex-col items-center shrink-0">
@@ -876,7 +884,7 @@ export function VoiceAssistantStudio({
                       )}
                       <span className="mt-1.5 text-[11px] font-extrabold text-white tracking-tight">
                         {processing
-                          ? 'جارٍ التحليل...'
+                          ? 'جارٍ المعالجة...'
                           : isRecording
                             ? 'إيقاف وإرسال'
                             : 'اضغط وتحدث'}
@@ -918,9 +926,9 @@ export function VoiceAssistantStudio({
                 تحدث بكلماتك الطبيعية — دون الحاجة لأرقام
               </h3>
               <p className="text-sm text-[#3E5C51] leading-relaxed mb-4">
-                لا داعي لتخمين نسب مئوية دقيقة؛ فقط قُل إن الأداء «ممتاز» أو «كويس» أو «متوسط» أو
-                «وحش»، وصِف رأي الطلاب والتزام الدكتور — وسيتولى المساعد الذكي تحويل وصفك تلقائياً
-                إلى مؤشرات دقيقة وتحديث الجداول والرسوم البيانية فوراً.
+                اتكلم براحتك زي ما بتتكلم مع صاحبك؛ قولي الأداء «ممتاز» أو «كويس» أو «ضعيف» أو حتى
+                رقم «من 1 إلى 5»، وصِف رأي الطلاب والتزام الدكتور — والمساعد هيسجّل كل حاجة بدقة في
+                السجل والجداول فوراً.
               </p>
 
               <p className="text-xs font-bold text-[#9A7520] mb-2.5">

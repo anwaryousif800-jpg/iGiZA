@@ -13,7 +13,6 @@ import {
   X,
   CheckCircle2,
   Printer,
-  BarChart3,
   Download,
   Upload,
   Bell,
@@ -50,7 +49,6 @@ import { VoiceAssistantStudio } from './components/VoiceAssistantStudio';
 import { EvaluationMatrixView } from './components/EvaluationMatrixView';
 import { EvaluationFormModal } from './components/EvaluationFormModal';
 import { PrintableReport } from './components/PrintableReport';
-import { PerformanceChartsView } from './components/PerformanceChartsView';
 import {
   HeaderVersionBox,
   SidebarUpdateCheckButton,
@@ -67,7 +65,7 @@ import {
   parseAndValidateBackupJson,
 } from './lib/backupRestore';
 
-type WorkspaceTab = 'voice' | 'analytics' | 'matrix' | 'faculty' | 'assistants' | 'broadcast';
+type WorkspaceTab = 'voice' | 'matrix' | 'faculty' | 'assistants' | 'broadcast';
 
 const DISMISSED_ANNOUNCEMENTS_KEY = 'giza_dismissed_announcements_v1';
 const LAST_NOTIFIED_ANNOUNCEMENT_KEY = 'giza_last_notified_announcement_v1';
@@ -452,14 +450,8 @@ function QualityPortalApp() {
     {
       id: 'voice',
       label: 'المساعد الصوتي الذكي',
-      subtitle: 'الإملاء والتسجيل التلقائي',
+      subtitle: 'استطلاع الرأي والإملاء الفوري',
       icon: Mic,
-    },
-    {
-      id: 'analytics',
-      label: 'الرسوم البيانية والتحليلات',
-      subtitle: 'مؤشرات الأداء ورضا الطلاب',
-      icon: BarChart3,
     },
     {
       id: 'matrix',
@@ -830,16 +822,6 @@ function QualityPortalApp() {
                   onPrintReport={handlePrintReport}
                 />
                 <div className="perf-section">
-                  <PerformanceChartsView
-                    evaluations={evaluations}
-                    loading={dataLoading}
-                    mode="compact"
-                    onOpenFullAnalytics={() => setActiveTab('analytics')}
-                    onGoToVoice={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-                    onSeedSamples={handleSeedSamples}
-                  />
-                </div>
-                <div className="perf-section">
                   <EvaluationMatrixView
                     evaluations={evaluations}
                     loading={dataLoading}
@@ -863,16 +845,6 @@ function QualityPortalApp() {
                   />
                 </div>
               </div>
-            )}
-
-            {safeActiveTab === 'analytics' && (
-              <PerformanceChartsView
-                evaluations={evaluations}
-                loading={dataLoading}
-                mode="full"
-                onGoToVoice={() => setActiveTab('voice')}
-                onSeedSamples={handleSeedSamples}
-              />
             )}
 
             {safeActiveTab === 'matrix' && (

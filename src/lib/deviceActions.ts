@@ -175,17 +175,26 @@ export function stopDeviceSpeech(): void {
 
 function pickBestArabicVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
+  const arabicVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('ar'));
+  if (!arabicVoices.length) return null;
+
+  // Strongly prefer neural / natural Egyptian Arabic voices (e.g. Microsoft Shakir/Salma Natural, Google Arabic)
   return (
-    voices.find((v) => v.lang.toLowerCase().startsWith('ar-eg')) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ??
-    voices.find((v) => v.lang.toLowerCase().startsWith('ar')) ??
-    null
+    arabicVoices.find(
+      (v) =>
+        v.lang.toLowerCase().startsWith('ar-eg') &&
+        /(natural|online|shakir|salma|google|neural)/i.test(v.name)
+    ) ??
+    arabicVoices.find((v) => /(natural|online|neural|shakir|salma|hamed|zariyah)/i.test(v.name)) ??
+    arabicVoices.find((v) => v.lang.toLowerCase().startsWith('ar-eg')) ??
+    arabicVoices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ??
+    arabicVoices[0]
   );
 }
 
 /**
  * Speaks Arabic text aloud on Android APK (native Android TextToSpeech) and on Windows/Web/Electron
- * (Web SpeechSynthesis with Chrome async voice-loading & resume workarounds).
+ * (Web SpeechSynthesis with Chrome async voice-loading & warm conversational tuning).
  */
 export function speakArabicOnDevice(
   text: string,
@@ -206,7 +215,7 @@ export function speakArabicOnDevice(
     try {
       callbacks?.onStart?.();
       nativeBridge.speakArabic(cleanText);
-      const estimatedMs = Math.max(2500, Math.min(28_000, cleanText.length * 80));
+      const estimatedMs = Math.max(2800, Math.min(30_000, Math.round(cleanText.length * 88) + 650));
       activeNativeSpeechTimer = window.setTimeout(() => {
         activeNativeSpeechTimer = null;
         callbacks?.onEnd?.();
@@ -237,8 +246,9 @@ export function speakArabicOnDevice(
       } else {
         utterance.lang = 'ar-EG';
       }
-      utterance.rate = 1.0;
-      utterance.pitch = 1.0;
+      // Slightly warmer, relaxed conversational pacing
+      utterance.rate = 0.96;
+      utterance.pitch = 0.98;
       utterance.volume = 1.0;
       utterance.onstart = () => callbacks?.onStart?.();
       utterance.onend = () => callbacks?.onEnd?.();

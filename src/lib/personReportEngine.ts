@@ -128,7 +128,7 @@ const NEW_EVALUATION_INTENT_RE =
   /(?:^|\s)(?:سجل|قيم|اضف|اضافه)\s+(?:تقييم\s+)?(?:ال)?(?:دكتور|دكتوره|استاذ|معيد|معيده|مدرس|مهندس|د\.|م\.)/;
 
 const RATING_SENTIMENT_OR_SCORE_RE =
-  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|كويس|كويسه|جيد|جيده|وحش|وحشه|ضعيف|ضعيفه|سيء|سيئ|سيئه|متوسط|متوسطه|مقبول|مقبوله|مقصر|مقصره|مش كويس|ليس كويس|مبسوطين|بيشتكوا|غير ملتزم|غير منضبط|مش منضبط|ملتزم|منتظم|\b(?:[3-9]\d|100)\s*(?:%|في الميه|بالميه)|\b[5-9]\s*(?:من|\/)\s*10|خمسه و\s*تسعين|تسعين|خمسه و\s*تمانين|تمانين|سبعين|ستين|خمسين)/;
+  /(ممتاز|ممتازه|هايل|هايله|رائع|رائعه|زي الفل|ميه ميه|كويس|كويسه|جيد|جيده|وحش|وحشه|ضعيف|ضعيفه|سيء|سيئ|سيئه|متوسط|متوسطه|مقبول|مقبوله|مقصر|مقصره|مش كويس|ليس كويس|مبسوطين|بيشتكوا|غير ملتزم|غير منضبط|مش منضبط|ملتزم|منتظم|\b(?:[3-9]\d|100)\s*(?:%|في الميه|بالميه)|\b[1-5](?:[.,]5)?\s*(?:من|\/|علي)\s*(?:5|خمسه)|(?:واحد|اتنين|اثنين|تلاته|ثلاثه|تلات|ثلاث|اربعه|اربع|خمسه|خمس)(?:\s*و\s*نص(?:ف)?)?\s*(?:من|علي)\s*(?:5|خمسه)|(?:تقييمه|تقييمها|ياخد|تاخد|اديله|اديلها|نديه|نديها)\s*[1-5]|\b[5-9]\s*(?:من|\/)\s*10|خمسه و\s*تسعين|تسعين|خمسه و\s*تمانين|تمانين|سبعين|ستين|خمسين)/;
 
 export function buildIndividualPersonReport(
   records: PerformanceEvaluation[]
@@ -220,7 +220,7 @@ export function buildIndividualPersonReport(
           ? 'مستقر'
           : 'تقييم مسجّل';
 
-  const spokenSummary = `التقرير المفصل لـ ${latest.facultyName} (${getCategoryLabel(latest.academicCategory)} - ${departments[0] || 'العلوم الإدارية'}): إجمالي ${n} تقييم، متوسط الأداء في العمل ${avgPerformance}% (${overallGrade})، رضا الطلاب ${avgSatisfaction}% (${satisfactionGrade})، جودة المحاضرات ${avgQuality}%، والالتزام ${avgCommitment}%. الاتجاه العام ${trendText}. ${recommendation}`;
+  const spokenSummary = `بص يا صديقي، ده ملخص ${latest.facultyName} (${getCategoryLabel(latest.academicCategory)} - ${departments[0] || 'العلوم الإدارية'}): ليه ${n} تقييم في السجل، متوسط الأداء في الشغل ${avgPerformance}% (${overallGrade})، رضا الطلاب ${avgSatisfaction}% (${satisfactionGrade})، جودة المحاضرات ${avgQuality}%، والالتزام ${avgCommitment}%. مستواه ${trendText}. ${recommendation}`;
 
   return {
     facultyKey: `${latest.facultyName.trim()}__${latest.academicCategory}`,
