@@ -3,12 +3,15 @@ import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithCredential,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
+import { isDesktopApp } from './apiConfig';
 import {
   collection,
   deleteDoc,
@@ -118,7 +121,22 @@ function createSafeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
-export async function signInWithGoogle(): Promise<User> {
+/**
+ * Finalizes pending Google OAuth redirect login inside the standalone Windows Electron app
+ * if signInWithPopup fell back to signInWithRedirect.
+ */
+export async function completeDesktopRedirectSignIn(): Promise<User | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user ?? null;
+  } catch (err) {
+    console.error('Desktop redirect sign-in completion failed:', err);
+    return null;
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
   if (Capacitor.isNativePlatform()) {
     let idToken: string | undefined;
     try {
@@ -155,8 +173,36 @@ export async function signInWithGoogle(): Promise<User> {
     const userCredential = await signInWithCredential(auth, credential);
     return userCredential.user;
   }
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+
+  const startedAt = Date.now();
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    // Inside our standalone Windows Electron desktop window (top-level http://localhost, NOT an iframe),
+    // automatically fall back to in-window Google OAuth redirect if the popup was blocked or auto-closed immediately.
+    if (isDesktopApp()) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? String((err as { code: string }).code).toLowerCase()
+          : '';
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      const combined = `${code} ${msg}`;
+      const elapsedMs = Date.now() - startedAt;
+      const shouldFallbackToRedirect =
+        combined.includes('popup-blocked') ||
+        combined.includes('cancelled-popup-request') ||
+        combined.includes('internal-error') ||
+        combined.includes('operation-not-supported-in-this-environment') ||
+        (combined.includes('popup-closed-by-user') && elapsedMs < 1500);
+
+      if (shouldFallbackToRedirect) {
+        await signInWithRedirect(auth, googleProvider);
+        return null;
+      }
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser(): Promise<void> {

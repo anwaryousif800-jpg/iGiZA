@@ -10,12 +10,16 @@ import { extractEvaluationsFromDocumentTextLocally } from '../src/lib/documentPa
 import {
   buildEvaluationDraftFromRecordedAnswers,
   buildEvaluationDraftFromSurvey,
+  computeAverageForCriterion,
   extractSurveyCandidates,
+  parseCriterionRatingsFromNotes,
   parseOneToFiveAnswer,
   ratingOneToFiveToPercent,
+  resolveCriterionScoreForEvaluation,
   resolveEditableSurveyCriteria,
   resolveSurveyCallCandidates,
   resolveSurveyQuestions,
+  resolveTableCriteriaColumns,
 } from '../src/lib/surveyCallEngine';
 
 let passed = 0;
@@ -351,6 +355,59 @@ runTest('Editable survey criteria falls back to 5 defaults and respects custom u
   assert.equal(custom[0].label, 'جودة الشرح العملي');
   assert.equal(custom[1].label, 'آراء الطلاب في الامتحانات');
   assert.equal(custom[0].isDefaultFallback, false);
+});
+
+runTest('Dynamic table criteria columns mirror additions/deletions and extract exact scores without fabricating unasked criteria', () => {
+  // User deleted "التعامل ورضا الطلاب" and added "المقرر الدراسي"
+  const userCriteria = [
+    { id: 'c_work', ownerId: 'u1', label: 'الأداء في الشغل', scoreBucket: 'work' as const, sortOrder: 1 },
+    { id: 'c_course', ownerId: 'u1', label: 'المقرر الدراسي', scoreBucket: 'overall' as const, sortOrder: 2 },
+    { id: 'c_overall', ownerId: 'u1', label: 'التقييم العام (كل المعايير)', scoreBucket: 'overall' as const, sortOrder: 3 },
+  ];
+
+  const cols = resolveTableCriteriaColumns(userCriteria);
+  assert.equal(cols.length, 2);
+  assert.deepEqual(
+    cols.map((c) => c.label),
+    ['الأداء في الشغل', 'المقرر الدراسي']
+  );
+
+  // Survey record that ONLY rated "المقرر الدراسي 5/5"
+  const surveyRecord: PerformanceEvaluation = {
+    ...sampleHistory[0],
+    id: 'eval_survey_custom',
+    facultyName: 'د. خالد عيد',
+    performanceScore: 96,
+    studentSatisfaction: 96,
+    commitmentScore: 96,
+    academicQuality: 96,
+    notes: 'استطلاع رأي صوتي (1–5) بمتوسط 5/5 (ممتاز): المقرر الدراسي 5/5',
+  };
+
+  const parsed = parseCriterionRatingsFromNotes(surveyRecord.notes);
+  assert.equal(parsed.hasExplicitBreakdown, true);
+  assert.equal(parsed.entries.length, 1);
+  assert.equal(parsed.entries[0].label, 'المقرر الدراسي');
+  assert.equal(parsed.entries[0].score, 96);
+  assert.equal(parsed.entries[0].ratingOutOfFive, 5);
+
+  const courseScore = resolveCriterionScoreForEvaluation(surveyRecord, cols[1]);
+  assert.ok(courseScore);
+  assert.equal(courseScore.score, 96);
+  assert.equal(courseScore.ratingOutOfFive, 5);
+
+  // Unasked criterion must return null (shown as "—"), NOT fabricated 96%
+  const unaskedWorkScore = resolveCriterionScoreForEvaluation(surveyRecord, cols[0]);
+  assert.equal(unaskedWorkScore, null);
+
+  // Legacy record without explicit breakdown falls back cleanly to mapped score bucket
+  const legacyWorkScore = resolveCriterionScoreForEvaluation(sampleHistory[0], cols[0]);
+  assert.ok(legacyWorkScore);
+  assert.equal(legacyWorkScore.score, sampleHistory[0].performanceScore);
+
+  const courseAvg = computeAverageForCriterion([surveyRecord], cols[1]);
+  assert.equal(courseAvg.count, 1);
+  assert.equal(courseAvg.average, 96);
 });
 
 // 2. Input Sanitization & Boundary Tests

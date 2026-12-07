@@ -94,6 +94,178 @@ export function resolveEditableSurveyCriteria(
     }));
 }
 
+const DEFAULT_OVERALL_LABEL = 'التقييم العام (كل المعايير)';
+
+/**
+ * Resolves the exact dynamic evaluation criteria columns to display in the ledger table,
+ * manual entry form, KPI summary, and Excel/CSV/Word/PDF exports.
+ * - Any criterion added by the user appears automatically as a column.
+ * - Any criterion deleted by the user disappears automatically from tables & exports.
+ * - Excludes the catch-all default "التقييم العام (كل المعايير)" column when other criteria exist
+ *   to avoid duplicating the overall grade column.
+ */
+export function resolveTableCriteriaColumns(
+  savedCriteria: SurveyCriterionItem[]
+): EditableSurveyCriterionOption[] {
+  const all = resolveEditableSurveyCriteria(savedCriteria);
+  const filtered = all.filter(
+    (c) => !(c.scoreBucket === 'overall' && c.label.trim() === DEFAULT_OVERALL_LABEL)
+  );
+  return filtered.length > 0 ? filtered : all;
+}
+
+export interface ParsedNoteCriterionScore {
+  label: string;
+  score: number;
+  ratingOutOfFive?: number;
+}
+
+export interface ResolvedCriterionScore {
+  score: number;
+  ratingOutOfFive?: number;
+  isExplicit: boolean;
+}
+
+/**
+ * Extracts explicit per-criterion scores stored in evaluation notes from either:
+ * 1) Voice survey calls: "استطلاع رأي صوتي (1–5) بمتوسط 5/5 (ممتاز): المقرر الدراسي 5/5 · الأداء في الشغل 4/5"
+ * 2) Structured manual entries: "معايير التقييم: المقرر الدراسي 95% · الأداء في الشغل 85%"
+ */
+export function parseCriterionRatingsFromNotes(notes: string): {
+  hasExplicitBreakdown: boolean;
+  entries: ParsedNoteCriterionScore[];
+} {
+  const raw = (notes || '').trim();
+  if (!raw) {
+    return { hasExplicitBreakdown: false, entries: [] };
+  }
+
+  let breakdownText = '';
+  const surveyMatch = raw.match(/استطلاع\s+رأي\s+صوتي\s*\([^)]*\)[^:]*:\s*(.+)$/);
+  if (surveyMatch) {
+    breakdownText = surveyMatch[1].trim();
+  } else {
+    const manualMatch = raw.match(/معايير\s+التقييم\s*:\s*([^\n]+)$/);
+    if (manualMatch) {
+      breakdownText = manualMatch[1].trim();
+    }
+  }
+
+  if (!breakdownText) {
+    return { hasExplicitBreakdown: false, entries: [] };
+  }
+
+  const entries: ParsedNoteCriterionScore[] = [];
+  const parts = breakdownText
+    .split(/\s*[·|]\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  for (const part of parts) {
+    const outOfFive = part.match(/^(.+?)\s+([1-5](?:[.,]5)?)\s*\/\s*5$/);
+    if (outOfFive) {
+      const label = outOfFive[1].trim();
+      const rating = Number(outOfFive[2].replace(',', '.'));
+      if (label && Number.isFinite(rating) && rating >= 1 && rating <= 5) {
+        entries.push({
+          label,
+          score: ratingOneToFiveToPercent(rating),
+          ratingOutOfFive: rating,
+        });
+        continue;
+      }
+    }
+
+    const percentMatch = part.match(/^(.+?)\s+(\d{1,3})\s*%$/);
+    if (percentMatch) {
+      const label = percentMatch[1].trim();
+      const score = Math.max(0, Math.min(100, Number(percentMatch[2])));
+      if (label && Number.isFinite(score)) {
+        entries.push({ label, score });
+      }
+    }
+  }
+
+  return {
+    hasExplicitBreakdown: entries.length > 0,
+    entries,
+  };
+}
+
+export function getBucketScoreFromEvaluation(
+  ev: PerformanceEvaluation,
+  bucket: SurveyTargetMetric
+): number {
+  switch (bucket) {
+    case 'students':
+      return ev.studentSatisfaction;
+    case 'commitment':
+      return ev.commitmentScore;
+    case 'lectures':
+      return ev.academicQuality;
+    case 'work':
+    case 'overall':
+    default:
+      return ev.performanceScore;
+  }
+}
+
+/**
+ * Resolves the accurate score for a specific active criterion column on a given evaluation row.
+ * - First matches explicit per-criterion scores recorded in notes (works for custom & renamed criteria).
+ * - If the evaluation came from a targeted survey/custom entry that did NOT rate this criterion,
+ *   returns null so the table displays "—" instead of fabricating a score.
+ * - For legacy/dictation records without an explicit breakdown, falls back to the mapped score bucket.
+ */
+export function resolveCriterionScoreForEvaluation(
+  ev: PerformanceEvaluation,
+  criterion: EditableSurveyCriterionOption
+): ResolvedCriterionScore | null {
+  const { hasExplicitBreakdown, entries } = parseCriterionRatingsFromNotes(ev.notes);
+  if (hasExplicitBreakdown) {
+    const targetNorm = normalizeArabicSurvey(criterion.label);
+    const matched = entries.find((entry) => normalizeArabicSurvey(entry.label) === targetNorm);
+    if (matched) {
+      return {
+        score: matched.score,
+        ratingOutOfFive: matched.ratingOutOfFive,
+        isExplicit: true,
+      };
+    }
+    return null;
+  }
+
+  return {
+    score: getBucketScoreFromEvaluation(ev, criterion.scoreBucket),
+    isExplicit: false,
+  };
+}
+
+export function computeAverageForCriterion(
+  evaluations: PerformanceEvaluation[],
+  criterion: EditableSurveyCriterionOption
+): { average: number; count: number } {
+  let sum = 0;
+  let count = 0;
+  for (const ev of evaluations) {
+    const resolved = resolveCriterionScoreForEvaluation(ev, criterion);
+    if (resolved !== null) {
+      sum += resolved.score;
+      count += 1;
+    }
+  }
+  return {
+    average: count > 0 ? Math.round(sum / count) : 0,
+    count,
+  };
+}
+
+export function stripStructuredCriteriaNoteSuffix(notes: string): string {
+  return (notes || '')
+    .replace(/\s*\n?\s*معايير\s+التقييم\s*:\s*[^\n]+$/m, '')
+    .trim();
+}
+
 export const DEFAULT_SURVEY_QUESTION_TEMPLATES: SurveyQuestionDraftInput[] = [
   {
     shortLabel: 'الأداء في الشغل',

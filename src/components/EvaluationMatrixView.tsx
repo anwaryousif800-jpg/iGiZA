@@ -24,16 +24,22 @@ import {
   type AcademicCategory,
   type PerformanceEvaluation,
   type PerformanceGrade,
+  type SurveyCriterionItem,
 } from '../types/quality';
 import {
   exportExcelCsvUtf8,
   exportExcelWorkbookXlsx,
   exportWordDocumentDoc,
 } from '../lib/excelExport';
+import {
+  resolveCriterionScoreForEvaluation,
+  resolveTableCriteriaColumns,
+} from '../lib/surveyCallEngine';
 import { GlassIcon } from './GlassIcon';
 
 interface EvaluationMatrixViewProps {
   evaluations: PerformanceEvaluation[];
+  surveyCriteria?: SurveyCriterionItem[];
   loading: boolean;
   forcedCategory?: AcademicCategory | 'all';
   viewMode: 'detailed' | 'matrix';
@@ -50,6 +56,7 @@ interface EvaluationMatrixViewProps {
 
 export const EvaluationMatrixView = memo(function EvaluationMatrixView({
   evaluations,
+  surveyCriteria = [],
   loading,
   forcedCategory = 'all',
   viewMode,
@@ -101,12 +108,21 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
     return parts.join(' · ');
   }, [effectiveCategory, departmentFilter, gradeFilter]);
 
+  const criteriaColumns = useMemo(
+    () => resolveTableCriteriaColumns(surveyCriteria),
+    [surveyCriteria]
+  );
+  const studentsCriterion = useMemo(
+    () => criteriaColumns.find((c) => c.scoreBucket === 'students') ?? null,
+    [criteriaColumns]
+  );
+
   const handleExportXlsx = () => {
     if (filteredEvaluations.length === 0) {
       onNotify('لا توجد سجلات لتصديرها حالياً.');
       return;
     }
-    exportExcelWorkbookXlsx(filteredEvaluations);
+    exportExcelWorkbookXlsx(filteredEvaluations, surveyCriteria);
     onNotify('تم تحميل ملف إكسيل المنسّق (XLSX) بورقتي السجل التفصيلي ومصفوفة الأيام.');
   };
 
@@ -115,7 +131,7 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
       onNotify('لا توجد سجلات لتصديرها حالياً.');
       return;
     }
-    exportExcelCsvUtf8(filteredEvaluations, viewMode);
+    exportExcelCsvUtf8(filteredEvaluations, viewMode, surveyCriteria);
     onNotify('تم تحميل ملف إكسيل المتوافق (CSV بترميز عربي UTF-8) بنجاح.');
   };
 
@@ -124,7 +140,7 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
       onNotify('لا توجد سجلات لتصديرها حالياً.');
       return;
     }
-    exportWordDocumentDoc(filteredEvaluations, viewMode, filterDescription);
+    exportWordDocumentDoc(filteredEvaluations, viewMode, filterDescription, surveyCriteria);
     onNotify('تم تحميل التقرير بصيغة وورد (Word .doc) بنجاح.');
   };
 
@@ -399,9 +415,11 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                 <th className="border px-3 py-3 text-center font-bold min-w-[100px] bg-[#043B2D]">
                   متوسط الأداء
                 </th>
-                <th className="border px-3 py-3 text-center font-bold min-w-[100px] bg-[#043B2D] text-[#F3DC9B]">
-                  رضا الطلاب
-                </th>
+                {studentsCriterion && (
+                  <th className="border px-3 py-3 text-center font-bold min-w-[110px] bg-[#043B2D] text-[#F3DC9B]">
+                    {studentsCriterion.label}
+                  </th>
+                )}
                 <th className="border px-3 py-3 text-center font-bold min-w-[95px] bg-[#043B2D]">
                   التقدير العام
                 </th>
@@ -443,9 +461,11 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                             >
                               {cell.performanceScore}%
                             </div>
-                            <div className="text-[11px] text-[#9A7520] font-tabular">
-                              رضا {cell.studentSatisfaction}%
-                            </div>
+                            {studentsCriterion && (
+                              <div className="text-[11px] text-[#9A7520] font-tabular">
+                                {cell.studentSatisfaction}%
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <span className="text-[#A8B8B2]">—</span>
@@ -462,11 +482,13 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                       {row.avgPerformance}%
                     </span>
                   </td>
-                  <td className="border px-3 py-3 text-center bg-[#FCF8EC]/70">
-                    <span className="text-sm font-extrabold font-tabular text-[#9A7520]">
-                      {row.avgSatisfaction}%
-                    </span>
-                  </td>
+                  {studentsCriterion && (
+                    <td className="border px-3 py-3 text-center bg-[#FCF8EC]/70">
+                      <span className="text-sm font-extrabold font-tabular text-[#9A7520]">
+                        {row.avgSatisfaction}%
+                      </span>
+                    </td>
+                  )}
                   <td className="border px-3 py-3 text-center font-extrabold text-[#064E3B]">
                     {row.overallGrade}
                   </td>
@@ -488,12 +510,16 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                 </th>
                 <th className="border px-3 py-3 text-right font-bold min-w-[140px]">المقرر</th>
                 <th className="border px-3 py-3 text-center font-bold min-w-[100px]">التاريخ</th>
-                <th className="border px-3 py-3 text-center font-bold min-w-[120px]">
-                  مستوى الأداء
-                </th>
-                <th className="border px-3 py-3 text-center font-bold min-w-[115px] text-[#F3DC9B]">
-                  رضا الطلاب
-                </th>
+                {criteriaColumns.map((col, colIdx) => (
+                  <th
+                    key={col.id}
+                    className={`border px-3 py-3 text-center font-bold min-w-[130px] ${
+                      col.scoreBucket === 'students' || colIdx % 2 === 1 ? 'text-[#F3DC9B]' : ''
+                    }`}
+                  >
+                    {col.label}
+                  </th>
+                ))}
                 <th className="border px-3 py-3 text-center font-bold min-w-[90px]">التقدير</th>
                 <th className="border px-3 py-3 text-right font-bold min-w-[200px]">
                   ملاحظات الجودة
@@ -529,56 +555,56 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                   <td className="border px-3 py-3 text-center font-tabular text-[#3E5C51]">
                     {ev.evaluationDate}
                   </td>
-                  <td className="border px-3 py-3">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span
-                        className={`font-extrabold ${getScoreColor(ev.performanceScore)}`}
-                      >
-                        {getQualitativePresetForScore(ev.performanceScore).label}{' '}
-                        <span className="font-tabular text-[11px] opacity-80">
-                          {ev.performanceScore}%
-                        </span>
-                      </span>
-                      <span className="text-[10px] text-[#547166]">
-                        التزام {getQualitativePresetForScore(ev.commitmentScore).label}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-[#E3EEE9] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${getBarColor(ev.performanceScore)}`}
-                        style={{ width: `${ev.performanceScore}%` }}
-                      />
-                    </div>
-                  </td>
-                  <td className="border px-3 py-3">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span
-                        className={`font-extrabold ${
-                          ev.studentSatisfaction < 60 ? 'text-[#B91C1C]' : 'text-[#9A7520]'
-                        }`}
-                      >
-                        {getQualitativePresetForScore(ev.studentSatisfaction).label}{' '}
-                        <span className="font-tabular text-[11px] opacity-80">
-                          {ev.studentSatisfaction}%
-                        </span>
-                      </span>
-                      <span className="text-[10px] text-[#547166]">
-                        محاضرات {getQualitativePresetForScore(ev.academicQuality).label}
-                      </span>
-                    </div>
-                    <div
-                      className={`h-1.5 w-full rounded-full overflow-hidden ${
-                        ev.studentSatisfaction < 60 ? 'bg-[#FEE2E2]' : 'bg-[#F5ECCF]'
-                      }`}
-                    >
-                      <div
-                        className={`h-full rounded-full ${
-                          ev.studentSatisfaction < 60 ? 'bg-[#DC2626]' : 'bg-[#D4AF4A]'
-                        }`}
-                        style={{ width: `${ev.studentSatisfaction}%` }}
-                      />
-                    </div>
-                  </td>
+                  {criteriaColumns.map((col, colIdx) => {
+                    const resolved = resolveCriterionScoreForEvaluation(ev, col);
+                    if (resolved === null) {
+                      return (
+                        <td key={col.id} className="border px-3 py-3 text-center">
+                          <span className="text-[#A8B8B2] font-bold">—</span>
+                        </td>
+                      );
+                    }
+                    const isGoldAccent = col.scoreBucket === 'students' || colIdx % 2 === 1;
+                    const textTone = isGoldAccent
+                      ? resolved.score < 60
+                        ? 'text-[#B91C1C]'
+                        : 'text-[#9A7520]'
+                      : getScoreColor(resolved.score);
+                    const trackTone = isGoldAccent
+                      ? resolved.score < 60
+                        ? 'bg-[#FEE2E2]'
+                        : 'bg-[#F5ECCF]'
+                      : 'bg-[#E3EEE9]';
+                    const fillTone = isGoldAccent
+                      ? resolved.score < 60
+                        ? 'bg-[#DC2626]'
+                        : 'bg-[#D4AF4A]'
+                      : getBarColor(resolved.score);
+
+                    return (
+                      <td key={col.id} className="border px-3 py-3">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className={`font-extrabold ${textTone}`}>
+                            {getQualitativePresetForScore(resolved.score).label}{' '}
+                            <span className="font-tabular text-[11px] opacity-80">
+                              {resolved.score}%
+                            </span>
+                          </span>
+                          {resolved.ratingOutOfFive !== undefined && (
+                            <span className="text-[10px] font-bold font-tabular text-[#547166]">
+                              {resolved.ratingOutOfFive}/5
+                            </span>
+                          )}
+                        </div>
+                        <div className={`h-1.5 w-full rounded-full overflow-hidden ${trackTone}`}>
+                          <div
+                            className={`h-full rounded-full ${fillTone}`}
+                            style={{ width: `${resolved.score}%` }}
+                          />
+                        </div>
+                      </td>
+                    );
+                  })}
                   <td className="border px-3 py-3 text-center font-extrabold text-[#064E3B]">
                     {ev.performanceGrade}
                   </td>

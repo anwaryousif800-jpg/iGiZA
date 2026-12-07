@@ -14,7 +14,14 @@ import {
   getQualitativePresetForScore,
   getTodayIsoDate,
   type PerformanceEvaluation,
+  type SurveyCriterionItem,
 } from '../types/quality';
+import {
+  computeAverageForCriterion,
+  resolveCriterionScoreForEvaluation,
+  resolveTableCriteriaColumns,
+  type EditableSurveyCriterionOption,
+} from '../lib/surveyCallEngine';
 import { exportWordDocumentDoc } from '../lib/excelExport';
 import { printHtmlDocument, saveExportFile } from '../lib/deviceActions';
 import { InstituteCrest } from './GlassIcon';
@@ -22,6 +29,7 @@ import { InstituteCrest } from './GlassIcon';
 interface PrintableReportProps {
   open: boolean;
   evaluations: PerformanceEvaluation[];
+  surveyCriteria?: SurveyCriterionItem[];
   evaluatorName: string;
   initialViewMode: 'detailed' | 'matrix';
   filterDescription: string;
@@ -38,16 +46,31 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function pickFeaturedCriterion(
+  criteriaCols: EditableSurveyCriterionOption[]
+): EditableSurveyCriterionOption | null {
+  if (criteriaCols.length === 0) return null;
+  const students = criteriaCols.find((c) => c.scoreBucket === 'students');
+  if (students) return students;
+  const custom = criteriaCols.find((c) => !c.isDefaultFallback);
+  if (custom) return custom;
+  return criteriaCols[1] ?? criteriaCols[0];
+}
+
 function buildStandaloneReportHtml(params: {
   evaluations: PerformanceEvaluation[];
+  surveyCriteria: SurveyCriterionItem[];
   evaluatorName: string;
   viewMode: 'detailed' | 'matrix';
   filterDescription: string;
   logoSrc: string;
 }): string {
-  const { evaluations, evaluatorName, viewMode, filterDescription, logoSrc } = params;
+  const { evaluations, surveyCriteria, evaluatorName, viewMode, filterDescription, logoSrc } = params;
   const today = getTodayIsoDate();
   const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
+  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
+  const featuredCol = pickFeaturedCriterion(criteriaCols);
 
   const avgPerf =
     evaluations.length > 0
@@ -55,15 +78,13 @@ function buildStandaloneReportHtml(params: {
           evaluations.reduce((sum, e) => sum + e.performanceScore, 0) / evaluations.length
         )
       : 0;
-  const avgSat =
-    evaluations.length > 0
-      ? Math.round(
-          evaluations.reduce((sum, e) => sum + e.studentSatisfaction, 0) / evaluations.length
-        )
-      : 0;
+  const featuredStats = featuredCol
+    ? computeAverageForCriterion(evaluations, featuredCol)
+    : { average: 0, count: 0 };
 
   const perfQual = evaluations.length > 0 ? getQualitativePresetForScore(avgPerf).label : '—';
-  const satQual = evaluations.length > 0 ? getQualitativePresetForScore(avgSat).label : '—';
+  const featuredQual =
+    featuredStats.count > 0 ? getQualitativePresetForScore(featuredStats.average).label : '—';
 
   const tableHtml =
     viewMode === 'matrix'
@@ -78,7 +99,7 @@ function buildStandaloneReportHtml(params: {
               <th class="text-right">القسم العلمي</th>
               ${dates.map((d) => `<th class="num">${escapeHtml(d)}</th>`).join('')}
               <th>متوسط الأداء</th>
-              <th class="gold-head">رضا الطلاب</th>
+              ${studentsCol ? `<th class="gold-head">${escapeHtml(studentsCol.label)}</th>` : ''}
               <th>التقدير العام</th>
             </tr>
           </thead>
@@ -94,15 +115,20 @@ function buildStandaloneReportHtml(params: {
                 ${dates
                   .map((d) => {
                     const cell = row.scoresByDate[d];
+                    if (!cell) return '<td class="num">—</td>';
                     return `<td class="num">${
-                      cell
+                      studentsCol
                         ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%`
-                        : '—'
+                        : `${cell.performanceScore}%`
                     }</td>`;
                   })
                   .join('')}
                 <td class="num strong">${escapeHtml(getQualitativePresetForScore(row.avgPerformance).label)} (${row.avgPerformance}%)</td>
-                <td class="num gold-text">${escapeHtml(getQualitativePresetForScore(row.avgSatisfaction).label)} (${row.avgSatisfaction}%)</td>
+                ${
+                  studentsCol
+                    ? `<td class="num gold-text">${escapeHtml(getQualitativePresetForScore(row.avgSatisfaction).label)} (${row.avgSatisfaction}%)</td>`
+                    : ''
+                }
                 <td class="strong">${escapeHtml(row.overallGrade)}</td>
               </tr>`
               )
@@ -120,9 +146,14 @@ function buildStandaloneReportHtml(params: {
               <th class="text-right">القسم العلمي</th>
               <th class="text-right">المقرر</th>
               <th>التاريخ</th>
-              <th>مستوى الأداء</th>
-              <th class="gold-head">رضا الطلاب</th>
-              <th>الالتزام</th>
+              ${criteriaCols
+                .map(
+                  (col, colIdx) =>
+                    `<th${
+                      col.scoreBucket === 'students' || colIdx % 2 === 1 ? ' class="gold-head"' : ''
+                    }>${escapeHtml(col.label)}</th>`
+                )
+                .join('')}
               <th>التقدير</th>
               <th class="text-right">ملاحظات الجودة</th>
             </tr>
@@ -138,9 +169,23 @@ function buildStandaloneReportHtml(params: {
                 <td class="text-right">${escapeHtml(ev.department)}</td>
                 <td class="text-right">${escapeHtml(ev.courseName || '—')}</td>
                 <td class="num">${escapeHtml(ev.evaluationDate)}</td>
-                <td class="num strong">${escapeHtml(getQualitativePresetForScore(ev.performanceScore).label)} (${ev.performanceScore}%)</td>
-                <td class="num gold-text">${escapeHtml(getQualitativePresetForScore(ev.studentSatisfaction).label)} (${ev.studentSatisfaction}%)</td>
-                <td class="num">${escapeHtml(getQualitativePresetForScore(ev.commitmentScore).label)} (${ev.commitmentScore}%)</td>
+                ${criteriaCols
+                  .map((col, colIdx) => {
+                    const resolved = resolveCriterionScoreForEvaluation(ev, col);
+                    if (resolved === null) return '<td class="num">—</td>';
+                    const cls =
+                      col.scoreBucket === 'students' || colIdx % 2 === 1
+                        ? 'num gold-text'
+                        : 'num strong';
+                    const ratingPart =
+                      resolved.ratingOutOfFive !== undefined
+                        ? ` · ${resolved.ratingOutOfFive}/5`
+                        : '';
+                    return `<td class="${cls}">${escapeHtml(
+                      getQualitativePresetForScore(resolved.score).label
+                    )} (${resolved.score}%${escapeHtml(ratingPart)})</td>`;
+                  })
+                  .join('')}
                 <td class="strong">${escapeHtml(ev.performanceGrade)}</td>
                 <td class="text-right">${escapeHtml(ev.notes || '—')}</td>
               </tr>`
@@ -318,7 +363,7 @@ function buildStandaloneReportHtml(params: {
   <section class="kpis">
     <div class="kpi"><p class="label">إجمالي التقييمات</p><p class="val num">${evaluations.length}</p></div>
     <div class="kpi"><p class="label">متوسط الأداء العام</p><p class="val">${escapeHtml(perfQual)} (${avgPerf}%)</p></div>
-    <div class="kpi"><p class="label">متوسط رضا الطلاب</p><p class="val gold">${escapeHtml(satQual)} (${avgSat}%)</p></div>
+    <div class="kpi"><p class="label">متوسط ${escapeHtml(featuredCol?.label ?? 'التقييم')}</p><p class="val gold">${escapeHtml(featuredQual)}${featuredStats.count > 0 ? ` (${featuredStats.average}%)` : ''}</p></div>
     <div class="kpi"><p class="label">أعضاء مقيّمون</p><p class="val num">${matrixRows.length}</p></div>
   </section>
 
@@ -345,6 +390,7 @@ function buildStandaloneReportHtml(params: {
 export function PrintableReport({
   open,
   evaluations,
+  surveyCriteria = [],
   evaluatorName,
   initialViewMode,
   filterDescription,
@@ -388,6 +434,15 @@ export function PrintableReport({
     () => buildPerformanceMatrix(evaluations),
     [evaluations]
   );
+  const criteriaCols = useMemo(
+    () => resolveTableCriteriaColumns(surveyCriteria),
+    [surveyCriteria]
+  );
+  const studentsCol = useMemo(
+    () => criteriaCols.find((c) => c.scoreBucket === 'students') ?? null,
+    [criteriaCols]
+  );
+  const featuredCol = useMemo(() => pickFeaturedCriterion(criteriaCols), [criteriaCols]);
 
   const avgPerf =
     evaluations.length > 0
@@ -395,16 +450,18 @@ export function PrintableReport({
           evaluations.reduce((sum, e) => sum + e.performanceScore, 0) / evaluations.length
         )
       : 0;
-  const avgSat =
-    evaluations.length > 0
-      ? Math.round(
-          evaluations.reduce((sum, e) => sum + e.studentSatisfaction, 0) / evaluations.length
-        )
-      : 0;
+  const featuredStats = useMemo(
+    () =>
+      featuredCol
+        ? computeAverageForCriterion(evaluations, featuredCol)
+        : { average: 0, count: 0 },
+    [evaluations, featuredCol]
+  );
 
   const triggerDirectPrint = () => {
     const html = buildStandaloneReportHtml({
       evaluations,
+      surveyCriteria,
       evaluatorName,
       viewMode: reportMode,
       filterDescription,
@@ -425,6 +482,7 @@ export function PrintableReport({
   const handleDownloadPrintableFile = async () => {
     const html = buildStandaloneReportHtml({
       evaluations,
+      surveyCriteria,
       evaluatorName,
       viewMode: reportMode,
       filterDescription,
@@ -446,7 +504,7 @@ export function PrintableReport({
   };
 
   const handleDownloadWordFile = () => {
-    exportWordDocumentDoc(evaluations, reportMode, filterDescription);
+    exportWordDocumentDoc(evaluations, reportMode, filterDescription, surveyCriteria);
     onNotify?.('تم تنزيل التقرير بصيغة Word (.doc) بنجاح.');
   };
 
@@ -552,6 +610,10 @@ export function PrintableReport({
               >
                 <ReportDocumentBody
                   evaluations={evaluations}
+                  criteriaCols={criteriaCols}
+                  studentsCol={studentsCol}
+                  featuredCol={featuredCol}
+                  featuredStats={featuredStats}
                   evaluatorName={evaluatorName}
                   viewMode={reportMode}
                   filterDescription={filterDescription}
@@ -559,7 +621,6 @@ export function PrintableReport({
                   dates={dates}
                   matrixRows={matrixRows}
                   avgPerf={avgPerf}
-                  avgSat={avgSat}
                 />
               </div>
             </div>
@@ -571,6 +632,10 @@ export function PrintableReport({
       <section className="hidden print:block bg-white text-[#06281F]" dir="rtl">
         <ReportDocumentBody
           evaluations={evaluations}
+          criteriaCols={criteriaCols}
+          studentsCol={studentsCol}
+          featuredCol={featuredCol}
+          featuredStats={featuredStats}
           evaluatorName={evaluatorName}
           viewMode={reportMode}
           filterDescription={filterDescription}
@@ -578,7 +643,6 @@ export function PrintableReport({
           dates={dates}
           matrixRows={matrixRows}
           avgPerf={avgPerf}
-          avgSat={avgSat}
         />
       </section>
     </>
@@ -587,6 +651,10 @@ export function PrintableReport({
 
 function ReportDocumentBody({
   evaluations,
+  criteriaCols,
+  studentsCol,
+  featuredCol,
+  featuredStats,
   evaluatorName,
   viewMode,
   filterDescription,
@@ -594,9 +662,12 @@ function ReportDocumentBody({
   dates,
   matrixRows,
   avgPerf,
-  avgSat,
 }: {
   evaluations: PerformanceEvaluation[];
+  criteriaCols: EditableSurveyCriterionOption[];
+  studentsCol: EditableSurveyCriterionOption | null;
+  featuredCol: EditableSurveyCriterionOption | null;
+  featuredStats: { average: number; count: number };
   evaluatorName: string;
   viewMode: 'detailed' | 'matrix';
   filterDescription: string;
@@ -604,7 +675,6 @@ function ReportDocumentBody({
   dates: string[];
   matrixRows: ReturnType<typeof buildPerformanceMatrix>['rows'];
   avgPerf: number;
-  avgSat: number;
 }) {
   return (
     <>
@@ -650,10 +720,16 @@ function ReportDocumentBody({
           </p>
         </div>
         <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
-          <p className="text-[11px] text-[#446156]">متوسط رضا الطلاب</p>
+          <p className="text-[11px] text-[#446156]">
+            متوسط {featuredCol?.label ?? 'التقييم'}
+          </p>
           <p className="text-base font-extrabold text-[#9A7520]">
-            {evaluations.length > 0 ? getQualitativePresetForScore(avgSat).label : '—'}{' '}
-            <span className="font-tabular text-xs">({avgSat}%)</span>
+            {featuredStats.count > 0
+              ? getQualitativePresetForScore(featuredStats.average).label
+              : '—'}{' '}
+            {featuredStats.count > 0 && (
+              <span className="font-tabular text-xs">({featuredStats.average}%)</span>
+            )}
           </p>
         </div>
         <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
@@ -685,9 +761,11 @@ function ReportDocumentBody({
                     </th>
                   ))}
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-center">متوسط الأداء</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center text-[#F3DC9B]">
-                    رضا الطلاب
-                  </th>
+                  {studentsCol && (
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center text-[#F3DC9B]">
+                      {studentsCol.label}
+                    </th>
+                  )}
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
                 </tr>
               </thead>
@@ -711,16 +789,22 @@ function ReportDocumentBody({
                           key={d}
                           className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular"
                         >
-                          {cell ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%` : '—'}
+                          {cell
+                            ? studentsCol
+                              ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%`
+                              : `${cell.performanceScore}%`
+                            : '—'}
                         </td>
                       );
                     })}
                     <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#064E3B]">
                       {getQualitativePresetForScore(row.avgPerformance).label} ({row.avgPerformance}%)
                     </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
-                      {getQualitativePresetForScore(row.avgSatisfaction).label} ({row.avgSatisfaction}%)
-                    </td>
+                    {studentsCol && (
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
+                        {getQualitativePresetForScore(row.avgSatisfaction).label} ({row.avgSatisfaction}%)
+                      </td>
+                    )}
                     <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
                       {row.overallGrade}
                     </td>
@@ -743,11 +827,16 @@ function ReportDocumentBody({
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-right">القسم</th>
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-right">المقرر</th>
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التاريخ</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">الأداء</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center text-[#F3DC9B]">
-                    رضا الطلاب
-                  </th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">الالتزام</th>
+                  {criteriaCols.map((col, colIdx) => (
+                    <th
+                      key={col.id}
+                      className={`border border-[#064E3B]/35 px-2 py-2 text-center ${
+                        col.scoreBucket === 'students' || colIdx % 2 === 1 ? 'text-[#F3DC9B]' : ''
+                      }`}
+                    >
+                      {col.label}
+                    </th>
+                  ))}
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-right">ملاحظات الجودة</th>
                 </tr>
@@ -771,15 +860,34 @@ function ReportDocumentBody({
                     <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
                       {ev.evaluationDate}
                     </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#064E3B]">
-                      {getQualitativePresetForScore(ev.performanceScore).label} ({ev.performanceScore}%)
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
-                      {getQualitativePresetForScore(ev.studentSatisfaction).label} ({ev.studentSatisfaction}%)
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
-                      {getQualitativePresetForScore(ev.commitmentScore).label} ({ev.commitmentScore}%)
-                    </td>
+                    {criteriaCols.map((col, colIdx) => {
+                      const resolved = resolveCriterionScoreForEvaluation(ev, col);
+                      if (resolved === null) {
+                        return (
+                          <td
+                            key={col.id}
+                            className="border border-[#064E3B]/25 px-2 py-1.5 text-center text-[#94A3B8]"
+                          >
+                            —
+                          </td>
+                        );
+                      }
+                      const isGold = col.scoreBucket === 'students' || colIdx % 2 === 1;
+                      return (
+                        <td
+                          key={col.id}
+                          className={`border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular ${
+                            isGold ? 'text-[#9A7520]' : 'text-[#064E3B]'
+                          }`}
+                        >
+                          {getQualitativePresetForScore(resolved.score).label} ({resolved.score}%
+                          {resolved.ratingOutOfFive !== undefined
+                            ? ` · ${resolved.ratingOutOfFive}/5`
+                            : ''}
+                          )
+                        </td>
+                      );
+                    })}
                     <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
                       {ev.performanceGrade}
                     </td>

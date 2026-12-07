@@ -8,6 +8,12 @@ const APP_TITLE = 'وحدة ضمان الجودة - معهد الجيزة';
 const TRUSTED_GITHUB_PREFIX = 'https://github.com/anwaryousif800-jpg/igiza/';
 
 app.setAppUserModelId(APP_ID);
+app.setName(APP_TITLE);
+
+// Ensure localhost always maps cleanly to our IPv4 loopback server on Windows 10/11
+// and keep cross-site Firebase Auth OAuth storage/opener channel working reliably
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP localhost 127.0.0.1');
+app.commandLine.appendSwitch('disable-features', 'ThirdPartyStoragePartitioning');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -73,21 +79,25 @@ function isTrustedAuthUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return false;
   const trimmed = rawUrl.trim();
   // Firebase signInWithPopup opens an initial about:blank (or empty) popup synchronously before navigating to Google OAuth
-  if (trimmed === '' || trimmed === 'about:blank') return true;
+  if (trimmed === '' || trimmed === 'about:blank' || trimmed.startsWith('about:blank')) return true;
   try {
     const parsed = new URL(trimmed);
     if (serverOrigin && parsed.origin === serverOrigin) return true;
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
     return (
+      host === 'google.com' ||
       host === 'accounts.google.com' ||
       host === 'apis.google.com' ||
       host === 'ssl.gstatic.com' ||
       host === 'accounts.youtube.com' ||
       host === 'myaccount.google.com' ||
       host.endsWith('.google.com') ||
+      /^([a-z0-9-]+\.)*google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(host) ||
+      host.endsWith('.googleapis.com') ||
       host.endsWith('.gstatic.com') ||
       host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.youtube.com') ||
       host.endsWith('.firebaseapp.com') ||
       host.endsWith('.web.app')
     );
@@ -166,7 +176,18 @@ function getCleanChromeUserAgent(rawUa) {
   return String(rawUa || '')
     .replace(/\s*Electron\/[\d.]+/gi, '')
     .replace(/\s*GizaQualityPortal\/[\d.]+/gi, '')
+    .replace(/\s*react-example\/[\d.]+/gi, '')
     .trim();
+}
+
+function stripElectronFromClientHint(rawHeader) {
+  if (typeof rawHeader !== 'string' || !rawHeader) return rawHeader;
+  const cleaned = rawHeader
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part && !/electron/i.test(part))
+    .join(', ');
+  return cleaned || '"Chromium";v="132", "Not A(Brand";v="24"';
 }
 
 function showMainWindow() {
@@ -251,9 +272,29 @@ async function createWindow() {
   staticServer = server;
   serverOrigin = `http://localhost:${port}`;
 
-  // Use clean Chromium UA so Google OAuth signInWithPopup never blocks login
+  // Use clean Chromium UA & strip Electron from Client Hints so Google OAuth never rejects desktop login
   const cleanUa = getCleanChromeUserAgent(session.defaultSession.getUserAgent());
+  app.userAgentFallback = cleanUa;
   session.defaultSession.setUserAgent(cleanUa);
+
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://*/*'] },
+    (details, callback) => {
+      if (!isTrustedAuthUrl(details.url)) {
+        callback({ requestHeaders: details.requestHeaders });
+        return;
+      }
+      const headers = { ...details.requestHeaders };
+      headers['User-Agent'] = cleanUa;
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase();
+        if (lower === 'sec-ch-ua' || lower === 'sec-ch-ua-full-version-list') {
+          headers[key] = stripElectronFromClientHint(headers[key]);
+        }
+      }
+      callback({ requestHeaders: headers });
+    }
+  );
 
   // Allow microphone, media, and notifications strictly for our local app origin
   const ALLOWED_PERMISSIONS = new Set([
@@ -299,6 +340,8 @@ async function createWindow() {
   mainWindow.webContents.setUserAgent(cleanUa);
   Menu.setApplicationMenu(null);
 
+  // CRITICAL: Do NOT override webPreferences or set parent: mainWindow on Firebase Auth popups.
+  // Inheriting mainWindow's sandboxed webPreferences preserves window.opener & postMessage cleanly.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isTrustedGithubUrl(url)) {
       shell.openExternal(url).catch(() => {});
@@ -308,25 +351,29 @@ async function createWindow() {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
-          width: 520,
-          height: 680,
+          width: 540,
+          height: 700,
           autoHideMenuBar: true,
-          parent: mainWindow,
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            webSecurity: true,
-          },
+          title: 'تسجيل الدخول بحساب Google',
+          icon: iconPath || undefined,
+          backgroundColor: '#ffffff',
         },
       };
     }
     return { action: 'deny' };
   });
 
-  // Ensure Firebase OAuth popup windows also receive clean Chrome UA & safe navigation guard
+  // Ensure Firebase OAuth popup windows also receive clean Chrome UA, Arabic title & safe navigation guard
   mainWindow.webContents.on('did-create-window', (childWindow) => {
+    childWindow.setMenuBarVisibility(false);
+    childWindow.setTitle('تسجيل الدخول بحساب Google');
     childWindow.webContents.setUserAgent(cleanUa);
+    childWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (isTrustedAuthUrl(url)) {
+        return { action: 'allow' };
+      }
+      return { action: 'deny' };
+    });
     childWindow.webContents.on('will-navigate', (event, targetUrl) => {
       if (!isTrustedAuthUrl(targetUrl)) {
         event.preventDefault();

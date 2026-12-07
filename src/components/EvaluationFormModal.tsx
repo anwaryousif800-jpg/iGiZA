@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { X, Save, Loader2, ClipboardCheck, SlidersHorizontal } from 'lucide-react';
 import {
   ASSISTANT_TITLES,
@@ -12,32 +12,49 @@ import {
   type AcademicCategory,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyCriterionItem,
+  type SurveyTargetMetric,
 } from '../types/quality';
+import {
+  getBucketScoreFromEvaluation,
+  resolveCriterionScoreForEvaluation,
+  resolveTableCriteriaColumns,
+  stripStructuredCriteriaNoteSuffix,
+} from '../lib/surveyCallEngine';
 import { GlassIcon } from './GlassIcon';
 
 interface EvaluationFormModalProps {
   open: boolean;
   editingRecord: PerformanceEvaluation | null;
+  surveyCriteria?: SurveyCriterionItem[];
   onClose: () => void;
   onSubmit: (data: EvaluationDraftInput, editingId?: string) => Promise<void>;
+}
+
+function avgScore(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  return Math.round(nums.reduce((s, n) => s + n, 0) / nums.length);
 }
 
 export function EvaluationFormModal({
   open,
   editingRecord,
+  surveyCriteria = [],
   onClose,
   onSubmit,
 }: EvaluationFormModalProps) {
+  const criteriaColumns = useMemo(
+    () => resolveTableCriteriaColumns(surveyCriteria),
+    [surveyCriteria]
+  );
+
   const [facultyName, setFacultyName] = useState('');
   const [academicCategory, setAcademicCategory] = useState<AcademicCategory>('faculty');
   const [academicTitle, setAcademicTitle] = useState('دكتور');
   const [department, setDepartment] = useState<string>(DEPARTMENTS[0]);
   const [courseName, setCourseName] = useState('');
   const [evaluationDate, setEvaluationDate] = useState(getTodayIsoDate());
-  const [performanceScore, setPerformanceScore] = useState(95);
-  const [studentSatisfaction, setStudentSatisfaction] = useState(95);
-  const [commitmentScore, setCommitmentScore] = useState(95);
-  const [academicQuality, setAcademicQuality] = useState(95);
+  const [scoresByCriterionId, setScoresByCriterionId] = useState<Record<string, number>>({});
   const [showExactSliders, setShowExactSliders] = useState(false);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,6 +64,8 @@ export function EvaluationFormModal({
     if (!open) return;
     setError(null);
     setShowExactSliders(false);
+
+    const initialScores: Record<string, number> = {};
     if (editingRecord) {
       setFacultyName(editingRecord.facultyName);
       setAcademicCategory(editingRecord.academicCategory);
@@ -54,11 +73,14 @@ export function EvaluationFormModal({
       setDepartment(editingRecord.department);
       setCourseName(editingRecord.courseName);
       setEvaluationDate(editingRecord.evaluationDate);
-      setPerformanceScore(editingRecord.performanceScore);
-      setStudentSatisfaction(editingRecord.studentSatisfaction);
-      setCommitmentScore(editingRecord.commitmentScore);
-      setAcademicQuality(editingRecord.academicQuality);
-      setNotes(editingRecord.notes);
+      for (const col of criteriaColumns) {
+        const resolved = resolveCriterionScoreForEvaluation(editingRecord, col);
+        initialScores[col.id] =
+          resolved !== null
+            ? resolved.score
+            : getBucketScoreFromEvaluation(editingRecord, col.scoreBucket);
+      }
+      setNotes(stripStructuredCriteriaNoteSuffix(editingRecord.notes));
     } else {
       setFacultyName('');
       setAcademicCategory('faculty');
@@ -66,17 +88,58 @@ export function EvaluationFormModal({
       setDepartment(DEPARTMENTS[0]);
       setCourseName('');
       setEvaluationDate(getTodayIsoDate());
-      setPerformanceScore(85);
-      setStudentSatisfaction(85);
-      setCommitmentScore(85);
-      setAcademicQuality(85);
+      for (const col of criteriaColumns) {
+        initialScores[col.id] = 85;
+      }
       setNotes('');
     }
-  }, [open, editingRecord]);
+    setScoresByCriterionId(initialScores);
+  }, [open, editingRecord, criteriaColumns]);
 
   if (!open) return null;
 
-  const computedGrade = computePerformanceGrade(performanceScore);
+  const getScoreForCriterion = (id: string): number => scoresByCriterionId[id] ?? 85;
+
+  const setScoreForCriterion = (id: string, value: number) => {
+    setScoresByCriterionId((prev) => ({
+      ...prev,
+      [id]: Math.max(0, Math.min(100, Math.round(value))),
+    }));
+  };
+
+  const aggregatedScores = (() => {
+    const byBucket: Record<SurveyTargetMetric, number[]> = {
+      work: [],
+      students: [],
+      commitment: [],
+      lectures: [],
+      overall: [],
+    };
+    const allValues: number[] = [];
+
+    for (const col of criteriaColumns) {
+      const val = getScoreForCriterion(col.id);
+      byBucket[col.scoreBucket].push(val);
+      allValues.push(val);
+    }
+
+    const globalAvg = avgScore(allValues) ?? 85;
+    const overallAvg = avgScore(byBucket.overall);
+    const performanceScore = avgScore(byBucket.work) ?? overallAvg ?? globalAvg;
+    const studentSatisfaction = avgScore(byBucket.students) ?? overallAvg ?? globalAvg;
+    const commitmentScore = avgScore(byBucket.commitment) ?? overallAvg ?? performanceScore;
+    const academicQuality = avgScore(byBucket.lectures) ?? overallAvg ?? studentSatisfaction;
+
+    return {
+      performanceScore,
+      studentSatisfaction,
+      commitmentScore,
+      academicQuality,
+      globalAvg,
+    };
+  })();
+
+  const computedGrade = computePerformanceGrade(aggregatedScores.globalAvg);
   const titleChoices = academicCategory === 'assistant' ? ASSISTANT_TITLES : FACULTY_TITLES;
 
   const handleCategorySwitch = (cat: AcademicCategory) => {
@@ -94,6 +157,14 @@ export function EvaluationFormModal({
     setSaving(true);
     setError(null);
     try {
+      const cleanBaseNotes = stripStructuredCriteriaNoteSuffix(notes.trim());
+      const breakdownLine = `معايير التقييم: ${criteriaColumns
+        .map((col) => `${col.label} ${getScoreForCriterion(col.id)}%`)
+        .join(' · ')}`;
+      const combinedNotes = cleanBaseNotes
+        ? `${cleanBaseNotes}\n${breakdownLine}`
+        : breakdownLine;
+
       await onSubmit(
         {
           facultyName: facultyName.trim(),
@@ -102,12 +173,12 @@ export function EvaluationFormModal({
           department: department.trim(),
           courseName: courseName.trim(),
           evaluationDate,
-          performanceScore,
-          studentSatisfaction,
-          commitmentScore,
-          academicQuality,
+          performanceScore: aggregatedScores.performanceScore,
+          studentSatisfaction: aggregatedScores.studentSatisfaction,
+          commitmentScore: aggregatedScores.commitmentScore,
+          academicQuality: aggregatedScores.academicQuality,
           performanceGrade: computedGrade,
-          notes: notes.trim(),
+          notes: combinedNotes.slice(0, FIELD_LIMITS.notes.max),
           source: editingRecord ? editingRecord.source : 'manual',
           voiceTranscript: editingRecord?.voiceTranscript ?? '',
         },
@@ -121,36 +192,17 @@ export function EvaluationFormModal({
     }
   };
 
-  const criteriaFields = [
-    {
-      label: 'مستوى الأداء العام',
-      value: performanceScore,
-      setter: setPerformanceScore,
-      accent: 'accent-[#065F46]',
-      valueTone: 'text-[#065F46]',
-    },
-    {
-      label: 'مستوى رضا الطلاب',
-      value: studentSatisfaction,
-      setter: setStudentSatisfaction,
-      accent: 'accent-[#C69834]',
-      valueTone: 'text-[#9A7520]',
-    },
-    {
-      label: 'الالتزام بالمواعيد والانضباط',
-      value: commitmentScore,
-      setter: setCommitmentScore,
-      accent: 'accent-[#047857]',
-      valueTone: 'text-[#065F46]',
-    },
-    {
-      label: 'جودة المحتوى والتفاعل العلمي',
-      value: academicQuality,
-      setter: setAcademicQuality,
-      accent: 'accent-[#047857]',
-      valueTone: 'text-[#065F46]',
-    },
-  ];
+  const criteriaFields = criteriaColumns.map((col, idx) => {
+    const isGold = col.scoreBucket === 'students' || idx % 2 === 1;
+    return {
+      id: col.id,
+      label: col.label,
+      value: getScoreForCriterion(col.id),
+      setter: (val: number) => setScoreForCriterion(col.id, val),
+      accent: isGold ? 'accent-[#C69834]' : 'accent-[#065F46]',
+      valueTone: isGold ? 'text-[#9A7520]' : 'text-[#065F46]',
+    };
+  });
 
   const getActiveButtonStyle = (tone: (typeof QUALITATIVE_LEVELS)[number]['tone']) => {
     switch (tone) {

@@ -5,7 +5,13 @@ import {
   getSourceLabel,
   getTodayIsoDate,
   type PerformanceEvaluation,
+  type SurveyCriterionItem,
 } from '../types/quality';
+import {
+  computeAverageForCriterion,
+  resolveCriterionScoreForEvaluation,
+  resolveTableCriteriaColumns,
+} from './surveyCallEngine';
 import { saveExportFile } from './deviceActions';
 
 async function triggerDownload(blob: Blob, filename: string, mime?: string): Promise<boolean> {
@@ -23,12 +29,17 @@ function escapeCsvCell(value: string | number): string {
 
 /**
  * Version 1: Formatted Multi-Sheet RTL Excel Workbook (.xlsx)
- * Sheet 1: Detailed Evaluation Register
+ * Sheet 1: Detailed Evaluation Register (dynamic columns linked to active surveyCriteria)
  * Sheet 2: Date × Faculty Performance Matrix
  */
-export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): void {
+export function exportExcelWorkbookXlsx(
+  evaluations: PerformanceEvaluation[],
+  surveyCriteria: SurveyCriterionItem[] = []
+): void {
   const workbook = XLSX.utils.book_new();
   const today = getTodayIsoDate();
+  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
 
   // Sheet 1: Detailed Register
   const detailedHeaders = [
@@ -39,10 +50,7 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     'القسم العلمي',
     'المقرر الدراسي',
     'تاريخ التقييم',
-    'مستوى الأداء (%)',
-    'رضا الطلاب (%)',
-    'الالتزام والانضباط (%)',
-    'جودة المحتوى (%)',
+    ...criteriaCols.map((c) => `${c.label} (%)`),
     'التقدير العام',
     'حالة السجل',
     'مصدر التسجيل',
@@ -57,10 +65,10 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     ev.department,
     ev.courseName || '—',
     ev.evaluationDate,
-    ev.performanceScore,
-    ev.studentSatisfaction,
-    ev.commitmentScore,
-    ev.academicQuality,
+    ...criteriaCols.map((col) => {
+      const resolved = resolveCriterionScoreForEvaluation(ev, col);
+      return resolved !== null ? resolved.score : '—';
+    }),
     ev.performanceGrade,
     ev.status === 'archived' ? 'مؤرشف ومعتمد' : 'نشط',
     getSourceLabel(ev.source),
@@ -85,10 +93,7 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     { wch: 24 },
     { wch: 24 },
     { wch: 14 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 16 },
+    ...criteriaCols.map(() => ({ wch: 18 })),
     { wch: 14 },
     { wch: 14 },
     { wch: 14 },
@@ -105,7 +110,7 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     'القسم العلمي',
     ...dates.map((d) => `يوم ${d}`),
     'متوسط الأداء (%)',
-    'متوسط رضا الطلاب (%)',
+    ...(studentsCol ? [`متوسط ${studentsCol.label} (%)`] : []),
     'عدد التقييمات',
     'التقدير العام',
   ];
@@ -117,10 +122,13 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     row.department,
     ...dates.map((d) => {
       const cell = row.scoresByDate[d];
-      return cell ? `أداء ${cell.performanceScore}% | رضا ${cell.studentSatisfaction}%` : '—';
+      if (!cell) return '—';
+      return studentsCol
+        ? `أداء ${cell.performanceScore}% | ${studentsCol.label} ${cell.studentSatisfaction}%`
+        : `${cell.performanceScore}%`;
     }),
     row.avgPerformance,
-    row.avgSatisfaction,
+    ...(studentsCol ? [row.avgSatisfaction] : []),
     row.totalEvaluations,
     row.overallGrade,
   ]);
@@ -140,9 +148,9 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
     { wch: 28 },
     { wch: 20 },
     { wch: 24 },
-    ...dates.map(() => ({ wch: 24 })),
+    ...dates.map(() => ({ wch: studentsCol ? 26 : 16 })),
     { wch: 16 },
-    { wch: 18 },
+    ...(studentsCol ? [{ wch: 20 }] : []),
     { wch: 14 },
     { wch: 14 },
   ];
@@ -164,9 +172,12 @@ export function exportExcelWorkbookXlsx(evaluations: PerformanceEvaluation[]): v
  */
 export function exportExcelCsvUtf8(
   evaluations: PerformanceEvaluation[],
-  mode: 'detailed' | 'matrix'
+  mode: 'detailed' | 'matrix',
+  surveyCriteria: SurveyCriterionItem[] = []
 ): void {
   const today = getTodayIsoDate();
+  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
   let lines: string[] = [];
 
   if (mode === 'matrix') {
@@ -179,7 +190,7 @@ export function exportExcelCsvUtf8(
       'القسم العلمي',
       ...dates.map((d) => `تاريخ ${d}`),
       'متوسط الأداء (%)',
-      'متوسط رضا الطلاب (%)',
+      ...(studentsCol ? [`متوسط ${studentsCol.label} (%)`] : []),
       'عدد التقييمات',
       'التقدير العام',
     ];
@@ -194,10 +205,13 @@ export function exportExcelCsvUtf8(
           r.department,
           ...dates.map((d) => {
             const cell = r.scoresByDate[d];
-            return cell ? `${cell.performanceScore}% / رضا ${cell.studentSatisfaction}%` : '-';
+            if (!cell) return '-';
+            return studentsCol
+              ? `${cell.performanceScore}% / ${studentsCol.label} ${cell.studentSatisfaction}%`
+              : `${cell.performanceScore}%`;
           }),
           `${r.avgPerformance}%`,
-          `${r.avgSatisfaction}%`,
+          ...(studentsCol ? [`${r.avgSatisfaction}%`] : []),
           r.totalEvaluations,
           r.overallGrade,
         ]
@@ -214,10 +228,7 @@ export function exportExcelCsvUtf8(
       'القسم العلمي',
       'المقرر الدراسي',
       'التاريخ',
-      'مستوى الأداء (%)',
-      'رضا الطلاب (%)',
-      'الالتزام (%)',
-      'جودة المحتوى (%)',
+      ...criteriaCols.map((c) => `${c.label} (%)`),
       'التقدير العام',
       'ملاحظات وحدة الجودة',
     ];
@@ -232,10 +243,10 @@ export function exportExcelCsvUtf8(
           ev.department,
           ev.courseName || '-',
           ev.evaluationDate,
-          `${ev.performanceScore}%`,
-          `${ev.studentSatisfaction}%`,
-          `${ev.commitmentScore}%`,
-          `${ev.academicQuality}%`,
+          ...criteriaCols.map((col) => {
+            const resolved = resolveCriterionScoreForEvaluation(ev, col);
+            return resolved !== null ? `${resolved.score}%` : '-';
+          }),
           ev.performanceGrade,
           ev.notes || '-',
         ]
@@ -266,17 +277,21 @@ function escapeWordHtml(value: string | number): string {
 export function exportWordDocumentDoc(
   evaluations: PerformanceEvaluation[],
   mode: 'detailed' | 'matrix',
-  filterDescription = 'جميع أعضاء هيئة التدريس والهيئة المعاونة'
+  filterDescription = 'جميع أعضاء هيئة التدريس والهيئة المعاونة',
+  surveyCriteria: SurveyCriterionItem[] = []
 ): void {
   const today = getTodayIsoDate();
+  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
+  const featuredCol = studentsCol ?? criteriaCols[0] ?? null;
+
   const avgPerf =
     evaluations.length > 0
       ? Math.round(evaluations.reduce((s, e) => s + e.performanceScore, 0) / evaluations.length)
       : 0;
-  const avgSat =
-    evaluations.length > 0
-      ? Math.round(evaluations.reduce((s, e) => s + e.studentSatisfaction, 0) / evaluations.length)
-      : 0;
+  const featuredStats = featuredCol
+    ? computeAverageForCriterion(evaluations, featuredCol)
+    : { average: 0, count: 0 };
 
   let tableHtml = '';
   if (mode === 'matrix') {
@@ -288,7 +303,7 @@ export function exportWordDocumentDoc(
       '<th>القسم</th>',
       ...dates.map((d) => `<th>${escapeWordHtml(d)}</th>`),
       '<th>متوسط الأداء</th>',
-      '<th>رضا الطلاب</th>',
+      ...(studentsCol ? [`<th>${escapeWordHtml(studentsCol.label)}</th>`] : []),
       '<th>التقدير</th>',
     ].join('');
     const bodyRows = rows
@@ -296,41 +311,61 @@ export function exportWordDocumentDoc(
         const dateCells = dates
           .map((d) => {
             const cell = r.scoresByDate[d];
-            return `<td>${cell ? `${cell.performanceScore}% / رضا ${cell.studentSatisfaction}%` : '—'}</td>`;
+            if (!cell) return '<td>—</td>';
+            return `<td>${
+              studentsCol
+                ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%`
+                : `${cell.performanceScore}%`
+            }</td>`;
           })
           .join('');
-        return `<tr><td>${idx + 1}</td><td>${escapeWordHtml(r.facultyName)}</td><td>${escapeWordHtml(getCategoryLabel(r.academicCategory))}</td><td>${escapeWordHtml(r.department)}</td>${dateCells}<td><strong>${r.avgPerformance}%</strong></td><td>${r.avgSatisfaction}%</td><td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
+        const studentsTd = studentsCol ? `<td>${r.avgSatisfaction}%</td>` : '';
+        return `<tr><td>${idx + 1}</td><td>${escapeWordHtml(r.facultyName)}</td><td>${escapeWordHtml(getCategoryLabel(r.academicCategory))}</td><td>${escapeWordHtml(r.department)}</td>${dateCells}<td><strong>${r.avgPerformance}%</strong></td>${studentsTd}<td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
       })
       .join('');
     tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
   } else {
+    const criteriaHeaderCells = criteriaCols
+      .map((col) => `<th>${escapeWordHtml(col.label)}</th>`)
+      .join('');
     const bodyRows = evaluations
-      .map(
-        (ev, idx) => `<tr>
+      .map((ev, idx) => {
+        const criteriaTds = criteriaCols
+          .map((col) => {
+            const resolved = resolveCriterionScoreForEvaluation(ev, col);
+            if (resolved === null) return '<td>—</td>';
+            const starSuffix =
+              resolved.ratingOutOfFive !== undefined ? ` (${resolved.ratingOutOfFive}/5)` : '';
+            return `<td><strong>${resolved.score}%</strong>${escapeWordHtml(starSuffix)}</td>`;
+          })
+          .join('');
+        return `<tr>
           <td>${idx + 1}</td>
           <td>${escapeWordHtml(ev.facultyName)}</td>
           <td>${escapeWordHtml(getCategoryLabel(ev.academicCategory))}</td>
           <td>${escapeWordHtml(ev.department)}</td>
           <td>${escapeWordHtml(ev.courseName || '—')}</td>
           <td>${escapeWordHtml(ev.evaluationDate)}</td>
-          <td><strong>${ev.performanceScore}%</strong></td>
-          <td>${ev.studentSatisfaction}%</td>
-          <td>${ev.commitmentScore}%</td>
-          <td>${ev.academicQuality}%</td>
+          ${criteriaTds}
           <td>${escapeWordHtml(ev.performanceGrade)}</td>
           <td>${escapeWordHtml(ev.notes || '—')}</td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join('');
     tableHtml = `<table>
       <thead>
         <tr>
-          <th>م</th><th>الاسم</th><th>الفئة</th><th>القسم</th><th>المقرر</th><th>التاريخ</th><th>الأداء</th><th>رضا الطلاب</th><th>الالتزام</th><th>الجودة</th><th>التقدير</th><th>الملاحظات</th>
+          <th>م</th><th>الاسم</th><th>الفئة</th><th>القسم</th><th>المقرر</th><th>التاريخ</th>${criteriaHeaderCells}<th>التقدير</th><th>الملاحظات</th>
         </tr>
       </thead>
       <tbody>${bodyRows}</tbody>
     </table>`;
   }
+
+  const featuredSummarySnippet =
+    featuredCol && featuredStats.count > 0
+      ? ` · <strong>متوسط ${escapeWordHtml(featuredCol.label)}:</strong> ${featuredStats.average}%`
+      : '';
 
   const wordHtml = `\uFEFF<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
@@ -352,7 +387,7 @@ export function exportWordDocumentDoc(
   <h1>تقرير تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة</h1>
   <div class="summary">
     <p><strong>نطاق التقرير:</strong> ${escapeWordHtml(filterDescription)} · <strong>تاريخ الإصدار:</strong> ${today}</p>
-    <p><strong>عدد السجلات:</strong> ${evaluations.length} · <strong>متوسط الأداء العام:</strong> ${avgPerf}% · <strong>متوسط رضا الطلاب:</strong> ${avgSat}%</p>
+    <p><strong>عدد السجلات:</strong> ${evaluations.length} · <strong>متوسط الأداء العام:</strong> ${avgPerf}%${featuredSummarySnippet}</p>
   </div>
   ${tableHtml}
 </body>

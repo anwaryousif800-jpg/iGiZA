@@ -21,6 +21,7 @@ import {
 import {
   archiveEvaluationRecord,
   auth,
+  completeDesktopRedirectSignIn,
   createEvaluationRecord,
   createSurveyCriterion,
   createSurveyQuestion,
@@ -46,6 +47,10 @@ import {
   updateSurveyRosterMember,
   type AdminAnnouncement,
 } from './lib/firebase';
+import {
+  computeAverageForCriterion,
+  resolveTableCriteriaColumns,
+} from './lib/surveyCallEngine';
 import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
@@ -154,6 +159,7 @@ function QualityPortalApp() {
   useEffect(() => {
     // Clear any legacy local-only session so Google Firebase Auth is always required
     clearNativeDeviceUser();
+    void completeDesktopRedirectSignIn();
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -305,17 +311,25 @@ function QualityPortalApp() {
     };
   }, [authReady, user]);
 
-  // Executive KPI Calculations (Live Firestore metrics)
+  // Executive KPI Calculations (Live Firestore metrics + Dynamic Active Criteria)
   const kpis = useMemo(() => {
     const total = evaluations.length;
     const avgPerformance =
       total > 0
         ? Math.round(evaluations.reduce((s, e) => s + e.performanceScore, 0) / total)
         : 0;
-    const avgSatisfaction =
-      total > 0
-        ? Math.round(evaluations.reduce((s, e) => s + e.studentSatisfaction, 0) / total)
-        : 0;
+
+    const activeCols = resolveTableCriteriaColumns(surveyCriteria);
+    const featuredCriterion =
+      activeCols.find((c) => c.scoreBucket === 'students') ??
+      activeCols.find((c) => !c.isDefaultFallback) ??
+      activeCols[1] ??
+      activeCols[0] ??
+      null;
+    const featuredStats = featuredCriterion
+      ? computeAverageForCriterion(evaluations, featuredCriterion)
+      : { average: 0, count: 0 };
+
     const uniqueFaculty = new Set(
       evaluations.filter((e) => e.academicCategory === 'faculty').map((e) => e.facultyName)
     ).size;
@@ -326,11 +340,13 @@ function QualityPortalApp() {
     return {
       total,
       avgPerformance,
-      avgSatisfaction,
+      featuredCriterionLabel: featuredCriterion?.label ?? 'معيار التقييم',
+      featuredCriterionAvg: featuredStats.average,
+      featuredCriterionCount: featuredStats.count,
       uniqueFaculty,
       uniqueAssistants,
     };
-  }, [evaluations]);
+  }, [evaluations, surveyCriteria]);
 
   const handleSignOut = async () => {
     await signOutUser();
@@ -863,13 +879,17 @@ function QualityPortalApp() {
               <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
-                    متوسط رضا الطلاب
+                    متوسط {kpis.featuredCriterionLabel}
                   </p>
                   <p className="text-xl sm:text-[1.75rem] font-extrabold text-[#9A7520] mt-1 leading-tight truncate">
-                    {kpis.total > 0 ? getQualitativePresetForScore(kpis.avgSatisfaction).label : '—'}
+                    {kpis.featuredCriterionCount > 0
+                      ? getQualitativePresetForScore(kpis.featuredCriterionAvg).label
+                      : '—'}
                   </p>
                   <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 font-tabular truncate">
-                    {kpis.total > 0 ? `مؤشر ${kpis.avgSatisfaction}%` : 'بانتظار تقييم'}
+                    {kpis.featuredCriterionCount > 0
+                      ? `مؤشر ${kpis.featuredCriterionAvg}%`
+                      : 'بانتظار تقييم'}
                   </p>
                 </div>
                 <div className="hidden min-[380px]:block shrink-0">
@@ -923,6 +943,7 @@ function QualityPortalApp() {
                 <div className="perf-section">
                   <EvaluationMatrixView
                     evaluations={evaluations}
+                    surveyCriteria={surveyCriteria}
                     loading={dataLoading}
                     forcedCategory="all"
                     viewMode={matrixViewMode}
@@ -949,6 +970,7 @@ function QualityPortalApp() {
             {safeActiveTab === 'matrix' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
+                surveyCriteria={surveyCriteria}
                 loading={dataLoading}
                 forcedCategory="all"
                 viewMode={matrixViewMode}
@@ -973,6 +995,7 @@ function QualityPortalApp() {
             {safeActiveTab === 'faculty' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
+                surveyCriteria={surveyCriteria}
                 loading={dataLoading}
                 forcedCategory="faculty"
                 viewMode={matrixViewMode}
@@ -997,6 +1020,7 @@ function QualityPortalApp() {
             {safeActiveTab === 'assistants' && (
               <EvaluationMatrixView
                 evaluations={evaluations}
+                surveyCriteria={surveyCriteria}
                 loading={dataLoading}
                 forcedCategory="assistant"
                 viewMode={matrixViewMode}
@@ -1041,6 +1065,7 @@ function QualityPortalApp() {
       <EvaluationFormModal
         open={modalOpen}
         editingRecord={editingRecord}
+        surveyCriteria={surveyCriteria}
         onClose={() => {
           setModalOpen(false);
           setEditingRecord(null);
@@ -1052,6 +1077,7 @@ function QualityPortalApp() {
       <PrintableReport
         open={printState !== null}
         evaluations={printState?.records ?? evaluations}
+        surveyCriteria={surveyCriteria}
         evaluatorName={displayName}
         initialViewMode={matrixViewMode}
         filterDescription={

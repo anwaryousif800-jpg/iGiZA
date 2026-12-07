@@ -19,11 +19,21 @@ export function AuthGate() {
     try {
       await signInWithGoogle();
     } catch (err) {
+      const rawCode =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? String((err as { code: string }).code)
+          : '';
       const msg =
         err instanceof Error ? err.message : 'تعذر إتمام تسجيل الدخول عبر حساب جوجل.';
-      const lower = msg.toLowerCase();
+      const lower = `${rawCode} ${msg}`.toLowerCase();
       if (lower.includes('popup-closed-by-user') || lower.includes('cancel') || lower.includes('12501')) {
         setError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يُرجى المحاولة مرة أخرى.');
+      } else if (lower.includes('unauthorized-domain')) {
+        setError(
+          'نطاق التشغيل الحالي غير مضاف في إعدادات Firebase Authorized Domains (رمز: auth/unauthorized-domain).'
+        );
+      } else if (lower.includes('network-request-failed') || (isNative && (lower.includes('network') || /\b7\b/.test(lower)))) {
+        setError('تعذر الاتصال بخوادم جوجل. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.');
       } else if (
         isNative &&
         (lower.includes('developer_error') ||
@@ -38,8 +48,6 @@ export function AuthGate() {
         setError(
           'تأكد من تفعيل مزوّد Google في Firebase Authentication واختيار بريد الدعم ثم أعد المحاولة.'
         );
-      } else if (isNative && (lower.includes('network') || /\b7\b/.test(lower))) {
-        setError('تعذر الاتصال بخوادم جوجل. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.');
       } else if (
         isNative &&
         (lower.includes('native_google_config_missing') ||
@@ -52,13 +60,13 @@ export function AuthGate() {
           'تعذر العثور على حساب جوجل مسجّل على الهاتف. يُرجى التأكد من إضافة حساب Google في إعدادات الهاتف ثم المحاولة مجدداً.'
         );
       } else {
-        console.error('Google Sign-In failed:', msg);
-        const codeMatch = msg.match(/(?:auth\/[a-z-]+|\b\d{1,5}\b)/i);
+        console.error('Google Sign-In failed:', rawCode || msg);
+        const codeMatch = `${rawCode} ${msg}`.match(/(?:auth\/[a-z-]+|\b\d{1,5}\b)/i);
         const safeCode = codeMatch ? ` (رمز: ${codeMatch[0]})` : '';
         setError(
           isNative
             ? `تعذر إتمام تسجيل الدخول بحساب جوجل على الهاتف حالياً${safeCode}. يُرجى المحاولة مرة أخرى.`
-            : 'تعذر تسجيل الدخول بحساب جوجل حالياً. تأكد من السماح بالنوافذ المنبثقة ثم أعد المحاولة.'
+            : `تعذر تسجيل الدخول بحساب جوجل حالياً${safeCode}. يُرجى المحاولة مرة أخرى.`
         );
       }
     } finally {
