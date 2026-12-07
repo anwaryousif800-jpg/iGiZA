@@ -22,16 +22,24 @@ import {
   archiveEvaluationRecord,
   auth,
   createEvaluationRecord,
+  createSurveyQuestion,
+  createSurveyRosterMember,
   createVoiceLog,
   deleteEvaluationRecord,
+  deleteSurveyQuestion,
+  deleteSurveyRosterMember,
   ensureUserProfile,
   isAdminUser,
   seedSampleEvaluations,
   signOutUser,
   subscribeToAnnouncements,
   subscribeToEvaluations,
+  subscribeToSurveyQuestions,
+  subscribeToSurveyRoster,
   subscribeToVoiceLogs,
   updateEvaluationRecord,
+  updateSurveyQuestion,
+  updateSurveyRosterMember,
   type AdminAnnouncement,
 } from './lib/firebase';
 import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
@@ -40,6 +48,10 @@ import {
   getQualitativePresetForScore,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyQuestionDraftInput,
+  type SurveyQuestionItem,
+  type SurveyRosterDraftInput,
+  type SurveyRosterMember,
   type VoiceInteractionLog,
 } from './types/quality';
 import { AuthGate } from './components/AuthGate';
@@ -94,6 +106,8 @@ function QualityPortalApp() {
 
   const [evaluations, setEvaluations] = useState<PerformanceEvaluation[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceInteractionLog[]>([]);
+  const [surveyRoster, setSurveyRoster] = useState<SurveyRosterMember[]>([]);
+  const [surveyQuestions, setSurveyQuestions] = useState<SurveyQuestionItem[]>([]);
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() =>
     loadDismissedAnnouncements()
@@ -145,6 +159,8 @@ function QualityPortalApp() {
       } else {
         setEvaluations([]);
         setVoiceLogs([]);
+        setSurveyRoster([]);
+        setSurveyQuestions([]);
         setAnnouncements([]);
         announcementsInitializedRef.current = false;
         setDataLoading(false);
@@ -170,6 +186,18 @@ function QualityPortalApp() {
     const unsubLogs = subscribeToVoiceLogs(
       user.uid,
       (logs) => setVoiceLogs(logs),
+      (err) => setFatalError(err)
+    );
+
+    const unsubRoster = subscribeToSurveyRoster(
+      user.uid,
+      (items) => setSurveyRoster(items),
+      (err) => setFatalError(err)
+    );
+
+    const unsubSurveyQuestions = subscribeToSurveyQuestions(
+      user.uid,
+      (items) => setSurveyQuestions(items),
       (err) => setFatalError(err)
     );
 
@@ -256,6 +284,8 @@ function QualityPortalApp() {
     return () => {
       unsubEvals();
       unsubLogs();
+      unsubRoster();
+      unsubSurveyQuestions();
       unsubAnnouncements();
     };
   }, [authReady, user]);
@@ -330,6 +360,34 @@ function QualityPortalApp() {
   const handleDeleteRecord = async (id: string) => {
     await deleteEvaluationRecord(id);
     showToast('تم حذف سجل التقييم.');
+  };
+
+  const handleAddRosterMember = async (input: SurveyRosterDraftInput) => {
+    if (!user) return;
+    await createSurveyRosterMember(user.uid, input);
+  };
+
+  const handleUpdateRosterMember = async (id: string, input: SurveyRosterDraftInput) => {
+    await updateSurveyRosterMember(id, input);
+  };
+
+  const handleDeleteRosterMember = async (id: string) => {
+    await deleteSurveyRosterMember(id);
+    showToast('تم حذف العضو من جدول مكالمة التقييم.');
+  };
+
+  const handleAddSurveyQuestion = async (input: SurveyQuestionDraftInput) => {
+    if (!user) return;
+    await createSurveyQuestion(user.uid, input);
+  };
+
+  const handleUpdateSurveyQuestion = async (id: string, input: SurveyQuestionDraftInput) => {
+    await updateSurveyQuestion(id, input);
+  };
+
+  const handleDeleteSurveyQuestion = async (id: string) => {
+    await deleteSurveyQuestion(id);
+    showToast('تم حذف السؤال من جدول المكالمة.');
   };
 
   const handleSeedSamples = async () => {
@@ -818,7 +876,15 @@ function QualityPortalApp() {
                 <VoiceAssistantStudio
                   evaluations={evaluations}
                   voiceLogs={voiceLogs}
+                  surveyRoster={surveyRoster}
+                  surveyQuestions={surveyQuestions}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
+                  onAddRosterMember={handleAddRosterMember}
+                  onUpdateRosterMember={handleUpdateRosterMember}
+                  onDeleteRosterMember={handleDeleteRosterMember}
+                  onAddSurveyQuestion={handleAddSurveyQuestion}
+                  onUpdateSurveyQuestion={handleUpdateSurveyQuestion}
+                  onDeleteSurveyQuestion={handleDeleteSurveyQuestion}
                   onPrintReport={handlePrintReport}
                 />
                 <div className="perf-section">

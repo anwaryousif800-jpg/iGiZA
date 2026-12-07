@@ -23,6 +23,10 @@ import {
   type AssistantApiResponse,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyQuestionDraftInput,
+  type SurveyQuestionItem,
+  type SurveyRosterDraftInput,
+  type SurveyRosterMember,
   type VoiceInteractionLog,
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
@@ -87,10 +91,18 @@ const SAMPLE_VOICE_PROMPTS = [
 interface VoiceAssistantStudioProps {
   evaluations: PerformanceEvaluation[];
   voiceLogs: VoiceInteractionLog[];
+  surveyRoster: SurveyRosterMember[];
+  surveyQuestions: SurveyQuestionItem[];
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
   ) => Promise<void>;
+  onAddRosterMember: (input: SurveyRosterDraftInput) => Promise<void>;
+  onUpdateRosterMember: (id: string, input: SurveyRosterDraftInput) => Promise<void>;
+  onDeleteRosterMember: (id: string) => Promise<void>;
+  onAddSurveyQuestion: (input: SurveyQuestionDraftInput) => Promise<void>;
+  onUpdateSurveyQuestion: (id: string, input: SurveyQuestionDraftInput) => Promise<void>;
+  onDeleteSurveyQuestion: (id: string) => Promise<void>;
   onPrintReport?: (records: PerformanceEvaluation[], filterDesc: string) => void;
 }
 
@@ -110,7 +122,15 @@ function blobToBase64(blob: Blob): Promise<string> {
 export function VoiceAssistantStudio({
   evaluations,
   voiceLogs,
+  surveyRoster,
+  surveyQuestions,
   onSaveExtractedEvaluations,
+  onAddRosterMember,
+  onUpdateRosterMember,
+  onDeleteRosterMember,
+  onAddSurveyQuestion,
+  onUpdateSurveyQuestion,
+  onDeleteSurveyQuestion,
   onPrintReport,
 }: VoiceAssistantStudioProps) {
   const [isRecording, setIsRecording] = useState(false);
@@ -830,11 +850,19 @@ export function VoiceAssistantStudio({
 
         {/* Central Interactive Voice Orb Area */}
         <div className="p-4 sm:p-6 lg:p-8">
-          {/* Data-Aware Interactive Telecom Survey Call Studio (1-to-5 ratings when doctors exist) */}
+          {/* Data-Aware Interactive Telecom Survey Call Studio + Editable Roster & Questions Tables */}
           <SurveyCallStudio
             evaluations={evaluations}
+            surveyRoster={surveyRoster}
+            surveyQuestions={surveyQuestions}
             autoSpeak={autoSpeak}
             onSaveExtractedEvaluations={onSaveExtractedEvaluations}
+            onAddRosterMember={onAddRosterMember}
+            onUpdateRosterMember={onUpdateRosterMember}
+            onDeleteRosterMember={onDeleteRosterMember}
+            onAddSurveyQuestion={onAddSurveyQuestion}
+            onUpdateSurveyQuestion={onUpdateSurveyQuestion}
+            onDeleteSurveyQuestion={onDeleteSurveyQuestion}
           />
 
           <div className="flex flex-col md:flex-row items-center gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-[#065F46]/10">

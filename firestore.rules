@@ -140,6 +140,50 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSurveyRosterMember(data) {
+      return data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.facultyName is string &&
+        data.facultyName.size() >= 2 &&
+        data.facultyName.size() <= 120 &&
+        data.academicCategory in ['faculty', 'assistant'] &&
+        data.academicTitle is string &&
+        data.academicTitle.size() >= 2 &&
+        data.academicTitle.size() <= 60 &&
+        data.department is string &&
+        data.department.size() >= 2 &&
+        data.department.size() <= 100 &&
+        data.courseName is string &&
+        data.courseName.size() <= 120 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSurveyQuestion(data) {
+      return data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.questionText is string &&
+        data.questionText.size() >= 3 &&
+        data.questionText.size() <= 300 &&
+        data.shortLabel is string &&
+        data.shortLabel.size() >= 2 &&
+        data.shortLabel.size() <= 80 &&
+        data.targetMetric in ['work', 'students', 'commitment', 'lectures', 'overall'] &&
+        (data.sortOrder is int || data.sortOrder is float) &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 500 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Collection 1: Private Evaluator Profiles (PII Isolated)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -276,6 +320,90 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // Collection 5: Editable Doctors & Teaching Assistants Directory for Survey Calls
+    match /surveyRoster/{memberId} {
+      allow get: if isSignedIn() &&
+        isValidId(memberId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidSurveyRosterMember(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidSurveyRosterMember(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'facultyName', 'academicCategory', 'academicTitle',
+              'department', 'courseName', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(memberId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Collection 6: Editable Custom Questions Table for Survey Calls
+    match /surveyQuestions/{questionId} {
+      allow get: if isSignedIn() &&
+        isValidId(questionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(questionId) &&
+        isValidSurveyQuestion(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'questionText', 'shortLabel', 'targetMetric',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'questionText', 'shortLabel', 'targetMetric',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(questionId) &&
+        isValidSurveyQuestion(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'questionText', 'shortLabel', 'targetMetric',
+              'sortOrder', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(questionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
     }
   }
 }

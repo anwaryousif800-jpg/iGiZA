@@ -13,25 +13,36 @@ import {
   Users,
   Clock,
   Headphones,
+  HelpCircle,
+  Table2,
+  Plus,
 } from 'lucide-react';
-import type { EvaluationDraftInput, PerformanceEvaluation } from '../types/quality';
+import type {
+  EvaluationDraftInput,
+  PerformanceEvaluation,
+  SurveyQuestionDraftInput,
+  SurveyQuestionItem,
+  SurveyRosterDraftInput,
+  SurveyRosterMember,
+} from '../types/quality';
 import {
-  buildEvaluationDraftFromSurvey,
+  buildEvaluationDraftFromRecordedAnswers,
   buildFriendlyAck,
   describeRatingOneToFive,
-  extractSurveyCandidates,
   formatRatingArabicSpoken,
-  getSurveyQuestions,
   parseOneToFiveAnswer,
   ratingOneToFiveToPercent,
+  resolveSurveyCallCandidates,
+  resolveSurveyQuestions,
+  type RecordedSurveyAnswer,
   type SurveyCallDepth,
   type SurveyCandidate,
-  type SurveyCriterionId,
+  type SurveyQuestionDef,
 } from '../lib/surveyCallEngine';
 import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
-import { GlassIcon } from './GlassIcon';
+import { SurveyQuestionsTable, SurveyRosterTable } from './SurveyTablesManager';
 
 interface BrowserSpeechRecognitionEvent {
   results: {
@@ -54,13 +65,23 @@ interface BrowserSpeechRecognition {
   stop: () => void;
 }
 
+type StudioSubTab = 'call' | 'roster' | 'questions';
+
 interface SurveyCallStudioProps {
   evaluations: PerformanceEvaluation[];
+  surveyRoster: SurveyRosterMember[];
+  surveyQuestions: SurveyQuestionItem[];
   autoSpeak: boolean;
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
   ) => Promise<void>;
+  onAddRosterMember: (input: SurveyRosterDraftInput) => Promise<void>;
+  onUpdateRosterMember: (id: string, input: SurveyRosterDraftInput) => Promise<void>;
+  onDeleteRosterMember: (id: string) => Promise<void>;
+  onAddSurveyQuestion: (input: SurveyQuestionDraftInput) => Promise<void>;
+  onUpdateSurveyQuestion: (id: string, input: SurveyQuestionDraftInput) => Promise<void>;
+  onDeleteSurveyQuestion: (id: string) => Promise<void>;
 }
 
 interface CallTranscriptEntry {
@@ -79,22 +100,42 @@ const RATING_BUTTONS: Array<{ value: number; label: string; tone: string }> = [
 
 export function SurveyCallStudio({
   evaluations,
+  surveyRoster,
+  surveyQuestions,
   autoSpeak,
   onSaveExtractedEvaluations,
+  onAddRosterMember,
+  onUpdateRosterMember,
+  onDeleteRosterMember,
+  onAddSurveyQuestion,
+  onUpdateSurveyQuestion,
+  onDeleteSurveyQuestion,
 }: SurveyCallStudioProps) {
-  const candidates = useMemo(() => extractSurveyCandidates(evaluations), [evaluations]);
+  const [studioTab, setStudioTab] = useState<StudioSubTab>('call');
+
+  const resolvedCandidates = useMemo(
+    () => resolveSurveyCallCandidates(surveyRoster, evaluations),
+    [surveyRoster, evaluations]
+  );
+  const candidates = resolvedCandidates.candidates;
 
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [depth, setDepth] = useState<SurveyCallDepth>('detailed');
   const [handsFreeAutoListen, setHandsFreeAutoListen] = useState(true);
 
+  const resolvedQuestions = useMemo(
+    () => resolveSurveyQuestions(surveyQuestions, depth),
+    [surveyQuestions, depth]
+  );
+
   // Active call state
   const [callActive, setCallActive] = useState(false);
   const [callPhase, setCallPhase] = useState<'idle' | 'speaking' | 'listening' | 'saving' | 'done'>('idle');
   const [callQueue, setCallQueue] = useState<SurveyCandidate[]>([]);
+  const [callQuestions, setCallQuestions] = useState<SurveyQuestionDef[]>([]);
   const [doctorIdx, setDoctorIdx] = useState(0);
   const [questionIdx, setQuestionIdx] = useState(0);
-  const [currentAnswers, setCurrentAnswers] = useState<Partial<Record<SurveyCriterionId, number>>>({});
+  const [recordedAnswers, setRecordedAnswers] = useState<RecordedSurveyAnswer[]>([]);
   const [savedDrafts, setSavedDrafts] = useState<EvaluationDraftInput[]>([]);
   const [callSeconds, setCallSeconds] = useState(0);
   const [liveHeardText, setLiveHeardText] = useState('');
@@ -106,10 +147,10 @@ export function SurveyCallStudio({
   const callTimerRef = useRef<number | null>(null);
   const callActiveRef = useRef(false);
   const callQueueRef = useRef<SurveyCandidate[]>([]);
+  const callQuestionsRef = useRef<SurveyQuestionDef[]>([]);
   const doctorIdxRef = useRef(0);
   const questionIdxRef = useRef(0);
-  const depthRef = useRef<SurveyCallDepth>('detailed');
-  const currentAnswersRef = useRef<Partial<Record<SurveyCriterionId, number>>>({});
+  const recordedAnswersRef = useRef<RecordedSurveyAnswer[]>([]);
   const savedDraftsRef = useRef<EvaluationDraftInput[]>([]);
   const handsFreeRef = useRef(true);
   const autoSpeakRef = useRef(autoSpeak);
@@ -190,7 +231,7 @@ export function SurveyCallStudio({
       return;
     }
 
-    // Try warm Gemini TTS first when server backend is available (sounds like a genuine close friend!)
+    // Try warm Gemini TTS first when server backend is available
     if (!isNativeApiMissing()) {
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -326,16 +367,21 @@ export function SurveyCallStudio({
     const queue = callQueueRef.current;
     const dIdx = doctorIdxRef.current;
     const qIdx = questionIdxRef.current;
-    const questions = getSurveyQuestions(depthRef.current);
+    const questions = callQuestionsRef.current;
 
-    if (dIdx >= queue.length) {
+    if (dIdx >= queue.length || questions.length === 0) {
       void finishSurveyCall(true);
       return;
     }
 
     const candidate = queue[dIdx];
     const qDef = questions[qIdx];
-    const prompt = qDef.buildPrompt(candidate, isFirstQuestionOfCall, prevAck);
+    if (!qDef) {
+      void finishSurveyCall(true);
+      return;
+    }
+
+    const prompt = qDef.buildPrompt(candidate, isFirstQuestionOfCall, qIdx === 0, prevAck);
 
     appendLog('assistant', prompt);
     setLiveHeardText('');
@@ -352,7 +398,7 @@ export function SurveyCallStudio({
   };
 
   const finalizeCurrentDoctorAndAdvance = async (
-    answers: Partial<Record<SurveyCriterionId, number>>,
+    answers: RecordedSurveyAnswer[],
     lastAck: string
   ) => {
     const queue = callQueueRef.current;
@@ -361,7 +407,7 @@ export function SurveyCallStudio({
     if (!candidate) return;
 
     setCallPhase('saving');
-    const draft = buildEvaluationDraftFromSurvey(candidate, answers);
+    const draft = buildEvaluationDraftFromRecordedAnswers(candidate, answers);
 
     try {
       await onSaveExtractedEvaluations([draft], {
@@ -382,10 +428,10 @@ export function SurveyCallStudio({
     const nextDocIdx = dIdx + 1;
     doctorIdxRef.current = nextDocIdx;
     questionIdxRef.current = 0;
-    currentAnswersRef.current = {};
+    recordedAnswersRef.current = [];
     setDoctorIdx(nextDocIdx);
     setQuestionIdx(0);
-    setCurrentAnswers({});
+    setRecordedAnswers([]);
 
     if (nextDocIdx >= queue.length) {
       await finishSurveyCall(true);
@@ -399,19 +445,24 @@ export function SurveyCallStudio({
     if (!callActiveRef.current) return;
     stopAllCallAudioAndMic();
 
-    const questions = getSurveyQuestions(depthRef.current);
+    const questions = callQuestionsRef.current;
     const qDef = questions[questionIdxRef.current];
     if (!qDef) return;
 
     appendLog('user', displayUserText || `${formatRatingArabicSpoken(rating)} (${rating}/5)`);
     setLiveHeardText('');
 
-    const updatedAnswers: Partial<Record<SurveyCriterionId, number>> = {
-      ...currentAnswersRef.current,
-      [qDef.id]: rating,
-    };
-    currentAnswersRef.current = updatedAnswers;
-    setCurrentAnswers(updatedAnswers);
+    const updatedAnswers: RecordedSurveyAnswer[] = [
+      ...recordedAnswersRef.current,
+      {
+        questionId: qDef.id,
+        shortLabel: qDef.shortLabel,
+        targetMetric: qDef.targetMetric,
+        rating,
+      },
+    ];
+    recordedAnswersRef.current = updatedAnswers;
+    setRecordedAnswers(updatedAnswers);
 
     const ack = buildFriendlyAck(rating, qDef.shortLabel);
     const nextQIdx = questionIdxRef.current + 1;
@@ -451,10 +502,10 @@ export function SurveyCallStudio({
       const nextDocIdx = doctorIdxRef.current + 1;
       doctorIdxRef.current = nextDocIdx;
       questionIdxRef.current = 0;
-      currentAnswersRef.current = {};
+      recordedAnswersRef.current = [];
       setDoctorIdx(nextDocIdx);
       setQuestionIdx(0);
-      setCurrentAnswers({});
+      setRecordedAnswers([]);
       if (nextDocIdx >= callQueueRef.current.length) {
         await finishSurveyCall(true);
       } else {
@@ -465,11 +516,11 @@ export function SurveyCallStudio({
 
     if (parsed.kind === 'skip_question') {
       appendLog('user', `«${spoken}»`);
-      const questions = getSurveyQuestions(depthRef.current);
+      const questions = callQuestionsRef.current;
       const nextQIdx = questionIdxRef.current + 1;
       if (nextQIdx >= questions.length) {
-        if (Object.keys(currentAnswersRef.current).length > 0) {
-          await finalizeCurrentDoctorAndAdvance(currentAnswersRef.current, 'تمام، عدينا السؤال ده.');
+        if (recordedAnswersRef.current.length > 0) {
+          await finalizeCurrentDoctorAndAdvance(recordedAnswersRef.current, 'تمام، عدينا السؤال ده.');
         } else {
           const nextDocIdx = doctorIdxRef.current + 1;
           doctorIdxRef.current = nextDocIdx;
@@ -502,23 +553,26 @@ export function SurveyCallStudio({
 
   const startSurveyCall = () => {
     const queue = candidates.filter((c) => selectedKeys.includes(c.key));
-    if (queue.length === 0) return;
+    const snapshotQuestions = resolvedQuestions.questions;
+    if (queue.length === 0 || snapshotQuestions.length === 0) return;
 
     stopAllCallAudioAndMic();
     if (callTimerRef.current) window.clearInterval(callTimerRef.current);
 
+    setStudioTab('call');
     callActiveRef.current = true;
     callQueueRef.current = queue;
+    callQuestionsRef.current = snapshotQuestions;
     doctorIdxRef.current = 0;
     questionIdxRef.current = 0;
-    depthRef.current = depth;
-    currentAnswersRef.current = {};
+    recordedAnswersRef.current = [];
     savedDraftsRef.current = [];
 
     setCallQueue(queue);
+    setCallQuestions(snapshotQuestions);
     setDoctorIdx(0);
     setQuestionIdx(0);
-    setCurrentAnswers({});
+    setRecordedAnswers([]);
     setSavedDrafts([]);
     setCallLog([]);
     setCallSeconds(0);
@@ -588,30 +642,10 @@ export function SurveyCallStudio({
     return `${m}:${s}`;
   };
 
-  // If no doctors exist in the database yet, show a subtle non-intrusive status card and let normal mode lead
-  if (candidates.length === 0) {
-    return (
-      <div className="mb-5 rounded-[20px] border border-[#065F46]/14 bg-[#F7FBF9] px-4 py-3.5 flex items-start gap-3">
-        <GlassIcon variant="emerald-mist" size="sm">
-          <PhoneCall className="w-4 h-4" />
-        </GlassIcon>
-        <div className="min-w-0">
-          <p className="text-xs font-extrabold text-[#064E3B]">
-            مكالمة استطلاع الرأي الآلية (من 1 إلى 5)
-          </p>
-          <p className="text-[11px] text-[#4C6A5F] mt-0.5 leading-relaxed">
-            حالياً السجل فاضي، فالمساعد شغّال معاك بالوضع العادي. أول ما تسجّل أول دكتور بالصوت أو
-            الكتابة أو ترفع ملف، هتتفعّل هنا مكالمة استطلاع الرأي الآلية اللي بيسألك فيها المساعد
-            وترد عليه بتقييم من 1 إلى 5.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  const questions = getSurveyQuestions(depth);
   const activeCandidate = callQueue[doctorIdx];
-  const activeQuestion = questions[questionIdx];
+  const activeQuestion = callQuestions[questionIdx];
+  const activeRosterCount = surveyRoster.filter((r) => r.active).length;
+  const activeCustomQuestionsCount = surveyQuestions.filter((q) => q.active).length;
 
   return (
     <div className="mb-6 rounded-[24px] border border-[#C8A24A]/45 bg-gradient-to-bl from-[#064E3B] via-[#054031] to-[#042F24] text-white overflow-hidden shadow-[0_18px_36px_-18px_rgba(4,47,36,0.65)]">
@@ -624,15 +658,14 @@ export function SurveyCallStudio({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm sm:text-base font-extrabold text-white leading-snug">
-                مكالمة استطلاع الرأي الصوتي (تقييم من 1 إلى 5)
+                مكالمة التقييم الصوتي (من 1 إلى 5)
               </h3>
               <span className="px-2 py-0.5 rounded-lg bg-[#F3DC9B]/20 border border-[#F3DC9B]/45 text-[#F3DC9B] text-[10px] font-extrabold font-tabular">
-                {candidates.length} عضو جاهز
+                {candidates.length} عضو · {resolvedQuestions.questions.length} سؤال
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-white/75 mt-0.5 leading-relaxed">
-              المساعد بيتصل بيك ويسألك عن كل دكتور بصوت ودود، وإنت ترد عليه برقم من 1 إلى 5 بالصوت
-              أو بلمسة واحدة
+              اكتب أسماء الدكاترة والمعيدين وأسئلتك في الجداول، والمكالمة تسحبهم مباشرة وتقيّمهم معاك بصوت ودود
             </p>
           </div>
         </div>
@@ -655,130 +688,291 @@ export function SurveyCallStudio({
         )}
       </div>
 
+      {/* 3 Studio Tabs: Call | Doctors & Assistants Table | Survey Questions Table */}
+      <div className="px-4 sm:px-6 pt-3 pb-0 border-b border-white/12 bg-black/15 flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setStudioTab('call')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-extrabold transition-colors cursor-pointer ${
+            studioTab === 'call'
+              ? 'bg-white/16 text-[#F3DC9B] border-b-2 border-[#F3DC9B]'
+              : 'text-white/75 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          <PhoneCall className="w-3.5 h-3.5" />
+          <span>المكالمة الآن</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={callActive}
+          onClick={() => setStudioTab('roster')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            studioTab === 'roster'
+              ? 'bg-white/16 text-[#F3DC9B] border-b-2 border-[#F3DC9B]'
+              : 'text-white/75 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          <Table2 className="w-3.5 h-3.5" />
+          <span>جدول الدكاترة والمعيدين</span>
+          <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-tabular">
+            {surveyRoster.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={callActive}
+          onClick={() => setStudioTab('questions')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-t-xl text-xs font-extrabold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            studioTab === 'questions'
+              ? 'bg-white/16 text-[#F3DC9B] border-b-2 border-[#F3DC9B]'
+              : 'text-white/75 hover:text-white hover:bg-white/8'
+          }`}
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          <span>جدول أسئلة المكالمة</span>
+          <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[10px] font-tabular">
+            {surveyQuestions.length}
+          </span>
+        </button>
+      </div>
+
       {/* Body */}
       <div className="p-4 sm:p-6">
-        {!callActive ? (
-          <div className="space-y-4">
-            {/* Survey Mode & Hands-free Options */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="rounded-2xl bg-white/8 border border-white/14 p-3.5 space-y-2">
-                <p className="text-[11px] font-bold text-[#F3DC9B]">نظام الأسئلة في المكالمة:</p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setDepth('detailed')}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                      depth === 'detailed'
-                        ? 'bg-[#F3DC9B] text-[#042F24] shadow-sm'
-                        : 'bg-white/8 text-white/80 hover:bg-white/15'
-                    }`}
-                  >
-                    استطلاع كامل (4 أسئلة)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDepth('quick')}
-                    className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                      depth === 'quick'
-                        ? 'bg-[#F3DC9B] text-[#042F24] shadow-sm'
-                        : 'bg-white/8 text-white/80 hover:bg-white/15'
-                    }`}
-                  >
-                    تقييم سريع (سؤال واحد)
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-white/8 border border-white/14 p-3.5 flex items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <Headphones className="w-4 h-4 text-[#F3DC9B] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-extrabold text-white">فتح الميكروفون تلقائياً</p>
-                    <p className="text-[11px] text-white/70 mt-0.5">
-                      يسمع إجابتك (1 إلى 5) تلقائياً فور انتهاء السؤال
-                    </p>
-                  </div>
-                </div>
+        {studioTab === 'roster' && !callActive ? (
+          <div className="space-y-3">
+            <SurveyRosterTable
+              roster={surveyRoster}
+              evaluations={evaluations}
+              onAdd={onAddRosterMember}
+              onUpdate={onUpdateRosterMember}
+              onDelete={onDeleteRosterMember}
+            />
+            {activeRosterCount > 0 && (
+              <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setHandsFreeAutoListen((v) => !v)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
-                    handsFreeAutoListen
-                      ? 'bg-[#10B981] text-[#042F24]'
-                      : 'bg-white/15 text-white/80'
-                  }`}
+                  onClick={() => setStudioTab('call')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F3DC9B] hover:brightness-105 text-[#042F24] text-xs font-extrabold cursor-pointer"
                 >
-                  {handsFreeAutoListen ? 'مفعّل' : 'يدوي'}
+                  <PhoneCall className="w-3.5 h-3.5" />
+                  <span>العودة لبدء المكالمة ({activeRosterCount} مفعّل)</span>
                 </button>
               </div>
-            </div>
-
-            {/* Select Doctors for the Call */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white/85">
-                  <Users className="w-3.5 h-3.5 text-[#F3DC9B]" />
-                  <span>اختر الدكاترة في المكالمة ({selectedKeys.length} من {candidates.length}):</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedKeys(
-                      selectedKeys.length === candidates.length
-                        ? [candidates[0].key]
-                        : candidates.map((c) => c.key)
-                    )
-                  }
-                  className="text-[11px] font-bold text-[#F3DC9B] hover:underline cursor-pointer"
-                >
-                  {selectedKeys.length === candidates.length ? 'تحديد دكتور واحد' : 'تحديد الكل'}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto py-0.5">
-                {candidates.map((c) => {
-                  const selected = selectedKeys.includes(c.key);
-                  return (
-                    <button
-                      key={c.key}
-                      type="button"
-                      onClick={() => toggleCandidate(c.key)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                        selected
-                          ? 'bg-[#F3DC9B]/20 border-[#F3DC9B] text-white'
-                          : 'bg-white/6 border-white/15 text-white/65 hover:bg-white/12'
-                      }`}
-                    >
-                      <CheckCircle2
-                        className={`w-3.5 h-3.5 ${selected ? 'text-[#F3DC9B]' : 'text-white/30'}`}
-                      />
-                      <span>{c.facultyName}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Start Call CTA + Last Call Summary */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            )}
+          </div>
+        ) : studioTab === 'questions' && !callActive ? (
+          <div className="space-y-3">
+            <SurveyQuestionsTable
+              questions={surveyQuestions}
+              onAdd={onAddSurveyQuestion}
+              onUpdate={onUpdateSurveyQuestion}
+              onDelete={onDeleteSurveyQuestion}
+            />
+            <div className="flex justify-end">
               <button
                 type="button"
-                onClick={startSurveyCall}
-                disabled={selectedKeys.length === 0}
-                className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-l from-[#F3DC9B] via-[#E5C167] to-[#D4AF4A] hover:brightness-105 text-[#042F24] text-sm font-extrabold shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                onClick={() => setStudioTab('call')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F3DC9B] hover:brightness-105 text-[#042F24] text-xs font-extrabold cursor-pointer"
               >
-                <PhoneCall className="w-4 h-4" />
-                <span>ابدأ مكالمة استطلاع الرأي الآن ({selectedKeys.length})</span>
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>العودة لبدء المكالمة</span>
               </button>
-
-              {savedDrafts.length > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#10B981]/20 border border-[#10B981]/40 text-[#A7F3D0] text-xs font-bold">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>آخر مكالمة: تم حفظ {savedDrafts.length} تقييم بنجاح</span>
-                </span>
-              )}
             </div>
           </div>
+        ) : !callActive ? (
+          /* PRE-CALL SETUP TAB */
+          candidates.length === 0 ? (
+            <div className="rounded-2xl bg-white/8 border border-white/15 p-5 space-y-3.5">
+              <p className="text-sm font-extrabold text-[#F3DC9B]">
+                {surveyRoster.length > 0
+                  ? 'جميع الأسماء في جدول الدكاترة والمعيدين موقوفة مؤقتاً'
+                  : 'أضف أسماء الدكاترة والمعيدين لتفعيل مكالمة التقييم'}
+              </p>
+              <p className="text-xs text-white/80 leading-relaxed">
+                {surveyRoster.length > 0
+                  ? 'افتح جدول الدكاترة والمعيدين وفعّل الأسماء اللي حابب تتقيّم في المكالمة.'
+                  : 'حالياً لا توجد أسماء جاهزة للمكالمة — تقدر تكتب أسماء الدكاترة والمعيدين في الجدول المخصص دلوقتي، وتضيف أسئلتك الخاصة، أو تسجّل تقييم عادي بالصوت أو الكتابة بالأسفل.'}
+              </p>
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('roster')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-l from-[#F3DC9B] to-[#D4AF4A] text-[#042F24] text-xs font-extrabold cursor-pointer hover:brightness-105"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>فتح جدول الدكاترة والمعيدين لإضافة الأسماء</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('questions')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white text-xs font-bold cursor-pointer"
+                >
+                  <HelpCircle className="w-4 h-4 text-[#F3DC9B]" />
+                  <span>إعداد جدول أسئلة المكالمة</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Survey Questions Source & Hands-free Options */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-white/8 border border-white/14 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold text-[#F3DC9B]">أسئلة المكالمة:</p>
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('questions')}
+                      className="text-[11px] font-bold text-white/85 hover:text-[#F3DC9B] underline cursor-pointer"
+                    >
+                      {resolvedQuestions.isCustom ? 'تعديل جدول الأسئلة' : 'أضف أسئلتك الخاصة'}
+                    </button>
+                  </div>
+
+                  {resolvedQuestions.isCustom ? (
+                    <div className="rounded-xl bg-[#F3DC9B]/15 border border-[#F3DC9B]/40 px-3 py-2 text-xs font-bold text-white flex items-center justify-between gap-2">
+                      <span>مفعّل: {activeCustomQuestionsCount} سؤال مخصص من جدول الأسئلة</span>
+                      <Sparkles className="w-4 h-4 text-[#F3DC9B] shrink-0" />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDepth('detailed')}
+                        className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                          depth === 'detailed'
+                            ? 'bg-[#F3DC9B] text-[#042F24] shadow-sm'
+                            : 'bg-white/8 text-white/80 hover:bg-white/15'
+                        }`}
+                      >
+                        افتراضي كامل (4 أسئلة)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDepth('quick')}
+                        className={`px-3 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                          depth === 'quick'
+                            ? 'bg-[#F3DC9B] text-[#042F24] shadow-sm'
+                            : 'bg-white/8 text-white/80 hover:bg-white/15'
+                        }`}
+                      >
+                        افتراضي سريع (سؤال واحد)
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-white/8 border border-white/14 p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Headphones className="w-4 h-4 text-[#F3DC9B] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-extrabold text-white">فتح الميكروفون تلقائياً</p>
+                      <p className="text-[11px] text-white/70 mt-0.5">
+                        يسمع إجابتك (1 إلى 5) تلقائياً فور انتهاء السؤال
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHandsFreeAutoListen((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap cursor-pointer transition-colors ${
+                      handsFreeAutoListen
+                        ? 'bg-[#10B981] text-[#042F24]'
+                        : 'bg-white/15 text-white/80'
+                    }`}
+                  >
+                    {handsFreeAutoListen ? 'مفعّل' : 'يدوي'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Select Doctors / Assistants for the Call */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white/85">
+                    <Users className="w-3.5 h-3.5 text-[#F3DC9B]" />
+                    <span>
+                      الأسماء في المكالمة ({selectedKeys.length} من {candidates.length}) ·{' '}
+                      <span className="text-[#F3DC9B]">
+                        {resolvedCandidates.source === 'roster'
+                          ? 'من جدول الدكاترة والمعيدين'
+                          : 'من السجل السابق'}
+                      </span>
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('roster')}
+                      className="text-[11px] font-bold text-white/85 hover:text-[#F3DC9B] underline cursor-pointer"
+                    >
+                      تعديل الجدول
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedKeys(
+                          selectedKeys.length === candidates.length
+                            ? [candidates[0].key]
+                            : candidates.map((c) => c.key)
+                        )
+                      }
+                      className="text-[11px] font-bold text-[#F3DC9B] hover:underline cursor-pointer"
+                    >
+                      {selectedKeys.length === candidates.length ? 'تحديد واحد فقط' : 'تحديد الكل'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto py-0.5">
+                  {candidates.map((c) => {
+                    const selected = selectedKeys.includes(c.key);
+                    return (
+                      <button
+                        key={c.key}
+                        type="button"
+                        onClick={() => toggleCandidate(c.key)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-[#F3DC9B]/20 border-[#F3DC9B] text-white'
+                            : 'bg-white/6 border-white/15 text-white/65 hover:bg-white/12'
+                        }`}
+                      >
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 ${selected ? 'text-[#F3DC9B]' : 'text-white/30'}`}
+                        />
+                        <span>{c.facultyName}</span>
+                        <span className="text-[10px] opacity-70">
+                          ({c.academicCategory === 'assistant' ? 'معيد' : 'دكتور'})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Start Call CTA + Last Call Summary */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={startSurveyCall}
+                  disabled={selectedKeys.length === 0 || resolvedQuestions.questions.length === 0}
+                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-l from-[#F3DC9B] via-[#E5C167] to-[#D4AF4A] hover:brightness-105 text-[#042F24] text-sm font-extrabold shadow-lg transition-all cursor-pointer disabled:opacity-50"
+                >
+                  <PhoneCall className="w-4 h-4" />
+                  <span>ابدأ مكالمة التقييم الآن ({selectedKeys.length})</span>
+                </button>
+
+                {savedDrafts.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#10B981]/20 border border-[#10B981]/40 text-[#A7F3D0] text-xs font-bold">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>آخر مكالمة: تم حفظ {savedDrafts.length} تقييم بنجاح</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )
         ) : (
           /* LIVE INTERACTIVE CALL SCREEN */
           <div className="space-y-4">
@@ -788,14 +982,15 @@ export function SurveyCallStudio({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-[11px] font-bold text-[#F3DC9B]">
-                      دكتور {Math.min(doctorIdx + 1, callQueue.length)} من {callQueue.length} ·{' '}
-                      سؤال {Math.min(questionIdx + 1, questions.length)} من {questions.length}
+                      عضو {Math.min(doctorIdx + 1, callQueue.length)} من {callQueue.length} ·{' '}
+                      سؤال {Math.min(questionIdx + 1, callQuestions.length)} من {callQuestions.length}
                     </p>
                     <h4 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
                       {activeCandidate.facultyName}
                     </h4>
                     <p className="text-xs text-white/75">
-                      {activeCandidate.department} · المعيار الحالي:{' '}
+                      {activeCandidate.academicCategory === 'assistant' ? 'الهيئة المعاونة' : 'هيئة التدريس'} ·{' '}
+                      {activeCandidate.department} · السؤال الحالي:{' '}
                       <span className="text-[#F3DC9B] font-bold">{activeQuestion.shortLabel}</span>
                     </p>
                   </div>
@@ -828,25 +1023,21 @@ export function SurveyCallStudio({
                   </div>
                 </div>
 
-                {/* Answered dimensions preview for current doctor */}
-                {Object.keys(currentAnswers).length > 0 && (
+                {/* Answered questions preview for current doctor/assistant */}
+                {recordedAnswers.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1">
-                    {questions.map((q) => {
-                      const val = currentAnswers[q.id];
-                      if (val === undefined) return null;
-                      return (
-                        <span
-                          key={q.id}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/12 text-[11px] font-bold text-[#F3DC9B]"
-                        >
-                          <span>{q.shortLabel}:</span>
-                          <span className="font-tabular">{val}/5</span>
-                          <span className="text-white/75 font-tabular">
-                            ({ratingOneToFiveToPercent(val)}%)
-                          </span>
+                    {recordedAnswers.map((ans, idx) => (
+                      <span
+                        key={`${ans.questionId}_${idx}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/12 text-[11px] font-bold text-[#F3DC9B]"
+                      >
+                        <span>{ans.shortLabel}:</span>
+                        <span className="font-tabular">{ans.rating}/5</span>
+                        <span className="text-white/75 font-tabular">
+                          ({ratingOneToFiveToPercent(ans.rating)}%)
                         </span>
-                      );
-                    })}
+                      </span>
+                    ))}
                   </div>
                 )}
 
@@ -908,7 +1099,7 @@ export function SurveyCallStudio({
                     type="button"
                     onClick={() => void handleSpokenOrTypedAnswer('تخطي الدكتور')}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] text-[11px] font-bold cursor-pointer"
-                    title="تخطي للدكتور التالي"
+                    title="تخطي للعضو التالي"
                   >
                     <SkipForward className="w-3.5 h-3.5" />
                     <span>التالي</span>

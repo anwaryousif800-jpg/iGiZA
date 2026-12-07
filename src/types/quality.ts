@@ -59,6 +59,50 @@ export interface VoiceInteractionLog {
   createdAt?: unknown;
 }
 
+export type SurveyTargetMetric = 'work' | 'students' | 'commitment' | 'lectures' | 'overall';
+
+export interface SurveyRosterMember {
+  id: string;
+  ownerId: string;
+  facultyName: string;
+  academicCategory: AcademicCategory;
+  academicTitle: string;
+  department: string;
+  courseName: string;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SurveyRosterDraftInput {
+  facultyName: string;
+  academicCategory: AcademicCategory;
+  academicTitle?: string;
+  department?: string;
+  courseName?: string;
+  active?: boolean;
+}
+
+export interface SurveyQuestionItem {
+  id: string;
+  ownerId: string;
+  questionText: string;
+  shortLabel: string;
+  targetMetric: SurveyTargetMetric;
+  sortOrder: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SurveyQuestionDraftInput {
+  questionText: string;
+  shortLabel?: string;
+  targetMetric: SurveyTargetMetric;
+  sortOrder?: number;
+  active?: boolean;
+}
+
 export interface AssistantApiResponse {
   transcript: string;
   action: 'create_evaluations' | 'person_report' | 'answer_query' | 'clarify';
@@ -101,6 +145,8 @@ export const FIELD_LIMITS = {
   voiceTranscript: { min: 0, max: 1500 },
   transcript: { min: 1, max: 1500 },
   assistantReply: { min: 1, max: 1500 },
+  questionText: { min: 3, max: 300 },
+  shortLabel: { min: 2, max: 80 },
 } as const;
 
 export const DEPARTMENTS = [

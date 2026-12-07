@@ -8,10 +8,13 @@ import {
 import { findMatchingPersonReports } from '../src/lib/personReportEngine';
 import { extractEvaluationsFromDocumentTextLocally } from '../src/lib/documentParser';
 import {
+  buildEvaluationDraftFromRecordedAnswers,
   buildEvaluationDraftFromSurvey,
   extractSurveyCandidates,
   parseOneToFiveAnswer,
   ratingOneToFiveToPercent,
+  resolveSurveyCallCandidates,
+  resolveSurveyQuestions,
 } from '../src/lib/surveyCallEngine';
 
 let passed = 0;
@@ -228,6 +231,97 @@ runTest('Survey call engine activates only when doctor data exists and parses 1-
   assert.equal(draft.performanceScore, ratingOneToFiveToPercent(4));
   assert.equal(draft.studentSatisfaction, ratingOneToFiveToPercent(5));
   assert.match(draft.notes, /4\/5/);
+});
+
+runTest('Survey call resolves editable roster over evaluations and respects active toggles', () => {
+  const roster = [
+    {
+      id: 'rost_1',
+      ownerId: 'u1',
+      facultyName: 'د. مصطفى كامل',
+      academicCategory: 'faculty' as const,
+      academicTitle: 'دكتور',
+      department: 'إدارة الأعمال',
+      courseName: 'إدارة التسويق',
+      active: true,
+    },
+    {
+      id: 'rost_2',
+      ownerId: 'u1',
+      facultyName: 'م. ندى علاء',
+      academicCategory: 'assistant' as const,
+      academicTitle: 'معيدة',
+      department: 'المحاسبة والمراجعة',
+      courseName: '',
+      active: false,
+    },
+  ];
+
+  const resolved = resolveSurveyCallCandidates(roster, sampleHistory);
+  assert.equal(resolved.source, 'roster');
+  assert.equal(resolved.candidates.length, 1);
+  assert.equal(resolved.candidates[0].facultyName, 'د. مصطفى كامل');
+
+  const fallback = resolveSurveyCallCandidates([], sampleHistory);
+  assert.equal(fallback.source, 'evaluations');
+  assert.equal(fallback.candidates.length, 2);
+
+  const allOff = resolveSurveyCallCandidates([{ ...roster[0], active: false }], sampleHistory);
+  assert.equal(allOff.source, 'empty');
+  assert.equal(allOff.candidates.length, 0);
+});
+
+runTest('Survey call orders custom questions, interpolates {الاسم}, and averages multi-question answers', () => {
+  const customQuestions = [
+    {
+      id: 'sq_2',
+      ownerId: 'u1',
+      questionText: 'ما تقييمك لـ {الاسم} في التواصل مع الطلاب من واحد لخمسة؟',
+      shortLabel: 'التواصل الطلابي',
+      targetMetric: 'students' as const,
+      sortOrder: 2,
+      active: true,
+    },
+    {
+      id: 'sq_1',
+      ownerId: 'u1',
+      questionText: 'إيه رأيك في أداء {الاسم} داخل قسم {القسم}؟',
+      shortLabel: 'أداء القسم',
+      targetMetric: 'work' as const,
+      sortOrder: 1,
+      active: true,
+    },
+    {
+      id: 'sq_3',
+      ownerId: 'u1',
+      questionText: 'سؤال موقوف مؤقتاً',
+      shortLabel: 'موقوف',
+      targetMetric: 'work' as const,
+      sortOrder: 3,
+      active: false,
+    },
+  ];
+
+  const resolved = resolveSurveyQuestions(customQuestions, 'detailed');
+  assert.equal(resolved.isCustom, true);
+  assert.equal(resolved.questions.length, 2);
+  assert.equal(resolved.questions[0].id, 'sq_1');
+
+  const candidate = extractSurveyCandidates(sampleHistory)[0];
+  const prompt1 = resolved.questions[0].buildPrompt(candidate, true, true);
+  assert.ok(prompt1.includes(candidate.facultyName));
+  assert.ok(prompt1.includes(candidate.department));
+
+  const draft = buildEvaluationDraftFromRecordedAnswers(candidate, [
+    { questionId: 'sq_1', shortLabel: 'أداء القسم', targetMetric: 'work', rating: 5 },
+    { questionId: 'sq_1b', shortLabel: 'جودة التنفيذ', targetMetric: 'work', rating: 3 },
+    { questionId: 'sq_2', shortLabel: 'التواصل الطلابي', targetMetric: 'students', rating: 5 },
+  ]);
+  // Average of 5 and 3 for work = 4 -> 86%
+  assert.equal(draft.performanceScore, ratingOneToFiveToPercent(4));
+  assert.equal(draft.studentSatisfaction, ratingOneToFiveToPercent(5));
+  assert.match(draft.notes, /أداء القسم 5\/5/);
+  assert.match(draft.notes, /التواصل الطلابي 5\/5/);
 });
 
 // 2. Input Sanitization & Boundary Tests

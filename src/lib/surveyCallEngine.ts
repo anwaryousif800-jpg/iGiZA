@@ -4,10 +4,15 @@ import {
   type AcademicCategory,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyQuestionDraftInput,
+  type SurveyQuestionItem,
+  type SurveyRosterMember,
+  type SurveyTargetMetric,
 } from '../types/quality';
 
 export interface SurveyCandidate {
   key: string;
+  rosterId?: string;
   facultyName: string;
   academicCategory: AcademicCategory;
   academicTitle: string;
@@ -17,12 +22,19 @@ export interface SurveyCandidate {
   lastScore: number;
 }
 
-export type SurveyCriterionId = 'work' | 'students' | 'commitment' | 'lectures' | 'overall';
+export type SurveyCriterionId = SurveyTargetMetric;
 
 export interface SurveyQuestionDef {
-  id: SurveyCriterionId;
+  id: string;
+  targetMetric: SurveyTargetMetric;
   shortLabel: string;
-  buildPrompt: (candidate: SurveyCandidate, isFirstQuestionOfCall: boolean, prevAck?: string) => string;
+  rawQuestionText?: string;
+  buildPrompt: (
+    candidate: SurveyCandidate,
+    isFirstQuestionOfCall: boolean,
+    isFirstQuestionOfDoctor: boolean,
+    prevAck?: string
+  ) => string;
 }
 
 export type SurveyCallDepth = 'detailed' | 'quick';
@@ -32,6 +44,52 @@ export interface ParsedSurveyVoiceResponse {
   rating?: number; // 1 to 5 (supports half-steps like 3.5, 4.5)
   rawText: string;
 }
+
+export interface RecordedSurveyAnswer {
+  questionId: string;
+  shortLabel: string;
+  targetMetric: SurveyTargetMetric;
+  rating: number;
+}
+
+export const SURVEY_METRIC_LABELS: Record<SurveyTargetMetric, string> = {
+  work: 'الأداء في الشغل',
+  students: 'التعامل ورضا الطلاب',
+  commitment: 'الالتزام بالمواعيد',
+  lectures: 'جودة المحاضرات والشرح',
+  overall: 'التقييم العام (كل المعايير)',
+};
+
+export const DEFAULT_SURVEY_QUESTION_TEMPLATES: SurveyQuestionDraftInput[] = [
+  {
+    shortLabel: 'الأداء في الشغل',
+    questionText: 'من واحد لخمسة، تدي أداؤه في الشغل لـ {الاسم} كام؟',
+    targetMetric: 'work',
+    sortOrder: 1,
+    active: true,
+  },
+  {
+    shortLabel: 'التعامل ورضا الطلاب',
+    questionText: 'بالنسبة لتعامله مع الطلاب ورضاهم عنه، {الاسم} ياخد كام من خمسة؟',
+    targetMetric: 'students',
+    sortOrder: 2,
+    active: true,
+  },
+  {
+    shortLabel: 'الالتزام والمواعيد',
+    questionText: 'التزامه بالمواعيد والحضور في الشغل، تديله كام من خمسة؟',
+    targetMetric: 'commitment',
+    sortOrder: 3,
+    active: true,
+  },
+  {
+    shortLabel: 'جودة المحاضرات والشرح',
+    questionText: 'جودة محاضراته وطريقة شرحه للطلاب، ياخد كام من خمسة؟',
+    targetMetric: 'lectures',
+    sortOrder: 4,
+    active: true,
+  },
+];
 
 function normalizeArabicSurvey(text: string): string {
   return text
@@ -47,13 +105,16 @@ function normalizeArabicSurvey(text: string): string {
 
 function stripTitleForKey(name: string): string {
   return normalizeArabicSurvey(
-    name.replace(/^(أ\.د\.|ا\.د\.|أستاذ دكتور|استاذ دكتور|أستاذ مساعد|الدكتور|الدكتورة|الدكتوره|دكتور|دكتورة|دكتوره|د\.|الأستاذ|الاستاذ|المعيدة|المعيده|المعيد|معيدة|معيده|معيد|م\.م\.|م\.)\s*/g, '')
+    name.replace(
+      /^(أ\.د\.|ا\.د\.|أستاذ دكتور|استاذ دكتور|أستاذ مساعد|الدكتور|الدكتورة|الدكتوره|دكتور|دكتورة|دكتوره|د\.|الأستاذ|الاستاذ|المعيدة|المعيده|المعيد|معيدة|معيده|معيد|م\.م\.|م\.)\s*/g,
+      ''
+    )
   );
 }
 
 /**
- * Extracts unique registered faculty & teaching assistants from existing Firestore evaluations
- * so Survey Call Mode only activates when doctor data actually exists.
+ * Extracts unique doctors & teaching assistants from prior evaluations (used as fallback
+ * or for 1-click import into the editable survey roster table).
  */
 export function extractSurveyCandidates(evaluations: PerformanceEvaluation[]): SurveyCandidate[] {
   if (!evaluations.length) return [];
@@ -85,6 +146,45 @@ export function extractSurveyCandidates(evaluations: PerformanceEvaluation[]): S
   }
 
   return Array.from(byKey.values());
+}
+
+/**
+ * Builds the active call roster strictly from the user's editable Doctors & Assistants table
+ * when populated (active rows), or falls back to existing evaluations if the table is still empty.
+ */
+export function resolveSurveyCallCandidates(
+  roster: SurveyRosterMember[],
+  evaluations: PerformanceEvaluation[]
+): { candidates: SurveyCandidate[]; source: 'roster' | 'evaluations' | 'empty' } {
+  const activeRoster = roster.filter((m) => m.active && m.facultyName.trim().length >= 2);
+  if (activeRoster.length > 0) {
+    return {
+      source: 'roster',
+      candidates: activeRoster.map((m) => ({
+        key: m.id,
+        rosterId: m.id,
+        facultyName: m.facultyName.trim(),
+        academicCategory: m.academicCategory,
+        academicTitle: m.academicTitle || (m.academicCategory === 'assistant' ? 'معيد' : 'دكتور'),
+        department: m.department || 'العلوم الإدارية',
+        courseName: m.courseName || 'محاضرة أكاديمية',
+        previousCount: 0,
+        lastScore: 0,
+      })),
+    };
+  }
+
+  // If the user explicitly manages rows in the roster table and deactivated all of them, respect that
+  if (roster.length > 0) {
+    return { source: 'empty', candidates: [] };
+  }
+
+  const fromEvals = extractSurveyCandidates(evaluations);
+  if (fromEvals.length > 0) {
+    return { source: 'evaluations', candidates: fromEvals };
+  }
+
+  return { source: 'empty', candidates: [] };
 }
 
 /**
@@ -132,8 +232,6 @@ export function formatRatingArabicSpoken(rating: number): string {
 
 /**
  * High-accuracy Arabic voice parser for telecom-style 1-to-5 survey answers.
- * Handles digits (1-5, ١-٥), spoken Egyptian/MSA numerals, half-points (أربعة ونص),
- * qualitative ratings (ممتاز/كويس/ضعيف), and call control voice commands.
  */
 export function parseOneToFiveAnswer(rawText: string): ParsedSurveyVoiceResponse {
   const trimmed = rawText.trim();
@@ -222,7 +320,7 @@ export function parseOneToFiveAnswer(rawText: string): ParsedSurveyVoiceResponse
     return { kind: 'rating', rating: Number(bareDigit[1]), rawText: trimmed };
   }
 
-  // 4. Out-of-10 conversion if user accidentally says "8 من 10"
+  // 4. Out-of-10 conversion if user says "8 من 10"
   const outOfTen = norm.match(/\b(10|[1-9])\s*(?:من|\/|علي)\s*(?:10|عشره)\b/);
   if (outOfTen) {
     const scaled = Math.max(1, Math.min(5, Math.round((Number(outOfTen[1]) / 2) * 2) / 2));
@@ -256,17 +354,81 @@ export function parseOneToFiveAnswer(rawText: string): ParsedSurveyVoiceResponse
   return { kind: 'unknown', rawText: trimmed };
 }
 
+function interpolateCustomQuestion(template: string, candidate: SurveyCandidate): string {
+  const hasNamePlaceholder = /\{الاسم\}|\{الدكتور\}|\{name\}/i.test(template);
+  const replaced = template
+    .replace(/\{الاسم\}|\{الدكتور\}|\{name\}/gi, candidate.facultyName)
+    .replace(/\{القسم\}|\{department\}/gi, candidate.department)
+    .trim();
+  return hasNamePlaceholder ? replaced : replaced;
+}
+
 /**
- * Warm, conversational Egyptian-Arabic questions sounding like a trusted close friend
- * you've known for years (telecom IVR structure without robotic stiffness).
+ * Resolves the spoken question sequence:
+ * - Uses active custom questions from the user's editable Questions Table when present.
+ * - Otherwise falls back cleanly to the built-in warm 4-question (detailed) or 1-question (quick) script.
+ */
+export function resolveSurveyQuestions(
+  customQuestions: SurveyQuestionItem[],
+  depth: SurveyCallDepth
+): { questions: SurveyQuestionDef[]; isCustom: boolean } {
+  const activeCustom = [...customQuestions]
+    .filter((q) => q.active && q.questionText.trim().length >= 3)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  if (activeCustom.length > 0) {
+    return {
+      isCustom: true,
+      questions: activeCustom.map((item) => ({
+        id: item.id,
+        targetMetric: item.targetMetric,
+        shortLabel: item.shortLabel || SURVEY_METRIC_LABELS[item.targetMetric],
+        rawQuestionText: item.questionText,
+        buildPrompt: (candidate, isFirstOfCall, isFirstOfDoctor, prevAck) => {
+          const rendered = interpolateCustomQuestion(item.questionText, candidate);
+          const mentionsName =
+            rendered.includes(candidate.facultyName) ||
+            /\{الاسم\}|\{الدكتور\}|\{name\}/i.test(item.questionText);
+          const hasScaleHint = /(1|واحد).*(5|خمسه|خمسة)/.test(rendered);
+          const questionBody = hasScaleHint ? rendered : `${rendered} (من واحد لخمسة)`;
+
+          if (isFirstOfCall) {
+            const intro = mentionsName
+              ? `أهلاً يا صديقي، منور الدنيا! يلا نبدأ مكالمة استطلاع الرأي على طول.`
+              : `أهلاً يا صديقي، منور الدنيا! يلا نبدأ مكالمة استطلاع الرأي. نبدأ بـ ${candidate.facultyName} في قسم ${candidate.department}:`;
+            return `${intro} ${questionBody}`;
+          }
+
+          if (isFirstOfDoctor) {
+            const intro = mentionsName
+              ? `${prevAck ? `${prevAck} ` : ''}ندخل دلوقتي على ${candidate.facultyName}:`
+              : `${prevAck ? `${prevAck} ` : ''}ندخل دلوقتي على ${candidate.facultyName} في قسم ${candidate.department}:`;
+            return `${intro} ${questionBody}`;
+          }
+
+          return `${prevAck ? `${prevAck} ` : ''}${questionBody}`;
+        },
+      })),
+    };
+  }
+
+  return {
+    isCustom: false,
+    questions: getSurveyQuestions(depth),
+  };
+}
+
+/**
+ * Default warm Egyptian-Arabic questions when the user hasn't added custom questions yet.
  */
 export function getSurveyQuestions(depth: SurveyCallDepth): SurveyQuestionDef[] {
   if (depth === 'quick') {
     return [
       {
         id: 'overall',
+        targetMetric: 'overall',
         shortLabel: 'التقييم العام',
-        buildPrompt: (candidate, isFirst, prevAck) => {
+        buildPrompt: (candidate, isFirst, _isFirstDoc, prevAck) => {
           if (isFirst) {
             return `أهلاً يا صديقي، نورتني والله! يلا نبدأ سوا استطلاع الرأي السريع على دكاترتنا. أول واحد معانا ${candidate.facultyName} في قسم ${candidate.department}: من واحد لخمسة، تدي تقييمه العام النهارده كام؟`;
           }
@@ -279,8 +441,9 @@ export function getSurveyQuestions(depth: SurveyCallDepth): SurveyQuestionDef[] 
   return [
     {
       id: 'work',
+      targetMetric: 'work',
       shortLabel: 'الأداء في الشغل',
-      buildPrompt: (candidate, isFirst, prevAck) => {
+      buildPrompt: (candidate, isFirst, _isFirstDoc, prevAck) => {
         if (isFirst) {
           return `أهلاً يا صديقي، منور الدنيا! يلا نبدأ سوا مكالمة استطلاع الرأي، هسألك وتقولي من واحد لخمسة على طول. نبدأ بـ ${candidate.facultyName} في قسم ${candidate.department}: أول سؤال، تدي أداؤه في الشغل كام من خمسة؟`;
         }
@@ -289,20 +452,23 @@ export function getSurveyQuestions(depth: SurveyCallDepth): SurveyQuestionDef[] 
     },
     {
       id: 'students',
+      targetMetric: 'students',
       shortLabel: 'التعامل ورضا الطلاب',
-      buildPrompt: (candidate, _isFirst, prevAck) =>
+      buildPrompt: (candidate, _isFirst, _isFirstDoc, prevAck) =>
         `${prevAck ? `${prevAck} ` : ''}طب وبالنسبة لتعامله مع الطلاب ورضاهم عنه، تدي ${candidate.facultyName} كام من خمسة؟`,
     },
     {
       id: 'commitment',
+      targetMetric: 'commitment',
       shortLabel: 'الالتزام والمواعيد',
-      buildPrompt: (_candidate, _isFirst, prevAck) =>
+      buildPrompt: (_candidate, _isFirst, _isFirstDoc, prevAck) =>
         `${prevAck ? `${prevAck} ` : ''}جميل الكلام. طب التزامه بالمواعيد والحضور، ياخد كام من خمسة؟`,
     },
     {
       id: 'lectures',
+      targetMetric: 'lectures',
       shortLabel: 'جودة المحاضرات والشرح',
-      buildPrompt: (candidate, _isFirst, prevAck) =>
+      buildPrompt: (candidate, _isFirst, _isFirstDoc, prevAck) =>
         `${prevAck ? `${prevAck} ` : ''}آخر سؤال لـ ${candidate.facultyName}: جودة محاضراته وطريقة شرحه، تديله كام من خمسة؟`,
     },
   ];
@@ -322,15 +488,39 @@ export function buildFriendlyAck(rating: number, shortLabel: string): string {
   return `تمام فهمتك، سجلنا ${spoken} في ${shortLabel} عشان نتابعها كويس.`;
 }
 
-export function buildEvaluationDraftFromSurvey(
+function avgNums(nums: number[]): number | null {
+  if (nums.length === 0) return null;
+  return nums.reduce((s, n) => s + n, 0) / nums.length;
+}
+
+/**
+ * Converts recorded survey answers (supporting any number of custom questions!)
+ * into a clean EvaluationDraftInput ready for Cloud Firestore.
+ */
+export function buildEvaluationDraftFromRecordedAnswers(
   candidate: SurveyCandidate,
-  answers: Partial<Record<SurveyCriterionId, number>>
+  recorded: RecordedSurveyAnswer[]
 ): EvaluationDraftInput {
-  const overall = answers.overall;
-  const workR = answers.work ?? overall ?? 3;
-  const studentsR = answers.students ?? overall ?? workR;
-  const commitR = answers.commitment ?? overall ?? workR;
-  const lecturesR = answers.lectures ?? overall ?? studentsR;
+  const byMetric: Record<SurveyTargetMetric, number[]> = {
+    work: [],
+    students: [],
+    commitment: [],
+    lectures: [],
+    overall: [],
+  };
+
+  for (const ans of recorded) {
+    byMetric[ans.targetMetric].push(ans.rating);
+  }
+
+  const allRatings = recorded.map((r) => r.rating);
+  const globalAvg = avgNums(allRatings) ?? 3;
+  const overallAvg = avgNums(byMetric.overall);
+
+  const workR = avgNums(byMetric.work) ?? overallAvg ?? globalAvg;
+  const studentsR = avgNums(byMetric.students) ?? overallAvg ?? globalAvg;
+  const commitR = avgNums(byMetric.commitment) ?? overallAvg ?? workR;
+  const lecturesR = avgNums(byMetric.lectures) ?? overallAvg ?? studentsR;
 
   const performanceScore = ratingOneToFiveToPercent(workR);
   const studentSatisfaction = ratingOneToFiveToPercent(studentsR);
@@ -338,14 +528,12 @@ export function buildEvaluationDraftFromSurvey(
   const academicQuality = ratingOneToFiveToPercent(lecturesR);
   const performanceGrade = computePerformanceGrade(performanceScore);
 
-  const avgFive = Number(
-    ((workR + studentsR + commitR + lecturesR) / 4).toFixed(1)
+  const avgFive = Number(globalAvg.toFixed(1));
+  const breakdown = recorded.map((r) => `${r.shortLabel} ${r.rating}/5`).join(' · ');
+  const notes = `استطلاع رأي صوتي (1–5) بمتوسط ${avgFive}/5 (${describeRatingOneToFive(avgFive)}): ${breakdown}`.slice(
+    0,
+    980
   );
-
-  const notes =
-    overall !== undefined
-      ? `استطلاع رأي صوتي سريع (من 1 إلى 5): التقييم العام ${overall}/5 (${describeRatingOneToFive(overall)} — ${performanceScore}%).`
-      : `استطلاع رأي صوتي (من 1 إلى 5) بمتوسط ${avgFive}/5: الأداء في الشغل ${workR}/5 · رضا الطلاب ${studentsR}/5 · الالتزام ${commitR}/5 · جودة المحاضرات ${lecturesR}/5.`;
 
   return {
     facultyName: candidate.facultyName,
@@ -363,4 +551,27 @@ export function buildEvaluationDraftFromSurvey(
     source: 'voice_ai',
     voiceTranscript: `مكالمة استطلاع رأي (1–5) — ${candidate.facultyName}: متوسط ${avgFive} من 5`,
   };
+}
+
+/**
+ * Backward-compatible helper for fixed criterion map inputs.
+ */
+export function buildEvaluationDraftFromSurvey(
+  candidate: SurveyCandidate,
+  answers: Partial<Record<SurveyCriterionId, number>>
+): EvaluationDraftInput {
+  const recorded: RecordedSurveyAnswer[] = [];
+  (Object.entries(answers) as Array<[SurveyCriterionId, number | undefined]>).forEach(
+    ([metric, rating]) => {
+      if (typeof rating === 'number') {
+        recorded.push({
+          questionId: metric,
+          shortLabel: SURVEY_METRIC_LABELS[metric],
+          targetMetric: metric,
+          rating,
+        });
+      }
+    }
+  );
+  return buildEvaluationDraftFromRecordedAnswers(candidate, recorded);
 }

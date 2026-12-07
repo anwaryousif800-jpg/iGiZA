@@ -70,9 +70,12 @@ function isTrustedGithubUrl(rawUrl) {
 }
 
 function isTrustedAuthUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  // Firebase signInWithPopup opens an initial about:blank (or empty) popup synchronously before navigating to Google OAuth
+  if (trimmed === '' || trimmed === 'about:blank') return true;
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(trimmed);
     if (serverOrigin && parsed.origin === serverOrigin) return true;
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
@@ -80,6 +83,11 @@ function isTrustedAuthUrl(rawUrl) {
       host === 'accounts.google.com' ||
       host === 'apis.google.com' ||
       host === 'ssl.gstatic.com' ||
+      host === 'accounts.youtube.com' ||
+      host === 'myaccount.google.com' ||
+      host.endsWith('.google.com') ||
+      host.endsWith('.gstatic.com') ||
+      host.endsWith('.googleusercontent.com') ||
       host.endsWith('.firebaseapp.com') ||
       host.endsWith('.web.app')
     );
@@ -314,6 +322,16 @@ async function createWindow() {
       };
     }
     return { action: 'deny' };
+  });
+
+  // Ensure Firebase OAuth popup windows also receive clean Chrome UA & safe navigation guard
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    childWindow.webContents.setUserAgent(cleanUa);
+    childWindow.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!isTrustedAuthUrl(targetUrl)) {
+        event.preventDefault();
+      }
+    });
   });
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {

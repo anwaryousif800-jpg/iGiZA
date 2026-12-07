@@ -32,6 +32,11 @@ import {
   sanitizeEvaluationInput,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyQuestionDraftInput,
+  type SurveyQuestionItem,
+  type SurveyRosterDraftInput,
+  type SurveyRosterMember,
+  type SurveyTargetMetric,
   type VoiceInteractionLog,
 } from '../types/quality';
 
@@ -589,4 +594,249 @@ export async function deleteAdminAnnouncement(id: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Editable Survey Roster (Doctors & Teaching Assistants Directory)
+// ---------------------------------------------------------------------------
+
+function sanitizeRosterInput(input: SurveyRosterDraftInput) {
+  const category = input.academicCategory === 'assistant' ? 'assistant' : 'faculty';
+  const defaultTitle = category === 'assistant' ? 'معيد' : 'دكتور';
+
+  let facultyName = String(input.facultyName ?? '').trim().slice(0, FIELD_LIMITS.facultyName.max);
+  if (facultyName.length < FIELD_LIMITS.facultyName.min) {
+    facultyName = `${defaultTitle} ${facultyName}`.trim();
+  }
+  let academicTitle = String(input.academicTitle ?? '').trim().slice(0, FIELD_LIMITS.academicTitle.max);
+  if (academicTitle.length < FIELD_LIMITS.academicTitle.min) {
+    academicTitle = defaultTitle;
+  }
+  let department = String(input.department ?? '').trim().slice(0, FIELD_LIMITS.department.max);
+  if (department.length < FIELD_LIMITS.department.min) {
+    department = 'العلوم الإدارية';
+  }
+  const courseName = String(input.courseName ?? '').trim().slice(0, FIELD_LIMITS.courseName.max);
+  const active = input.active !== false;
+
+  return {
+    facultyName,
+    academicCategory: category as 'faculty' | 'assistant',
+    academicTitle,
+    department,
+    courseName,
+    active,
+  };
+}
+
+export function subscribeToSurveyRoster(
+  ownerId: string,
+  onData: (items: SurveyRosterMember[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'surveyRoster';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(300));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: SurveyRosterMember[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? ''),
+          facultyName: String(data.facultyName ?? ''),
+          academicCategory: data.academicCategory === 'assistant' ? 'assistant' : 'faculty',
+          academicTitle: String(data.academicTitle ?? 'دكتور'),
+          department: String(data.department ?? 'العلوم الإدارية'),
+          courseName: String(data.courseName ?? ''),
+          active: data.active !== false,
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => a.facultyName.localeCompare(b.facultyName, 'ar'));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createSurveyRosterMember(
+  ownerId: string,
+  input: SurveyRosterDraftInput
+): Promise<string> {
+  const id = createSafeDocId('rost');
+  const path = `surveyRoster/${id}`;
+  const clean = sanitizeRosterInput(input);
+  try {
+    await setDoc(doc(db, 'surveyRoster', id), {
+      ownerId,
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSurveyRosterMember(
+  id: string,
+  input: SurveyRosterDraftInput
+): Promise<void> {
+  const path = `surveyRoster/${id}`;
+  const clean = sanitizeRosterInput(input);
+  try {
+    await updateDoc(doc(db, 'surveyRoster', id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSurveyRosterMember(id: string): Promise<void> {
+  const path = `surveyRoster/${id}`;
+  try {
+    await deleteDoc(doc(db, 'surveyRoster', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Editable Custom Survey Questions Table
+// ---------------------------------------------------------------------------
+
+const VALID_TARGET_METRICS = new Set<SurveyTargetMetric>([
+  'work',
+  'students',
+  'commitment',
+  'lectures',
+  'overall',
+]);
+
+function sanitizeSurveyQuestionInput(input: SurveyQuestionDraftInput) {
+  let questionText = String(input.questionText ?? '').trim().slice(0, FIELD_LIMITS.questionText.max);
+  if (questionText.length < FIELD_LIMITS.questionText.min) {
+    questionText = 'ما تقييمك من 1 إلى 5؟';
+  }
+
+  let shortLabel = String(input.shortLabel ?? '').trim().slice(0, FIELD_LIMITS.shortLabel.max);
+  if (shortLabel.length < FIELD_LIMITS.shortLabel.min) {
+    shortLabel = questionText.slice(0, 32).trim();
+    if (shortLabel.length < FIELD_LIMITS.shortLabel.min) {
+      shortLabel = 'سؤال تقييم';
+    }
+  }
+
+  const targetMetric: SurveyTargetMetric = VALID_TARGET_METRICS.has(input.targetMetric)
+    ? input.targetMetric
+    : 'overall';
+
+  const rawOrder = Number(input.sortOrder ?? 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(500, Math.round(rawOrder))) : 10;
+  const active = input.active !== false;
+
+  return {
+    questionText,
+    shortLabel,
+    targetMetric,
+    sortOrder,
+    active,
+  };
+}
+
+export function subscribeToSurveyQuestions(
+  ownerId: string,
+  onData: (items: SurveyQuestionItem[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'surveyQuestions';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: SurveyQuestionItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const metric = VALID_TARGET_METRICS.has(data.targetMetric as SurveyTargetMetric)
+          ? (data.targetMetric as SurveyTargetMetric)
+          : 'overall';
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? ''),
+          questionText: String(data.questionText ?? ''),
+          shortLabel: String(data.shortLabel ?? ''),
+          targetMetric: metric,
+          sortOrder: Number(data.sortOrder ?? 0),
+          active: data.active !== false,
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => a.sortOrder - b.sortOrder || a.shortLabel.localeCompare(b.shortLabel, 'ar'));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createSurveyQuestion(
+  ownerId: string,
+  input: SurveyQuestionDraftInput
+): Promise<string> {
+  const id = createSafeDocId('sq');
+  const path = `surveyQuestions/${id}`;
+  const clean = sanitizeSurveyQuestionInput(input);
+  try {
+    await setDoc(doc(db, 'surveyQuestions', id), {
+      ownerId,
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSurveyQuestion(
+  id: string,
+  input: SurveyQuestionDraftInput
+): Promise<void> {
+  const path = `surveyQuestions/${id}`;
+  const clean = sanitizeSurveyQuestionInput(input);
+  try {
+    await updateDoc(doc(db, 'surveyQuestions', id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSurveyQuestion(id: string): Promise<void> {
+  const path = `surveyQuestions/${id}`;
+  try {
+    await deleteDoc(doc(db, 'surveyQuestions', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 

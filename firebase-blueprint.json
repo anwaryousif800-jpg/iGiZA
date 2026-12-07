@@ -267,6 +267,132 @@
         "active",
         "createdAt"
       ]
+    },
+    "SurveyRosterMember": {
+      "title": "SurveyRosterMember",
+      "description": "Editable directory row for a doctor or teaching assistant included in the 1-to-5 voice survey call.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator who manages this roster."
+        },
+        "facultyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Full Arabic name of the doctor or teaching assistant."
+        },
+        "academicCategory": {
+          "type": "string",
+          "enum": ["faculty", "assistant"],
+          "description": "Whether this person is faculty (دكتور/هيئة تدريس) or assistant (معيد/هيئة معاونة)."
+        },
+        "academicTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Academic title such as دكتور، أستاذ، معيد، مدرس مساعد."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Academic department name."
+        },
+        "courseName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional course or section name."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this person is enabled for upcoming survey calls."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "facultyName",
+        "academicCategory",
+        "academicTitle",
+        "department",
+        "courseName",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SurveyQuestionItem": {
+      "title": "SurveyQuestionItem",
+      "description": "Editable custom voice survey question asked by the assistant during 1-to-5 evaluation calls.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator who authored this question."
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300,
+          "description": "Spoken Arabic question text (supports optional {الاسم} placeholder)."
+        },
+        "shortLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Concise Arabic criterion label shown in the call UI and saved notes."
+        },
+        "targetMetric": {
+          "type": "string",
+          "enum": ["work", "students", "commitment", "lectures", "overall"],
+          "description": "Which evaluation dimension receives this 1-to-5 score."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display and spoken order in the survey call (0-500)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this question is active in the survey call."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "questionText",
+        "shortLabel",
+        "targetMetric",
+        "sortOrder",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -285,6 +411,14 @@
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/AdminAnnouncement" },
       "description": "Admin-only official broadcast notifications visible to all verified signed-in users."
+    },
+    "/surveyRoster/{memberId}": {
+      "schema": { "$ref": "#/entities/SurveyRosterMember" },
+      "description": "User-managed table of doctors and teaching assistants used by the 1-to-5 survey call."
+    },
+    "/surveyQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/SurveyQuestionItem" },
+      "description": "User-managed table of custom questions spoken during the 1-to-5 survey call."
     }
   }
 }
