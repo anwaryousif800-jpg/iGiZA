@@ -32,6 +32,8 @@ import {
   sanitizeEvaluationInput,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyCriterionDraftInput,
+  type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
   type SurveyQuestionItem,
   type SurveyRosterDraftInput,
@@ -838,5 +840,111 @@ export async function deleteSurveyQuestion(id: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Editable Evaluation Criteria Options (Survey Questions Criterion Selector)
+// ---------------------------------------------------------------------------
+
+function sanitizeSurveyCriterionInput(input: SurveyCriterionDraftInput) {
+  let label = String(input.label ?? '').trim().slice(0, FIELD_LIMITS.criterionLabel.max);
+  if (label.length < FIELD_LIMITS.criterionLabel.min) {
+    label = 'معيار تقييم';
+  }
+  const scoreBucket: SurveyTargetMetric = VALID_TARGET_METRICS.has(input.scoreBucket)
+    ? input.scoreBucket
+    : 'overall';
+  const rawOrder = Number(input.sortOrder ?? 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(500, Math.round(rawOrder))) : 10;
+
+  return {
+    label,
+    scoreBucket,
+    sortOrder,
+  };
+}
+
+export function subscribeToSurveyCriteria(
+  ownerId: string,
+  onData: (items: SurveyCriterionItem[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = 'surveyCriteria';
+  const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: SurveyCriterionItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const bucket = VALID_TARGET_METRICS.has(data.scoreBucket as SurveyTargetMetric)
+          ? (data.scoreBucket as SurveyTargetMetric)
+          : 'overall';
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? ''),
+          label: String(data.label ?? ''),
+          scoreBucket: bucket,
+          sortOrder: Number(data.sortOrder ?? 0),
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'ar'));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createSurveyCriterion(
+  ownerId: string,
+  input: SurveyCriterionDraftInput
+): Promise<string> {
+  const id = createSafeDocId('crit');
+  const path = `surveyCriteria/${id}`;
+  const clean = sanitizeSurveyCriterionInput(input);
+  try {
+    await setDoc(doc(db, 'surveyCriteria', id), {
+      ownerId,
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSurveyCriterion(
+  id: string,
+  input: SurveyCriterionDraftInput
+): Promise<void> {
+  const path = `surveyCriteria/${id}`;
+  const clean = sanitizeSurveyCriterionInput(input);
+  try {
+    await updateDoc(doc(db, 'surveyCriteria', id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSurveyCriterion(id: string): Promise<void> {
+  const path = `surveyCriteria/${id}`;
+  try {
+    await deleteDoc(doc(db, 'surveyCriteria', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 

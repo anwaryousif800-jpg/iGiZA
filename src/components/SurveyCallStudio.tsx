@@ -20,6 +20,8 @@ import {
 import type {
   EvaluationDraftInput,
   PerformanceEvaluation,
+  SurveyCriterionDraftInput,
+  SurveyCriterionItem,
   SurveyQuestionDraftInput,
   SurveyQuestionItem,
   SurveyRosterDraftInput,
@@ -71,6 +73,7 @@ interface SurveyCallStudioProps {
   evaluations: PerformanceEvaluation[];
   surveyRoster: SurveyRosterMember[];
   surveyQuestions: SurveyQuestionItem[];
+  surveyCriteria: SurveyCriterionItem[];
   autoSpeak: boolean;
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
@@ -82,6 +85,9 @@ interface SurveyCallStudioProps {
   onAddSurveyQuestion: (input: SurveyQuestionDraftInput) => Promise<void>;
   onUpdateSurveyQuestion: (id: string, input: SurveyQuestionDraftInput) => Promise<void>;
   onDeleteSurveyQuestion: (id: string) => Promise<void>;
+  onAddSurveyCriterion: (input: SurveyCriterionDraftInput) => Promise<void>;
+  onUpdateSurveyCriterion: (id: string, input: SurveyCriterionDraftInput) => Promise<void>;
+  onDeleteSurveyCriterion: (id: string) => Promise<void>;
 }
 
 interface CallTranscriptEntry {
@@ -102,6 +108,7 @@ export function SurveyCallStudio({
   evaluations,
   surveyRoster,
   surveyQuestions,
+  surveyCriteria,
   autoSpeak,
   onSaveExtractedEvaluations,
   onAddRosterMember,
@@ -110,6 +117,9 @@ export function SurveyCallStudio({
   onAddSurveyQuestion,
   onUpdateSurveyQuestion,
   onDeleteSurveyQuestion,
+  onAddSurveyCriterion,
+  onUpdateSurveyCriterion,
+  onDeleteSurveyCriterion,
 }: SurveyCallStudioProps) {
   const [studioTab, setStudioTab] = useState<StudioSubTab>('call');
 
@@ -766,9 +776,13 @@ export function SurveyCallStudio({
           <div className="space-y-3">
             <SurveyQuestionsTable
               questions={surveyQuestions}
+              criteria={surveyCriteria}
               onAdd={onAddSurveyQuestion}
               onUpdate={onUpdateSurveyQuestion}
               onDelete={onDeleteSurveyQuestion}
+              onAddCriterion={onAddSurveyCriterion}
+              onUpdateCriterion={onUpdateSurveyCriterion}
+              onDeleteCriterion={onDeleteSurveyCriterion}
             />
             <div className="flex justify-end">
               <button

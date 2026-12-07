@@ -184,6 +184,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSurveyCriterion(data) {
+      return data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.label is string &&
+        data.label.size() >= 2 &&
+        data.label.size() <= 80 &&
+        data.scoreBucket in ['work', 'students', 'commitment', 'lectures', 'overall'] &&
+        (data.sortOrder is int || data.sortOrder is float) &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Collection 1: Private Evaluator Profiles (PII Isolated)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -403,6 +420,45 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() &&
         isValidId(questionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Collection 7: Editable Evaluation Criteria Options for Survey Questions
+    match /surveyCriteria/{criterionId} {
+      allow get: if isSignedIn() &&
+        isValidId(criterionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(criterionId) &&
+        isValidSurveyCriterion(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'label', 'scoreBucket', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'label', 'scoreBucket', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(criterionId) &&
+        isValidSurveyCriterion(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'label', 'scoreBucket', 'sortOrder', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(criterionId) &&
         (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

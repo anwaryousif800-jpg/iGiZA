@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Plus,
   Pencil,
@@ -13,6 +13,8 @@ import {
   Loader2,
   ToggleLeft,
   ToggleRight,
+  SlidersHorizontal,
+  RotateCcw,
 } from 'lucide-react';
 import {
   ASSISTANT_TITLES,
@@ -20,6 +22,8 @@ import {
   FACULTY_TITLES,
   type AcademicCategory,
   type PerformanceEvaluation,
+  type SurveyCriterionDraftInput,
+  type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
   type SurveyQuestionItem,
   type SurveyRosterDraftInput,
@@ -27,9 +31,12 @@ import {
   type SurveyTargetMetric,
 } from '../types/quality';
 import {
+  DEFAULT_SURVEY_CRITERIA,
   DEFAULT_SURVEY_QUESTION_TEMPLATES,
   extractSurveyCandidates,
+  resolveEditableSurveyCriteria,
   SURVEY_METRIC_LABELS,
+  type EditableSurveyCriterionOption,
 } from '../lib/surveyCallEngine';
 
 interface SurveyRosterTableProps {
@@ -510,29 +517,226 @@ export function SurveyRosterTable({
 
 interface SurveyQuestionsTableProps {
   questions: SurveyQuestionItem[];
+  criteria: SurveyCriterionItem[];
   onAdd: (input: SurveyQuestionDraftInput) => Promise<void>;
   onUpdate: (id: string, input: SurveyQuestionDraftInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onAddCriterion: (input: SurveyCriterionDraftInput) => Promise<void>;
+  onUpdateCriterion: (id: string, input: SurveyCriterionDraftInput) => Promise<void>;
+  onDeleteCriterion: (id: string) => Promise<void>;
 }
 
 export function SurveyQuestionsTable({
   questions,
+  criteria,
   onAdd,
   onUpdate,
   onDelete,
+  onAddCriterion,
+  onUpdateCriterion,
+  onDeleteCriterion,
 }: SurveyQuestionsTableProps) {
+  const criteriaOptions = useMemo(() => resolveEditableSurveyCriteria(criteria), [criteria]);
+
   const [questionText, setQuestionText] = useState('');
   const [shortLabel, setShortLabel] = useState('');
-  const [targetMetric, setTargetMetric] = useState<SurveyTargetMetric>('work');
+  const [selectedCriterionId, setSelectedCriterionId] = useState<string>(
+    () => criteriaOptions[0]?.id ?? 'default_work'
+  );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Inline Editing
+  // Manage Evaluation Criteria Drawer (Add / Edit / Delete dropdown options)
+  const [criteriaManagerOpen, setCriteriaManagerOpen] = useState(false);
+  const [newCriterionLabel, setNewCriterionLabel] = useState('');
+  const [newCriterionBucket, setNewCriterionBucket] = useState<SurveyTargetMetric>('students');
+  const [editingCriterionId, setEditingCriterionId] = useState<string | null>(null);
+  const [editCriterionLabel, setEditCriterionLabel] = useState('');
+  const [editCriterionBucket, setEditCriterionBucket] = useState<SurveyTargetMetric>('students');
+
+  // Inline Editing for Questions
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editQuestionText, setEditQuestionText] = useState('');
   const [editShortLabel, setEditShortLabel] = useState('');
-  const [editMetric, setEditMetric] = useState<SurveyTargetMetric>('work');
+  const [editCriterionId, setEditCriterionId] = useState<string>('default_work');
   const [editOrder, setEditOrder] = useState<number>(1);
+
+  // Keep selectedCriterionId valid whenever criteriaOptions change
+  useEffect(() => {
+    if (!criteriaOptions.some((c) => c.id === selectedCriterionId) && criteriaOptions.length > 0) {
+      setSelectedCriterionId(criteriaOptions[0].id);
+    }
+  }, [criteriaOptions, selectedCriterionId]);
+
+  const findCriterionById = (id: string): EditableSurveyCriterionOption =>
+    criteriaOptions.find((c) => c.id === id) ?? criteriaOptions[0] ?? DEFAULT_SURVEY_CRITERIA[0];
+
+  const findCriterionForQuestion = (q: SurveyQuestionItem): EditableSurveyCriterionOption =>
+    criteriaOptions.find((c) => c.label.trim() === q.shortLabel.trim()) ??
+    criteriaOptions.find((c) => c.scoreBucket === q.targetMetric) ??
+    criteriaOptions[0] ??
+    DEFAULT_SURVEY_CRITERIA[0];
+
+  // --- Criteria CRUD (Add / Edit / Delete / Restore Defaults) ---
+
+  const handleAddCriterion = async () => {
+    const cleanLabel = newCriterionLabel.trim();
+    if (cleanLabel.length < 2 || saving) return;
+    if (criteriaOptions.some((c) => c.label.trim() === cleanLabel)) {
+      setFeedback(`المعيار «${cleanLabel}» موجود بالفعل في القائمة.`);
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      if (criteria.length === 0) {
+        // Materialize initial defaults first so user keeps existing options + adds their new one
+        for (const def of DEFAULT_SURVEY_CRITERIA) {
+          await onAddCriterion({
+            label: def.label,
+            scoreBucket: def.scoreBucket,
+            sortOrder: def.sortOrder,
+          });
+        }
+        await onAddCriterion({
+          label: cleanLabel,
+          scoreBucket: newCriterionBucket,
+          sortOrder: DEFAULT_SURVEY_CRITERIA.length + 1,
+        });
+      } else {
+        const nextOrder = Math.max(...criteria.map((c) => c.sortOrder)) + 1;
+        await onAddCriterion({
+          label: cleanLabel,
+          scoreBucket: newCriterionBucket,
+          sortOrder: nextOrder,
+        });
+      }
+      setNewCriterionLabel('');
+      setFeedback(`تمت إضافة المعيار «${cleanLabel}» إلى قائمة التقييم بنجاح.`);
+    } catch {
+      setFeedback('تعذر إضافة المعيار حالياً، حاول مرة أخرى.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEditCriterion = (opt: EditableSurveyCriterionOption) => {
+    setEditingCriterionId(opt.id);
+    setEditCriterionLabel(opt.label);
+    setEditCriterionBucket(opt.scoreBucket);
+  };
+
+  const saveEditCriterion = async (opt: EditableSurveyCriterionOption) => {
+    const cleanLabel = editCriterionLabel.trim();
+    if (cleanLabel.length < 2 || saving) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      if (opt.isDefaultFallback && criteria.length === 0) {
+        // Materialize all 5 defaults with the edited item updated
+        for (const def of DEFAULT_SURVEY_CRITERIA) {
+          const isTarget = def.id === opt.id;
+          await onAddCriterion({
+            label: isTarget ? cleanLabel : def.label,
+            scoreBucket: isTarget ? editCriterionBucket : def.scoreBucket,
+            sortOrder: def.sortOrder,
+          });
+        }
+      } else {
+        await onUpdateCriterion(opt.id, {
+          label: cleanLabel,
+          scoreBucket: editCriterionBucket,
+          sortOrder: opt.sortOrder,
+        });
+      }
+
+      // Keep any existing questions that used the old label synchronized with the renamed criterion
+      if (cleanLabel !== opt.label || editCriterionBucket !== opt.scoreBucket) {
+        for (const q of questions) {
+          if (q.shortLabel.trim() === opt.label.trim()) {
+            await onUpdate(q.id, {
+              questionText: q.questionText,
+              shortLabel: cleanLabel,
+              targetMetric: editCriterionBucket,
+              sortOrder: q.sortOrder,
+              active: q.active,
+            });
+          }
+        }
+      }
+
+      setEditingCriterionId(null);
+      setFeedback(`تم تعديل المعيار إلى «${cleanLabel}» بنجاح.`);
+    } catch {
+      setFeedback('تعذر حفظ تعديل المعيار حالياً.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCriterion = async (opt: EditableSurveyCriterionOption) => {
+    if (saving) return;
+    if (criteriaOptions.length <= 1) {
+      setFeedback('يجب بقاء معيار واحد على الأقل؛ يمكنك تعديل اسمه أو إضافة معيار جديد أولاً.');
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      if (opt.isDefaultFallback && criteria.length === 0) {
+        // Persist all OTHER defaults so this deleted option stays removed
+        const remaining = DEFAULT_SURVEY_CRITERIA.filter((d) => d.id !== opt.id);
+        for (let i = 0; i < remaining.length; i++) {
+          await onAddCriterion({
+            label: remaining[i].label,
+            scoreBucket: remaining[i].scoreBucket,
+            sortOrder: i + 1,
+          });
+        }
+      } else {
+        await onDeleteCriterion(opt.id);
+      }
+      if (editingCriterionId === opt.id) {
+        setEditingCriterionId(null);
+      }
+      setFeedback(`تم حذف المعيار «${opt.label}» من قائمة التقييم.`);
+    } catch {
+      setFeedback('تعذر حذف المعيار حالياً.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestoreDefaultCriteria = async () => {
+    if (saving) return;
+    const missing = DEFAULT_SURVEY_CRITERIA.filter(
+      (def) => !criteriaOptions.some((c) => c.label.trim() === def.label.trim())
+    );
+    if (missing.length === 0) {
+      setFeedback('كل المعايير الافتراضية موجودة بالفعل في القائمة.');
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const baseOrder =
+        criteria.length > 0 ? Math.max(...criteria.map((c) => c.sortOrder)) : 0;
+      for (let i = 0; i < missing.length; i++) {
+        await onAddCriterion({
+          label: missing[i].label,
+          scoreBucket: missing[i].scoreBucket,
+          sortOrder: baseOrder + i + 1,
+        });
+      }
+      setFeedback(`تمت استعادة ${missing.length} معيار افتراضي بنجاح.`);
+    } catch {
+      setFeedback('تعذر استعادة المعايير الافتراضية حالياً.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // --- Questions CRUD ---
 
   const handleAddSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -541,12 +745,13 @@ export function SurveyQuestionsTable({
     setSaving(true);
     setFeedback(null);
     try {
+      const chosenCriterion = findCriterionById(selectedCriterionId);
       const nextOrder =
         questions.length > 0 ? Math.max(...questions.map((q) => q.sortOrder)) + 1 : 1;
       await onAdd({
         questionText: cleanQ,
-        shortLabel: shortLabel.trim() || SURVEY_METRIC_LABELS[targetMetric],
-        targetMetric,
+        shortLabel: shortLabel.trim() || chosenCriterion.label,
+        targetMetric: chosenCriterion.scoreBucket,
         sortOrder: nextOrder,
         active: true,
       });
@@ -581,10 +786,11 @@ export function SurveyQuestionsTable({
   };
 
   const startEdit = (q: SurveyQuestionItem) => {
+    const matched = findCriterionForQuestion(q);
     setEditingId(q.id);
     setEditQuestionText(q.questionText);
     setEditShortLabel(q.shortLabel);
-    setEditMetric(q.targetMetric);
+    setEditCriterionId(matched.id);
     setEditOrder(q.sortOrder);
   };
 
@@ -592,10 +798,18 @@ export function SurveyQuestionsTable({
     if (editQuestionText.trim().length < 3 || saving) return;
     setSaving(true);
     try {
+      const chosenCriterion = findCriterionById(editCriterionId);
+      const prevMatched = findCriterionForQuestion(q);
+      const userChangedCriterion = chosenCriterion.id !== prevMatched.id;
+      const finalShortLabel =
+        userChangedCriterion && editShortLabel.trim() === prevMatched.label.trim()
+          ? chosenCriterion.label
+          : editShortLabel.trim() || chosenCriterion.label;
+
       await onUpdate(q.id, {
         questionText: editQuestionText.trim(),
-        shortLabel: editShortLabel.trim() || SURVEY_METRIC_LABELS[editMetric],
-        targetMetric: editMetric,
+        shortLabel: finalShortLabel,
+        targetMetric: chosenCriterion.scoreBucket,
         sortOrder: editOrder,
         active: q.active,
       });
@@ -624,7 +838,7 @@ export function SurveyQuestionsTable({
 
   return (
     <div className="space-y-4 text-[#06281F]">
-      {/* Add Custom Question Form */}
+      {/* Add Custom Question Form + Editable Criteria Manager */}
       <form
         onSubmit={handleAddSubmit}
         className="rounded-2xl bg-white p-3.5 sm:p-4 border border-[#065F46]/15 space-y-3"
@@ -640,19 +854,38 @@ export function SurveyQuestionsTable({
               المساعد ينطق اسم كل دكتور أو معيد تلقائياً
             </p>
           </div>
-          {questions.length === 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void handleLoadDefaults()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+              onClick={() => setCriteriaManagerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-colors cursor-pointer ${
+                criteriaManagerOpen
+                  ? 'bg-[#064E3B] text-white'
+                  : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#065F46] border border-[#047857]/25'
+              }`}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>تحميل الـ 4 أسئلة الافتراضية</span>
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>
+                {criteriaManagerOpen
+                  ? 'إغلاق تعديل المعايير'
+                  : `تعديل / إضافة معايير التقييم (${criteriaOptions.length})`}
+              </span>
             </button>
-          )}
+            {questions.length === 0 && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleLoadDefaults()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>تحميل الـ 4 أسئلة الافتراضية</span>
+              </button>
+            )}
+          </div>
         </div>
 
+        {/* Question Text + Short Label + Editable Criterion Dropdown + Submit */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
           <input
             type="text"
@@ -660,7 +893,7 @@ export function SurveyQuestionsTable({
             value={questionText}
             onChange={(e) => setQuestionText(e.target.value)}
             placeholder="مثال: من واحد لخمسة، إيه تقييمك لتعامل {الاسم} مع الطلاب في المحاضرة؟"
-            className="glass-input lg:col-span-6 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[#06281F]"
+            className="glass-input lg:col-span-5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[#06281F]"
           />
           <input
             type="text"
@@ -669,27 +902,212 @@ export function SurveyQuestionsTable({
             placeholder="عنوان قصير (اختياري)"
             className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs text-[#06281F]"
           />
-          <select
-            value={targetMetric}
-            onChange={(e) => setTargetMetric(e.target.value as SurveyTargetMetric)}
-            aria-label="المعيار المرتبط بالسؤال"
-            className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
-          >
-            {(Object.keys(SURVEY_METRIC_LABELS) as SurveyTargetMetric[]).map((m) => (
-              <option key={m} value={m}>
-                {SURVEY_METRIC_LABELS[m]}
-              </option>
-            ))}
-          </select>
+          <div className="lg:col-span-3 flex items-center gap-1.5">
+            <select
+              value={selectedCriterionId}
+              onChange={(e) => setSelectedCriterionId(e.target.value)}
+              aria-label="المعيار المرتبط بالسؤال"
+              className="glass-input flex-1 min-w-0 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
+            >
+              {criteriaOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setCriteriaManagerOpen((v) => !v)}
+              title="إضافة أو تعديل أو حذف معايير التقييم"
+              aria-label="إضافة أو تعديل أو حذف معايير التقييم"
+              className={`shrink-0 p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                criteriaManagerOpen
+                  ? 'bg-[#064E3B] border-[#064E3B] text-[#F3DC9B]'
+                  : 'bg-[#ECFDF5] border-[#047857]/25 text-[#065F46] hover:bg-[#D1FAE5]'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
           <button
             type="submit"
             disabled={saving || questionText.trim().length < 3}
             className="lg:col-span-2 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#064E3B] hover:bg-[#047857] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
           >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5 text-[#F3DC9B]" />}
+            {saving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Plus className="w-3.5 h-3.5 text-[#F3DC9B]" />
+            )}
             <span>إضافة السؤال</span>
           </button>
         </div>
+
+        {/* Inline Editable Evaluation Criteria Manager (Add / Edit / Delete) */}
+        {criteriaManagerOpen && (
+          <div className="rounded-2xl bg-[#F4FBF8] border border-[#065F46]/20 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-[#064E3B]">
+                  إدارة خانة معايير التقييم (إضافة · تعديل · حذف)
+                </p>
+                <p className="text-[11px] text-[#4C6A5F] mt-0.5">
+                  عدّل أسماء المعايير مثل «التعامل ورضا الطلاب»، أو أضف معايير جديدة، أو احذف أي معيار — التغييرات بتظهر فوراً في القائمة المنسدلة وتُحفظ سحابياً.
+                </p>
+              </div>
+              {criteria.length > 0 && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleRestoreDefaultCriteria()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#ECFDF5] border border-[#065F46]/20 text-[#065F46] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>استعادة الافتراضي</span>
+                </button>
+              )}
+            </div>
+
+            {/* Add New Evaluation Criterion Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                value={newCriterionLabel}
+                onChange={(e) => setNewCriterionLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleAddCriterion();
+                  }
+                }}
+                placeholder="اسم المعيار الجديد (مثال: آراء الطلاب في الشرح، التفاعل في السكشن...)"
+                className="glass-input sm:col-span-6 px-3 py-2 rounded-xl text-xs font-semibold text-[#06281F] bg-white"
+              />
+              <select
+                value={newCriterionBucket}
+                onChange={(e) => setNewCriterionBucket(e.target.value as SurveyTargetMetric)}
+                aria-label="المؤشر المرتبط بالمعيار الجديد"
+                className="glass-input sm:col-span-4 px-3 py-2 rounded-xl text-xs font-bold text-[#06281F] bg-white"
+              >
+                {(Object.keys(SURVEY_METRIC_LABELS) as SurveyTargetMetric[]).map((m) => (
+                  <option key={m} value={m}>
+                    يُحسب ضمن: {SURVEY_METRIC_LABELS[m]}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={saving || newCriterionLabel.trim().length < 2}
+                onClick={() => void handleAddCriterion()}
+                className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#D4AF4A] hover:bg-[#C69834] text-[#042F24] text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>إضافة معيار</span>
+              </button>
+            </div>
+
+            {/* Editable Criteria List */}
+            <div className="divide-y divide-[#065F46]/10 rounded-xl bg-white border border-[#065F46]/14 overflow-hidden">
+              {criteriaOptions.map((opt, idx) => {
+                const isEditingOpt = editingCriterionId === opt.id;
+                return (
+                  <div
+                    key={opt.id}
+                    className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 hover:bg-[#ECFDF5]/40"
+                  >
+                    {isEditingOpt ? (
+                      <div className="flex-1 flex flex-wrap items-center gap-2 min-w-[200px]">
+                        <input
+                          type="text"
+                          value={editCriterionLabel}
+                          onChange={(e) => setEditCriterionLabel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void saveEditCriterion(opt);
+                            }
+                          }}
+                          className="glass-input flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg text-xs font-bold"
+                        />
+                        <select
+                          value={editCriterionBucket}
+                          onChange={(e) =>
+                            setEditCriterionBucket(e.target.value as SurveyTargetMetric)
+                          }
+                          aria-label="تعديل المؤشر المرتبط"
+                          className="glass-input px-2.5 py-1.5 rounded-lg text-xs font-semibold"
+                        >
+                          {(Object.keys(SURVEY_METRIC_LABELS) as SurveyTargetMetric[]).map((m) => (
+                            <option key={m} value={m}>
+                              {SURVEY_METRIC_LABELS[m]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-[11px] font-tabular font-bold text-[#547166] w-5">
+                          {idx + 1}.
+                        </span>
+                        <span className="text-xs font-extrabold text-[#064E3B]">{opt.label}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-[#065F46] text-[10px] font-bold">
+                          {SURVEY_METRIC_LABELS[opt.scoreBucket]}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isEditingOpt ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={saving || editCriterionLabel.trim().length < 2}
+                            onClick={() => void saveEditCriterion(opt)}
+                            aria-label="حفظ تعديل المعيار"
+                            className="p-1.5 rounded-lg bg-[#047857] text-white hover:bg-[#065F46] cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCriterionId(null)}
+                            aria-label="إلغاء تعديل المعيار"
+                            className="p-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => startEditCriterion(opt)}
+                            aria-label={`تعديل ${opt.label}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#ECFDF5] text-[#065F46] hover:bg-[#D1FAE5] text-[11px] font-bold cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>تعديل</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void handleDeleteCriterion(opt)}
+                            aria-label={`حذف ${opt.label}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2] text-[11px] font-bold cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>حذف</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {feedback && (
           <p className="text-[11px] font-bold text-[#065F46] bg-[#ECFDF5] border border-[#047857]/20 rounded-xl px-3 py-2">
@@ -724,6 +1142,7 @@ export function SurveyQuestionsTable({
               <tbody className="divide-y divide-[#065F46]/10">
                 {questions.map((q) => {
                   const isEditing = editingId === q.id;
+                  const matchedOpt = findCriterionForQuestion(q);
                   return (
                     <tr
                       key={q.id}
@@ -757,7 +1176,7 @@ export function SurveyQuestionsTable({
                               value={editShortLabel}
                               onChange={(e) => setEditShortLabel(e.target.value)}
                               placeholder="عنوان مختصر"
-                              className="glass-input w-full px-2.5 py-1 rounded-lg text-[11px]"
+                              className="glass-input w-full px-2.5 py-1.5 rounded-lg text-[11px]"
                             />
                           </div>
                         ) : (
@@ -770,19 +1189,19 @@ export function SurveyQuestionsTable({
                       <td className="px-3 py-2.5 text-[#3E5C51] whitespace-nowrap">
                         {isEditing ? (
                           <select
-                            value={editMetric}
-                            onChange={(e) => setEditMetric(e.target.value as SurveyTargetMetric)}
-                            className="glass-input px-2 py-1.5 rounded-lg text-xs"
+                            value={editCriterionId}
+                            onChange={(e) => setEditCriterionId(e.target.value)}
+                            className="glass-input px-2 py-1.5 rounded-lg text-xs font-bold"
                           >
-                            {(Object.keys(SURVEY_METRIC_LABELS) as SurveyTargetMetric[]).map((m) => (
-                              <option key={m} value={m}>
-                                {SURVEY_METRIC_LABELS[m]}
+                            {criteriaOptions.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
                               </option>
                             ))}
                           </select>
                         ) : (
                           <span className="px-2 py-1 rounded-lg bg-[#ECFDF5] text-[#065F46] font-bold text-[11px]">
-                            {SURVEY_METRIC_LABELS[q.targetMetric]}
+                            {q.shortLabel || matchedOpt.label}
                           </span>
                         )}
                       </td>

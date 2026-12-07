@@ -22,10 +22,12 @@ import {
   archiveEvaluationRecord,
   auth,
   createEvaluationRecord,
+  createSurveyCriterion,
   createSurveyQuestion,
   createSurveyRosterMember,
   createVoiceLog,
   deleteEvaluationRecord,
+  deleteSurveyCriterion,
   deleteSurveyQuestion,
   deleteSurveyRosterMember,
   ensureUserProfile,
@@ -34,10 +36,12 @@ import {
   signOutUser,
   subscribeToAnnouncements,
   subscribeToEvaluations,
+  subscribeToSurveyCriteria,
   subscribeToSurveyQuestions,
   subscribeToSurveyRoster,
   subscribeToVoiceLogs,
   updateEvaluationRecord,
+  updateSurveyCriterion,
   updateSurveyQuestion,
   updateSurveyRosterMember,
   type AdminAnnouncement,
@@ -48,6 +52,8 @@ import {
   getQualitativePresetForScore,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyCriterionDraftInput,
+  type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
   type SurveyQuestionItem,
   type SurveyRosterDraftInput,
@@ -108,6 +114,7 @@ function QualityPortalApp() {
   const [voiceLogs, setVoiceLogs] = useState<VoiceInteractionLog[]>([]);
   const [surveyRoster, setSurveyRoster] = useState<SurveyRosterMember[]>([]);
   const [surveyQuestions, setSurveyQuestions] = useState<SurveyQuestionItem[]>([]);
+  const [surveyCriteria, setSurveyCriteria] = useState<SurveyCriterionItem[]>([]);
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() =>
     loadDismissedAnnouncements()
@@ -161,6 +168,7 @@ function QualityPortalApp() {
         setVoiceLogs([]);
         setSurveyRoster([]);
         setSurveyQuestions([]);
+        setSurveyCriteria([]);
         setAnnouncements([]);
         announcementsInitializedRef.current = false;
         setDataLoading(false);
@@ -198,6 +206,12 @@ function QualityPortalApp() {
     const unsubSurveyQuestions = subscribeToSurveyQuestions(
       user.uid,
       (items) => setSurveyQuestions(items),
+      (err) => setFatalError(err)
+    );
+
+    const unsubSurveyCriteria = subscribeToSurveyCriteria(
+      user.uid,
+      (items) => setSurveyCriteria(items),
       (err) => setFatalError(err)
     );
 
@@ -286,6 +300,7 @@ function QualityPortalApp() {
       unsubLogs();
       unsubRoster();
       unsubSurveyQuestions();
+      unsubSurveyCriteria();
       unsubAnnouncements();
     };
   }, [authReady, user]);
@@ -388,6 +403,20 @@ function QualityPortalApp() {
   const handleDeleteSurveyQuestion = async (id: string) => {
     await deleteSurveyQuestion(id);
     showToast('تم حذف السؤال من جدول المكالمة.');
+  };
+
+  const handleAddSurveyCriterion = async (input: SurveyCriterionDraftInput) => {
+    if (!user) return;
+    await createSurveyCriterion(user.uid, input);
+  };
+
+  const handleUpdateSurveyCriterion = async (id: string, input: SurveyCriterionDraftInput) => {
+    await updateSurveyCriterion(id, input);
+  };
+
+  const handleDeleteSurveyCriterion = async (id: string) => {
+    await deleteSurveyCriterion(id);
+    showToast('تم حذف معيار التقييم.');
   };
 
   const handleSeedSamples = async () => {
@@ -878,6 +907,7 @@ function QualityPortalApp() {
                   voiceLogs={voiceLogs}
                   surveyRoster={surveyRoster}
                   surveyQuestions={surveyQuestions}
+                  surveyCriteria={surveyCriteria}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
                   onAddRosterMember={handleAddRosterMember}
                   onUpdateRosterMember={handleUpdateRosterMember}
@@ -885,6 +915,9 @@ function QualityPortalApp() {
                   onAddSurveyQuestion={handleAddSurveyQuestion}
                   onUpdateSurveyQuestion={handleUpdateSurveyQuestion}
                   onDeleteSurveyQuestion={handleDeleteSurveyQuestion}
+                  onAddSurveyCriterion={handleAddSurveyCriterion}
+                  onUpdateSurveyCriterion={handleUpdateSurveyCriterion}
+                  onDeleteSurveyCriterion={handleDeleteSurveyCriterion}
                   onPrintReport={handlePrintReport}
                 />
                 <div className="perf-section">

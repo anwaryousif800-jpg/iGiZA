@@ -4,6 +4,7 @@ import {
   type AcademicCategory,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
   type SurveyQuestionItem,
   type SurveyRosterMember,
@@ -59,6 +60,39 @@ export const SURVEY_METRIC_LABELS: Record<SurveyTargetMetric, string> = {
   lectures: 'جودة المحاضرات والشرح',
   overall: 'التقييم العام (كل المعايير)',
 };
+
+export interface EditableSurveyCriterionOption {
+  id: string;
+  label: string;
+  scoreBucket: SurveyTargetMetric;
+  sortOrder: number;
+  isDefaultFallback: boolean;
+}
+
+export const DEFAULT_SURVEY_CRITERIA: readonly EditableSurveyCriterionOption[] = [
+  { id: 'default_work', label: 'الأداء في الشغل', scoreBucket: 'work', sortOrder: 1, isDefaultFallback: true },
+  { id: 'default_students', label: 'التعامل ورضا الطلاب', scoreBucket: 'students', sortOrder: 2, isDefaultFallback: true },
+  { id: 'default_commitment', label: 'الالتزام بالمواعيد', scoreBucket: 'commitment', sortOrder: 3, isDefaultFallback: true },
+  { id: 'default_lectures', label: 'جودة المحاضرات والشرح', scoreBucket: 'lectures', sortOrder: 4, isDefaultFallback: true },
+  { id: 'default_overall', label: 'التقييم العام (كل المعايير)', scoreBucket: 'overall', sortOrder: 5, isDefaultFallback: true },
+];
+
+export function resolveEditableSurveyCriteria(
+  savedCriteria: SurveyCriterionItem[]
+): EditableSurveyCriterionOption[] {
+  if (savedCriteria.length === 0) {
+    return [...DEFAULT_SURVEY_CRITERIA];
+  }
+  return [...savedCriteria]
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'ar'))
+    .map((item) => ({
+      id: item.id,
+      label: item.label,
+      scoreBucket: item.scoreBucket,
+      sortOrder: item.sortOrder,
+      isDefaultFallback: false,
+    }));
+}
 
 export const DEFAULT_SURVEY_QUESTION_TEMPLATES: SurveyQuestionDraftInput[] = [
   {

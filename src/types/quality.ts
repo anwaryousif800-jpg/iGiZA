@@ -103,6 +103,22 @@ export interface SurveyQuestionDraftInput {
   active?: boolean;
 }
 
+export interface SurveyCriterionItem {
+  id: string;
+  ownerId: string;
+  label: string;
+  scoreBucket: SurveyTargetMetric;
+  sortOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SurveyCriterionDraftInput {
+  label: string;
+  scoreBucket: SurveyTargetMetric;
+  sortOrder?: number;
+}
+
 export interface AssistantApiResponse {
   transcript: string;
   action: 'create_evaluations' | 'person_report' | 'answer_query' | 'clarify';
@@ -147,6 +163,7 @@ export const FIELD_LIMITS = {
   assistantReply: { min: 1, max: 1500 },
   questionText: { min: 3, max: 300 },
   shortLabel: { min: 2, max: 80 },
+  criterionLabel: { min: 2, max: 80 },
 } as const;
 
 export const DEPARTMENTS = [

@@ -23,6 +23,8 @@ import {
   type AssistantApiResponse,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
+  type SurveyCriterionDraftInput,
+  type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
   type SurveyQuestionItem,
   type SurveyRosterDraftInput,
@@ -93,6 +95,7 @@ interface VoiceAssistantStudioProps {
   voiceLogs: VoiceInteractionLog[];
   surveyRoster: SurveyRosterMember[];
   surveyQuestions: SurveyQuestionItem[];
+  surveyCriteria: SurveyCriterionItem[];
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
@@ -103,6 +106,9 @@ interface VoiceAssistantStudioProps {
   onAddSurveyQuestion: (input: SurveyQuestionDraftInput) => Promise<void>;
   onUpdateSurveyQuestion: (id: string, input: SurveyQuestionDraftInput) => Promise<void>;
   onDeleteSurveyQuestion: (id: string) => Promise<void>;
+  onAddSurveyCriterion: (input: SurveyCriterionDraftInput) => Promise<void>;
+  onUpdateSurveyCriterion: (id: string, input: SurveyCriterionDraftInput) => Promise<void>;
+  onDeleteSurveyCriterion: (id: string) => Promise<void>;
   onPrintReport?: (records: PerformanceEvaluation[], filterDesc: string) => void;
 }
 
@@ -124,6 +130,7 @@ export function VoiceAssistantStudio({
   voiceLogs,
   surveyRoster,
   surveyQuestions,
+  surveyCriteria,
   onSaveExtractedEvaluations,
   onAddRosterMember,
   onUpdateRosterMember,
@@ -131,6 +138,9 @@ export function VoiceAssistantStudio({
   onAddSurveyQuestion,
   onUpdateSurveyQuestion,
   onDeleteSurveyQuestion,
+  onAddSurveyCriterion,
+  onUpdateSurveyCriterion,
+  onDeleteSurveyCriterion,
   onPrintReport,
 }: VoiceAssistantStudioProps) {
   const [isRecording, setIsRecording] = useState(false);
@@ -855,6 +865,7 @@ export function VoiceAssistantStudio({
             evaluations={evaluations}
             surveyRoster={surveyRoster}
             surveyQuestions={surveyQuestions}
+            surveyCriteria={surveyCriteria}
             autoSpeak={autoSpeak}
             onSaveExtractedEvaluations={onSaveExtractedEvaluations}
             onAddRosterMember={onAddRosterMember}
@@ -863,6 +874,9 @@ export function VoiceAssistantStudio({
             onAddSurveyQuestion={onAddSurveyQuestion}
             onUpdateSurveyQuestion={onUpdateSurveyQuestion}
             onDeleteSurveyQuestion={onDeleteSurveyQuestion}
+            onAddSurveyCriterion={onAddSurveyCriterion}
+            onUpdateSurveyCriterion={onUpdateSurveyCriterion}
+            onDeleteSurveyCriterion={onDeleteSurveyCriterion}
           />
 
           <div className="flex flex-col md:flex-row items-center gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-[#065F46]/10">

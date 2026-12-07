@@ -13,6 +13,7 @@ import {
   extractSurveyCandidates,
   parseOneToFiveAnswer,
   ratingOneToFiveToPercent,
+  resolveEditableSurveyCriteria,
   resolveSurveyCallCandidates,
   resolveSurveyQuestions,
 } from '../src/lib/surveyCallEngine';
@@ -322,6 +323,34 @@ runTest('Survey call orders custom questions, interpolates {الاسم}, and ave
   assert.equal(draft.studentSatisfaction, ratingOneToFiveToPercent(5));
   assert.match(draft.notes, /أداء القسم 5\/5/);
   assert.match(draft.notes, /التواصل الطلابي 5\/5/);
+});
+
+runTest('Editable survey criteria falls back to 5 defaults and respects custom user criteria order', () => {
+  const defaults = resolveEditableSurveyCriteria([]);
+  assert.equal(defaults.length, 5);
+  assert.equal(defaults[1].label, 'التعامل ورضا الطلاب');
+  assert.equal(defaults[1].isDefaultFallback, true);
+
+  const custom = resolveEditableSurveyCriteria([
+    {
+      id: 'crit_2',
+      ownerId: 'u1',
+      label: 'آراء الطلاب في الامتحانات',
+      scoreBucket: 'students',
+      sortOrder: 2,
+    },
+    {
+      id: 'crit_1',
+      ownerId: 'u1',
+      label: 'جودة الشرح العملي',
+      scoreBucket: 'lectures',
+      sortOrder: 1,
+    },
+  ]);
+  assert.equal(custom.length, 2);
+  assert.equal(custom[0].label, 'جودة الشرح العملي');
+  assert.equal(custom[1].label, 'آراء الطلاب في الامتحانات');
+  assert.equal(custom[0].isDefaultFallback, false);
 });
 
 // 2. Input Sanitization & Boundary Tests

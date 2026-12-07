@@ -393,6 +393,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SurveyCriterionItem": {
+      "title": "SurveyCriterionItem",
+      "description": "User-managed evaluation criterion option shown in the Survey Questions criterion selector (Add, Edit, Delete).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator who owns this evaluation criterion."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Arabic display label of the evaluation criterion (e.g., التعامل ورضا الطلاب، آراء الطلاب)."
+        },
+        "scoreBucket": {
+          "type": "string",
+          "enum": ["work", "students", "commitment", "lectures", "overall"],
+          "description": "Underlying evaluation score dimension updated when this criterion is rated."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order in the dropdown list (0-500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "label",
+        "scoreBucket",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -419,6 +466,10 @@
     "/surveyQuestions/{questionId}": {
       "schema": { "$ref": "#/entities/SurveyQuestionItem" },
       "description": "User-managed table of custom questions spoken during the 1-to-5 survey call."
+    },
+    "/surveyCriteria/{criterionId}": {
+      "schema": { "$ref": "#/entities/SurveyCriterionItem" },
+      "description": "User-managed editable list of evaluation criteria options (Add, Edit, Delete) for survey questions."
     }
   }
 }
