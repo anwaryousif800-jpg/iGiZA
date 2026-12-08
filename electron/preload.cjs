@@ -17,10 +17,12 @@ contextBridge.exposeInMainWorld('GizaDesktop', {
   getAutoLaunch: () => ipcRenderer.invoke('giza:get-auto-launch'),
   setAutoLaunch: (enabled) => ipcRenderer.invoke('giza:set-auto-launch', Boolean(enabled)),
   getDesktopMeta: () => ipcRenderer.invoke('giza:get-desktop-meta'),
-  applyLiveUpdate: (bundleUrl, version, versionCode) =>
+  applyLiveUpdate: (bundleUrl, version, versionCode, allowDowngrade = false) =>
     ipcRenderer.invoke('giza:apply-live-update', {
       bundleUrl: typeof bundleUrl === 'string' ? bundleUrl.trim() : '',
       version: typeof version === 'string' ? version.trim() : '',
       versionCode: Number(versionCode) || 0,
+      allowDowngrade: Boolean(allowDowngrade),
     }),
+  rollbackLiveUpdate: () => ipcRenderer.invoke('giza:rollback-live-update'),
 });

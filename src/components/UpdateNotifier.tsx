@@ -1,21 +1,40 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BellRing, Download, RefreshCw, Sparkles, X, CheckCircle2, Tag, FlaskConical } from 'lucide-react';
+import {
+  BellRing,
+  Download,
+  RefreshCw,
+  Sparkles,
+  X,
+  CheckCircle2,
+  Tag,
+  FlaskConical,
+  RotateCcw,
+} from 'lucide-react';
 import {
   checkForAppUpdate,
+  clearPausedAutoUpdate,
   CURRENT_APP_VERSION,
   CURRENT_APP_VERSION_CODE,
   dismissUpdateVersion,
+  getPausedAutoUpdateCode,
   IS_BETA_CHANNEL,
   isUpdateDismissed,
+  listChannelReleases,
+  pauseAutoUpdateUpToCode,
   type AppUpdateInfo,
+  type ChannelReleaseHistoryItem,
 } from '../lib/appUpdater';
 import {
   applyDesktopLiveUpdate,
   canApplyDesktopLiveUpdate,
+  canRollbackDesktopLiveUpdate,
+  getDesktopRuntimeMeta,
   isDesktopApp,
   isNativeMobileApp,
   isStandalonePwa,
   notifyDesktop,
+  rollbackDesktopLiveUpdate,
+  type DesktopRuntimeMeta,
 } from '../lib/apiConfig';
 import {
   applyPwaInstantUpdate,
@@ -132,6 +151,9 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     async (info: AppUpdateInfo, isAuto = false) => {
       if (!info.liveBundleUrl || !canApplyDesktopLiveUpdate()) return false;
       setApplyingUpdate(true);
+      if (!isAuto) {
+        clearPausedAutoUpdate();
+      }
       onNotify?.(
         isAuto
           ? `تم اكتشاف إصدار بروفا جديد v${info.latestVersion} — جارٍ التحديث التلقائي الآن...`
@@ -140,7 +162,8 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
       const res = await applyDesktopLiveUpdate(
         info.liveBundleUrl,
         info.latestVersion,
-        info.latestVersionCode
+        info.latestVersionCode,
+        false
       );
       if (!res.ok) {
         setApplyingUpdate(false);
@@ -161,8 +184,16 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     const { update } = await checkForAppUpdate();
     if (!update || !update.hasUpdate) return;
 
-    // On Windows Beta ("بروفا") desktop app: auto-apply live bundle updates silently with a 1-per-session guard
-    if (isElectron && IS_BETA_CHANNEL && desktopLiveSupported && update.liveBundleUrl) {
+    // On Windows Beta ("بروفا") desktop app: auto-apply live bundle updates silently unless user rolled back from this version
+    const pausedCode = getPausedAutoUpdateCode();
+    const isBlockedByRollback = pausedCode > 0 && update.latestVersionCode <= pausedCode;
+    if (
+      isElectron &&
+      IS_BETA_CHANNEL &&
+      desktopLiveSupported &&
+      update.liveBundleUrl &&
+      !isBlockedByRollback
+    ) {
       let alreadyAttempted = '';
       try {
         alreadyAttempted = window.sessionStorage.getItem(BETA_AUTO_LIVE_KEY) || '';
@@ -374,6 +405,12 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
   const [foundUpdate, setFoundUpdate] = useState<AppUpdateInfo | null>(null);
   const [pwaSwReady, setPwaSwReady] = useState(false);
   const [needsClosedAppSetup, setNeedsClosedAppSetup] = useState(false);
+  const [desktopMeta, setDesktopMeta] = useState<DesktopRuntimeMeta | null>(null);
+  const [showRollback, setShowRollback] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [releaseHistory, setReleaseHistory] = useState<ChannelReleaseHistoryItem[]>([]);
+  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(null);
+  const [pausedAutoCode, setPausedAutoCode] = useState<number>(() => getPausedAutoUpdateCode());
   const [webNotifPermission, setWebNotifPermission] = useState<NotificationPermission | 'unsupported'>(
     () => {
       if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -385,6 +422,7 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
   const isPwa = isStandalonePwa();
   const webOrPwa = !isNative && !isElectron;
   const desktopLiveSupported = canApplyDesktopLiveUpdate();
+  const desktopRollbackSupported = canRollbackDesktopLiveUpdate();
 
   const refreshClosedAppStatus = useCallback(() => {
     if (!isNative) return;
@@ -406,6 +444,9 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
     const unsubscribeSw = initPwaUpdateChannel(() => {
       setPwaSwReady(true);
     });
+    if (isElectron && IS_BETA_CHANNEL) {
+      void getDesktopRuntimeMeta().then((meta) => setDesktopMeta(meta));
+    }
     refreshClosedAppStatus();
     if (!isNative) return unsubscribeSw;
     const onResume = () => refreshClosedAppStatus();
@@ -416,7 +457,7 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onResume);
     };
-  }, [isNative, refreshClosedAppStatus]);
+  }, [isNative, isElectron, refreshClosedAppStatus]);
 
   const handleEnableClosedApp = () => {
     const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
@@ -482,11 +523,14 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
   const handleApplyDesktopLive = async () => {
     if (!foundUpdate?.liveBundleUrl) return;
     setApplyingUpdate(true);
+    clearPausedAutoUpdate();
+    setPausedAutoCode(0);
     onNotify(`جارٍ تحميل وتطبيق التحديث المباشر v${foundUpdate.latestVersion} داخل البرنامج...`);
     const res = await applyDesktopLiveUpdate(
       foundUpdate.liveBundleUrl,
       foundUpdate.latestVersion,
-      foundUpdate.latestVersionCode
+      foundUpdate.latestVersionCode,
+      false
     );
     if (!res.ok) {
       setApplyingUpdate(false);
@@ -494,10 +538,76 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
     }
   };
 
+  const handleToggleRollbackPanel = async () => {
+    const nextOpen = !showRollback;
+    setShowRollback(nextOpen);
+    if (!nextOpen) return;
+
+    setLoadingHistory(true);
+    try {
+      if (isElectron) {
+        const meta = await getDesktopRuntimeMeta();
+        setDesktopMeta(meta);
+      }
+      const { releases, error } = await listChannelReleases(undefined, 'beta', 8);
+      if (error) {
+        onNotify(error);
+      } else {
+        setReleaseHistory(releases);
+      }
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleLocalRollback = async () => {
+    setRollingBackVersion('local');
+    const highestCode = Math.max(
+      CURRENT_APP_VERSION_CODE,
+      ...releaseHistory.map((r) => r.versionCode)
+    );
+    if (highestCode > 0) {
+      pauseAutoUpdateUpToCode(highestCode);
+      setPausedAutoCode(highestCode);
+    }
+    onNotify('جارٍ الرجوع الفوري (Rollback) إلى نسخة البروفا السابقة...');
+    const res = await rollbackDesktopLiveUpdate();
+    if (!res.ok) {
+      setRollingBackVersion(null);
+      onNotify(res.error || 'تعذر تنفيذ الرجوع الفوري.');
+    }
+  };
+
+  const handleRollbackToRelease = async (rel: ChannelReleaseHistoryItem) => {
+    if (!rel.liveBundleUrl || !desktopLiveSupported) return;
+    setRollingBackVersion(rel.version);
+    const highestCode = Math.max(
+      CURRENT_APP_VERSION_CODE,
+      ...releaseHistory.map((r) => r.versionCode)
+    );
+    if (highestCode > rel.versionCode) {
+      pauseAutoUpdateUpToCode(highestCode);
+      setPausedAutoCode(highestCode);
+    }
+    onNotify(`جارٍ استرجاع إصدار البروفا v${rel.version} وتثبيته مباشرةً داخل البرنامج...`);
+    const res = await applyDesktopLiveUpdate(rel.liveBundleUrl, rel.version, rel.versionCode, true);
+    if (!res.ok) {
+      setRollingBackVersion(null);
+      onNotify(res.error || 'تعذر استرجاع الإصدار المحدد.');
+    }
+  };
+
+  const handleResumeAutoUpdates = () => {
+    clearPausedAutoUpdate();
+    setPausedAutoCode(0);
+    onNotify('تم استئناف التحديثات التلقائية لنسخة البروفا.');
+  };
+
   const hasAvailableUpdate = Boolean(foundUpdate) || (webOrPwa && pwaSwReady);
   const canUseLiveDesktop = Boolean(
     isElectron && desktopLiveSupported && foundUpdate?.liveBundleUrl
   );
+  const rollbackCandidates = releaseHistory.filter((r) => r.version !== CURRENT_APP_VERSION);
 
   return (
     <div className="rounded-2xl bg-white/8 border border-white/14 p-2.5 mb-2.5 space-y-2">
@@ -627,6 +737,118 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
           )}
           <span>{checking ? 'جارٍ فحص التحديثات...' : 'فحص وجود تحديث جديد'}</span>
         </button>
+      )}
+
+      {/* Dedicated Beta ("بروفا") Rollback Controls */}
+      {IS_BETA_CHANNEL && (
+        <div className="pt-1 border-t border-white/10 space-y-1.5">
+          <button
+            type="button"
+            onClick={() => void handleToggleRollbackPanel()}
+            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#B45309]/28 hover:bg-[#B45309]/40 border border-[#FCD34D]/35 text-[#FEF3C7] text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span>{showRollback ? 'إخفاء قائمة الرول باك' : 'رول باك (رجوع لإصدار سابق)'}</span>
+          </button>
+
+          {pausedAutoCode > 0 && (
+            <div className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-[#78350F]/45 border border-[#FCD34D]/25 text-[10px] text-[#FEF3C7]">
+              <span className="truncate">التحديث التلقائي متوقف مؤقتاً</span>
+              <button
+                type="button"
+                onClick={handleResumeAutoUpdates}
+                className="font-extrabold underline underline-offset-2 shrink-0 cursor-pointer"
+              >
+                استئناف
+              </button>
+            </div>
+          )}
+
+          {showRollback && (
+            <div className="rounded-xl bg-[#042F24]/75 border border-white/14 p-2 space-y-2 text-[11px]">
+              {isElectron && desktopRollbackSupported && desktopMeta?.canLocalRollback && (
+                <button
+                  type="button"
+                  disabled={rollingBackVersion !== null}
+                  onClick={() => void handleLocalRollback()}
+                  className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#D97706] text-[#042F24] font-extrabold text-[11px] cursor-pointer disabled:opacity-60"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {rollingBackVersion === 'local'
+                      ? 'جارٍ الاسترجاع...'
+                      : `رجوع فوري للنسخة السابقة${desktopMeta.previousVersion ? ` (v${desktopMeta.previousVersion})` : ''}`}
+                  </span>
+                </button>
+              )}
+
+              {loadingHistory ? (
+                <div className="flex items-center justify-center gap-1.5 py-2 text-white/75 text-[10px]">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  <span>جارٍ جلب إصدارات البروفا السابقة...</span>
+                </div>
+              ) : rollbackCandidates.length === 0 ? (
+                <p className="text-[10px] text-white/70 text-center py-1">
+                  لا توجد إصدارات بروفا سابقة متاحة للرجوع إليها بعد.
+                </p>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+                  {rollbackCandidates.map((rel) => {
+                    const canDirectRestore = Boolean(
+                      isElectron && desktopLiveSupported && rel.liveBundleUrl
+                    );
+                    const downloadFallback = isElectron
+                      ? rel.exeDownloadUrl || rel.releasePageUrl
+                      : rel.apkDownloadUrl || rel.releasePageUrl;
+                    return (
+                      <div
+                        key={rel.tag}
+                        className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white/6 border border-white/10"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-tabular font-extrabold text-[#FEF3C7] text-[11px]">
+                            v{rel.version}
+                          </div>
+                          {rel.publishedAt && (
+                            <div className="text-[9px] text-white/55 font-tabular">
+                              {rel.publishedAt.slice(0, 10)}
+                            </div>
+                          )}
+                        </div>
+                        {canDirectRestore ? (
+                          <button
+                            type="button"
+                            disabled={rollingBackVersion !== null}
+                            onClick={() => void handleRollbackToRelease(rel)}
+                            className="px-2 py-1 rounded-lg bg-[#FEF3C7]/20 hover:bg-[#FEF3C7]/35 border border-[#FCD34D]/40 text-[#FEF3C7] text-[10px] font-extrabold cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            {rollingBackVersion === rel.version ? 'جارٍ...' : 'استرجاع'}
+                          </button>
+                        ) : downloadFallback ? (
+                          <a
+                            href={downloadFallback}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-white text-[10px] font-bold shrink-0"
+                          >
+                            {isNative ? 'تحميل APK' : 'تحميل'}
+                          </a>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {isNative && (
+                <p className="text-[9.5px] text-white/65 leading-relaxed px-0.5">
+                  للرجوع على الأندرويد بدون مسح البيانات: شغّل <b>Rollback Beta</b> من GitHub
+                  Actions ليصلك تلقائياً كتحديث جديد.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

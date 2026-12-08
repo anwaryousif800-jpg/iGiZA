@@ -112,31 +112,51 @@ function getLiveCurrentDir() {
   return path.join(getLiveWebRoot(), 'current');
 }
 
+function getLivePreviousDir() {
+  return path.join(getLiveWebRoot(), 'previous');
+}
+
 function getLiveMetaPath() {
   return path.join(getLiveWebRoot(), 'meta.json');
 }
 
-function readLiveUpdateMeta() {
+function getLivePreviousMetaPath() {
+  return path.join(getLiveWebRoot(), 'previous-meta.json');
+}
+
+function readMetaFileAt(metaPath, targetDir, ignoreVersionFloor = false) {
   try {
-    const metaPath = getLiveMetaPath();
     if (!fs.existsSync(metaPath)) return null;
     const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
     if (String(parsed.channel || '').toLowerCase() !== CHANNEL_CONFIG.channel) return null;
     const versionCode = Number(parsed.versionCode) || 0;
     const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
-    if (!version || versionCode <= CHANNEL_CONFIG.versionCode) return null;
-    const currentIndex = path.join(getLiveCurrentDir(), 'index.html');
-    if (!fs.existsSync(currentIndex)) return null;
+    const allowDowngrade = Boolean(parsed.allowDowngrade);
+    if (!version || versionCode <= 0) return null;
+    if (!ignoreVersionFloor && !allowDowngrade && versionCode <= CHANNEL_CONFIG.versionCode) {
+      return null;
+    }
+    const targetIndex = path.join(targetDir, 'index.html');
+    if (!fs.existsSync(targetIndex)) return null;
     return {
       channel: CHANNEL_CONFIG.channel,
       version,
       versionCode,
+      allowDowngrade,
       appliedAt: typeof parsed.appliedAt === 'string' ? parsed.appliedAt : '',
     };
   } catch {
     return null;
   }
+}
+
+function readLiveUpdateMeta() {
+  return readMetaFileAt(getLiveMetaPath(), getLiveCurrentDir(), false);
+}
+
+function readPreviousLiveMeta() {
+  return readMetaFileAt(getLivePreviousMetaPath(), getLivePreviousDir(), true);
 }
 
 function resolveActiveDistDir() {
@@ -149,6 +169,7 @@ function resolveActiveDistDir() {
 
 function getDesktopRuntimeMeta() {
   const liveMeta = readLiveUpdateMeta();
+  const previousMeta = readPreviousLiveMeta();
   return {
     channel: CHANNEL_CONFIG.channel,
     isBeta: IS_BETA,
@@ -157,6 +178,13 @@ function getDesktopRuntimeMeta() {
     activeVersion: liveMeta ? liveMeta.version : CHANNEL_CONFIG.version,
     activeVersionCode: liveMeta ? liveMeta.versionCode : CHANNEL_CONFIG.versionCode,
     isLiveUpdated: Boolean(liveMeta),
+    isRolledBack: Boolean(liveMeta && liveMeta.allowDowngrade),
+    canLocalRollback: Boolean(previousMeta || liveMeta),
+    previousVersion: previousMeta
+      ? previousMeta.version
+      : liveMeta
+        ? CHANNEL_CONFIG.version
+        : null,
   };
 }
 
@@ -374,9 +402,9 @@ function extractZipSafely(zipBuffer, destDir) {
   return extractedFiles;
 }
 
-async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
+async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode, allowDowngrade = false) {
   if (isApplyingLiveUpdate) {
-    return { ok: false, error: 'جارٍ تطبيق تحديث آخر بالفعل.' };
+    return { ok: false, error: 'جارٍ تطبيق تحديث أو استرجاع آخر بالفعل.' };
   }
   const cleanVersion = typeof version === 'string' ? version.trim().replace(/^(?:beta-)?v?/i, '') : '';
   const cleanCode = Number.isFinite(Number(versionCode)) ? Math.floor(Number(versionCode)) : 0;
@@ -392,7 +420,8 @@ async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
   const liveRoot = getLiveWebRoot();
   const stagingDir = path.join(liveRoot, 'staging');
   const currentDir = getLiveCurrentDir();
-  const backupDir = path.join(liveRoot, 'backup');
+  const previousDir = getLivePreviousDir();
+  const tempSwapDir = path.join(liveRoot, 'swap-backup');
 
   try {
     const zipBuffer = await downloadBufferFromGithub(bundleUrl);
@@ -412,9 +441,10 @@ async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
       }
     }
 
-    fs.rmSync(backupDir, { recursive: true, force: true });
+    const existingCurrentMeta = readLiveUpdateMeta();
+    fs.rmSync(tempSwapDir, { recursive: true, force: true });
     if (fs.existsSync(currentDir)) {
-      fs.renameSync(currentDir, backupDir);
+      fs.renameSync(currentDir, tempSwapDir);
     }
 
     try {
@@ -429,15 +459,28 @@ async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
         channel: CHANNEL_CONFIG.channel,
         version: cleanVersion,
         versionCode: cleanCode,
+        allowDowngrade: Boolean(allowDowngrade),
         appliedAt: new Date().toISOString(),
       };
       fs.writeFileSync(getLiveMetaPath(), JSON.stringify(meta, null, 2), 'utf8');
-      fs.rmSync(backupDir, { recursive: true, force: true });
+
+      // Keep the previous working live bundle intact for instant 1-click Rollback
+      if (fs.existsSync(tempSwapDir) && existingCurrentMeta) {
+        fs.rmSync(previousDir, { recursive: true, force: true });
+        fs.renameSync(tempSwapDir, previousDir);
+        fs.writeFileSync(
+          getLivePreviousMetaPath(),
+          JSON.stringify({ ...existingCurrentMeta, allowDowngrade: true }, null, 2),
+          'utf8'
+        );
+      } else {
+        fs.rmSync(tempSwapDir, { recursive: true, force: true });
+      }
     } catch (swapErr) {
       // Restore previous working live bundle if swap fails
-      if (!fs.existsSync(currentDir) && fs.existsSync(backupDir)) {
+      if (!fs.existsSync(currentDir) && fs.existsSync(tempSwapDir)) {
         try {
-          fs.renameSync(backupDir, currentDir);
+          fs.renameSync(tempSwapDir, currentDir);
         } catch {
           // ignore restore error
         }
@@ -447,11 +490,12 @@ async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
 
     showDesktopNotification(
       APP_TITLE,
-      `تم تحديث التطبيق تلقائياً إلى الإصدار v${cleanVersion} بنجاح!`
+      allowDowngrade
+        ? `تم الرجوع (Rollback) بنجاح إلى الإصدار v${cleanVersion}!`
+        : `تم تحديث التطبيق تلقائياً إلى الإصدار v${cleanVersion} بنجاح!`
     );
 
     if (mainWindow && !mainWindow.isDestroyed() && serverOrigin) {
-      // Reload clean root URL so the newly extracted bundle takes effect immediately
       setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.loadURL(serverOrigin).catch(() => {});
@@ -465,6 +509,80 @@ async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'تعذر تطبيق التحديث التلقائي.',
+    };
+  } finally {
+    isApplyingLiveUpdate = false;
+  }
+}
+
+async function rollbackLiveWebBundle() {
+  if (isApplyingLiveUpdate) {
+    return { ok: false, error: 'جارٍ تنفيذ عملية تحديث حالياً، انتظر لحظة.' };
+  }
+
+  const currentDir = getLiveCurrentDir();
+  const previousDir = getLivePreviousDir();
+  const previousMeta = readPreviousLiveMeta();
+  const liveMeta = readLiveUpdateMeta();
+
+  if (!previousMeta && !liveMeta) {
+    return {
+      ok: false,
+      error: 'أنت بالفعل على النسخة الأساسية المثبّتة ولا توجد نسخة سابقة محفوظة محلياً.',
+    };
+  }
+
+  isApplyingLiveUpdate = true;
+  try {
+    let restoredVersion = CHANNEL_CONFIG.version;
+    let restoredVersionCode = CHANNEL_CONFIG.versionCode;
+    let mode = 'bundled';
+
+    if (previousMeta && fs.existsSync(previousDir)) {
+      fs.rmSync(currentDir, { recursive: true, force: true });
+      fs.renameSync(previousDir, currentDir);
+      const nextMeta = {
+        channel: CHANNEL_CONFIG.channel,
+        version: previousMeta.version,
+        versionCode: previousMeta.versionCode,
+        allowDowngrade: true,
+        appliedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(getLiveMetaPath(), JSON.stringify(nextMeta, null, 2), 'utf8');
+      fs.rmSync(getLivePreviousMetaPath(), { force: true });
+      restoredVersion = previousMeta.version;
+      restoredVersionCode = previousMeta.versionCode;
+      mode = 'previous';
+    } else {
+      fs.rmSync(currentDir, { recursive: true, force: true });
+      fs.rmSync(getLiveMetaPath(), { force: true });
+      fs.rmSync(previousDir, { recursive: true, force: true });
+      fs.rmSync(getLivePreviousMetaPath(), { force: true });
+    }
+
+    showDesktopNotification(
+      APP_TITLE,
+      `تم الرجوع الفوري (Rollback) إلى الإصدار v${restoredVersion} بنجاح!`
+    );
+
+    if (mainWindow && !mainWindow.isDestroyed() && serverOrigin) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadURL(serverOrigin).catch(() => {});
+        }
+      }, 250);
+    }
+
+    return {
+      ok: true,
+      version: restoredVersion,
+      versionCode: restoredVersionCode,
+      mode,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'تعذر تنفيذ الرجوع الفوري.',
     };
   } finally {
     isApplyingLiveUpdate = false;
@@ -860,8 +978,15 @@ ipcMain.handle('giza:apply-live-update', async (_event, payload) => {
   if (!payload || typeof payload !== 'object') {
     return { ok: false, error: 'بيانات التحديث غير صالحة.' };
   }
-  return applyLiveWebBundleUpdate(payload.bundleUrl, payload.version, payload.versionCode);
+  return applyLiveWebBundleUpdate(
+    payload.bundleUrl,
+    payload.version,
+    payload.versionCode,
+    Boolean(payload.allowDowngrade)
+  );
 });
+
+ipcMain.handle('giza:rollback-live-update', async () => rollbackLiveWebBundle());
 
 app.on('second-instance', () => {
   showMainWindow();

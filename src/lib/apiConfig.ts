@@ -17,12 +17,16 @@ export interface DesktopRuntimeMeta {
   activeVersion: string;
   activeVersionCode: number;
   isLiveUpdated: boolean;
+  isRolledBack?: boolean;
+  canLocalRollback?: boolean;
+  previousVersion?: string | null;
 }
 
 export interface DesktopLiveUpdateResult {
   ok: boolean;
   version?: string;
   versionCode?: number;
+  mode?: 'previous' | 'bundled';
   error?: string;
 }
 
@@ -35,8 +39,10 @@ interface GizaDesktopBridge {
   applyLiveUpdate?: (
     bundleUrl: string,
     version: string,
-    versionCode: number
+    versionCode: number,
+    allowDowngrade?: boolean
   ) => Promise<DesktopLiveUpdateResult>;
+  rollbackLiveUpdate?: () => Promise<DesktopLiveUpdateResult>;
 }
 
 export function isDesktopApp(): boolean {
@@ -57,21 +63,56 @@ export function canApplyDesktopLiveUpdate(): boolean {
   }
 }
 
+export function canRollbackDesktopLiveUpdate(): boolean {
+  try {
+    const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
+    return Boolean(bridge && bridge.isDesktop && typeof bridge.rollbackLiveUpdate === 'function');
+  } catch {
+    return false;
+  }
+}
+
+export async function getDesktopRuntimeMeta(): Promise<DesktopRuntimeMeta | null> {
+  try {
+    const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
+    if (!bridge || typeof bridge.getDesktopMeta !== 'function') return null;
+    return await bridge.getDesktopMeta();
+  } catch {
+    return null;
+  }
+}
+
 export async function applyDesktopLiveUpdate(
   bundleUrl: string,
   version: string,
-  versionCode: number
+  versionCode: number,
+  allowDowngrade = false
 ): Promise<DesktopLiveUpdateResult> {
   try {
     const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
     if (!bridge || typeof bridge.applyLiveUpdate !== 'function') {
       return { ok: false, error: 'التحديث التلقائي المباشر غير مدعوم في هذا الإصدار القديم.' };
     }
-    return await bridge.applyLiveUpdate(bundleUrl, version, versionCode);
+    return await bridge.applyLiveUpdate(bundleUrl, version, versionCode, allowDowngrade);
   } catch (err) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'تعذر تطبيق التحديث التلقائي.',
+    };
+  }
+}
+
+export async function rollbackDesktopLiveUpdate(): Promise<DesktopLiveUpdateResult> {
+  try {
+    const bridge = (window as unknown as { GizaDesktop?: GizaDesktopBridge }).GizaDesktop;
+    if (!bridge || typeof bridge.rollbackLiveUpdate !== 'function') {
+      return { ok: false, error: 'الرجوع الفوري غير مدعوم في هذا الإصدار المثبّت.' };
+    }
+    return await bridge.rollbackLiveUpdate();
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'تعذر تنفيذ الرجوع الفوري.',
     };
   }
 }
