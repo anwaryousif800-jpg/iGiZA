@@ -19,6 +19,8 @@
   },
   "win": {
     "icon": "electron/icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "verifyUpdateCodeSignature": false,
     "target": [
       {
         "target": "nsis",

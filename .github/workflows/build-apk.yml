@@ -246,8 +246,17 @@ jobs:
         shell: pwsh
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
+            Write-Host "Building unsigned Windows EXE (add WIN_CSC_LINK & WIN_CSC_KEY_PASSWORD secrets to sign for Smart App Control)."
+          } else {
+            $env:CSC_LINK = $env:WIN_CSC_LINK
+            $env:CSC_KEY_PASSWORD = $env:WIN_CSC_KEY_PASSWORD
+            Write-Host "Signing Windows EXE with configured Authenticode certificate."
+          }
           npm version "$env:VERSION_NAME" --no-git-tag-version --allow-same-version
           npx electron-builder --win --x64 --config electron-builder.json --publish never
           Get-ChildItem -Path release-win -Filter "*.exe" | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
