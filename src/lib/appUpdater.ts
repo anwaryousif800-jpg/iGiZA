@@ -1,46 +1,66 @@
 import { isDesktopApp } from './apiConfig';
 
+export type AppReleaseChannel = 'beta' | 'production';
+
 export interface AppUpdateInfo {
+  channel: AppReleaseChannel;
   currentVersion: string;
   currentVersionCode: number;
   latestVersion: string;
   latestVersionCode: number;
   releaseNotes: string;
   downloadUrl: string;
+  liveBundleUrl: string;
   releasePageUrl: string;
   publishedAt: string;
   hasUpdate: boolean;
 }
 
+export const CURRENT_APP_CHANNEL: AppReleaseChannel =
+  (import.meta.env?.VITE_APP_CHANNEL ?? '').trim().toLowerCase() === 'beta'
+    ? 'beta'
+    : 'production';
+
+export const IS_BETA_CHANNEL = CURRENT_APP_CHANNEL === 'beta';
+
 export const CURRENT_APP_VERSION =
-  (import.meta.env.VITE_APP_VERSION ?? '').trim() || '1.0.0';
+  (import.meta.env?.VITE_APP_VERSION ?? '').trim() || '1.0.0';
 
 export const CURRENT_APP_VERSION_CODE = (() => {
-  const parsed = Number(import.meta.env.VITE_APP_VERSION_CODE ?? '0');
+  const parsed = Number(import.meta.env?.VITE_APP_VERSION_CODE ?? '0');
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
 })();
 
 export const DEFAULT_GITHUB_REPO =
-  (import.meta.env.VITE_GITHUB_REPO ?? '').trim() || 'anwaryousif800-jpg/IGIZA';
+  (import.meta.env?.VITE_GITHUB_REPO ?? '').trim() || 'anwaryousif800-jpg/IGIZA';
 
-const DISMISSED_VERSION_KEY = 'giza_quality_dismissed_update_v1';
+const DISMISSED_VERSION_KEY = `giza_quality_dismissed_update_${CURRENT_APP_CHANNEL}_v1`;
 
-function parseVersionCodeFromTag(tag: string): number {
-  // Expected formats: v1.0.12 or 1.0.12 -> extracts trailing build number (12)
-  const parts = tag.replace(/^v/i, '').split('.').map((p) => Number(p));
+export function normalizeVersionFromTag(tag: string): string {
+  return tag.trim().replace(/^(?:beta-)?v?/i, '');
+}
+
+export function parseVersionCodeFromTag(tag: string): number {
+  // Expected formats: v1.0.12, beta-v1.0.12, or 1.0.12 -> extracts trailing build number (12)
+  const clean = normalizeVersionFromTag(tag);
+  const parts = clean.split('.').map((p) => Number(p));
   if (parts.length >= 3 && Number.isFinite(parts[2])) {
     return Math.floor(parts[2]);
   }
-  const numMatch = tag.match(/(\d+)/g);
+  const numMatch = clean.match(/(\d+)/g);
   if (numMatch && numMatch.length > 0) {
     return Number(numMatch[numMatch.length - 1]) || 0;
   }
   return 0;
 }
 
-function compareSemver(a: string, b: string): number {
-  const pa = a.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
-  const pb = b.replace(/^v/i, '').split('.').map((n) => Number(n) || 0);
+export function compareSemver(a: string, b: string): number {
+  const pa = normalizeVersionFromTag(a)
+    .split('.')
+    .map((n) => Number(n) || 0);
+  const pb = normalizeVersionFromTag(b)
+    .split('.')
+    .map((n) => Number(n) || 0);
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {
     const va = pa[i] ?? 0;
@@ -66,76 +86,145 @@ export function dismissUpdateVersion(version: string): void {
   }
 }
 
+type GhReleaseAsset = {
+  name?: string;
+  browser_download_url?: string;
+};
+
+type GhRelease = {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  html_url?: string;
+  published_at?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: GhReleaseAsset[];
+};
+
+function isBetaReleaseRecord(release: GhRelease): boolean {
+  const tag = (release.tag_name || release.name || '').trim().toLowerCase();
+  return Boolean(release.prerelease) || tag.startsWith('beta-');
+}
+
 export async function checkForAppUpdate(
-  repo = DEFAULT_GITHUB_REPO
+  repo = DEFAULT_GITHUB_REPO,
+  channel: AppReleaseChannel = CURRENT_APP_CHANNEL
 ): Promise<{ update: AppUpdateInfo | null; error?: string }> {
   if (!repo) {
     return { update: null };
   }
 
+  const targetBeta = channel === 'beta';
+
   try {
-    let res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store',
-    });
-
-    type GhRelease = {
-      tag_name?: string;
-      name?: string;
-      body?: string;
-      html_url?: string;
-      published_at?: string;
-      draft?: boolean;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
-
     let release: GhRelease | null = null;
 
-    if (res.ok) {
-      release = (await res.json()) as GhRelease;
-    } else if (res.status === 404) {
-      // Fallback: check /releases list in case no release was marked "latest"
-      const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=5`, {
+    if (targetBeta) {
+      const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store',
       });
       if (listRes.ok) {
         const list = (await listRes.json()) as GhRelease[];
-        release = list.find((r) => !r.draft) ?? null;
+        release = list.find((r) => !r.draft && isBetaReleaseRecord(r)) ?? null;
       } else if (listRes.status === 404) {
         return {
           update: null,
           error:
-            'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
+            'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع التطبيق قراءة تحديثات البروفا تلقائياً.',
+        };
+      } else {
+        return {
+          update: null,
+          error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
         };
       }
     } else {
-      return {
-        update: null,
-        error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
-      };
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+      });
+
+      if (res.ok) {
+        const candidate = (await res.json()) as GhRelease;
+        if (!candidate.draft && !isBetaReleaseRecord(candidate)) {
+          release = candidate;
+        }
+      } else if (res.status !== 404) {
+        return {
+          update: null,
+          error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
+        };
+      }
+
+      if (!release) {
+        const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
+          headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        });
+        if (listRes.ok) {
+          const list = (await listRes.json()) as GhRelease[];
+          release = list.find((r) => !r.draft && !isBetaReleaseRecord(r)) ?? null;
+        } else if (listRes.status === 404) {
+          return {
+            update: null,
+            error:
+              'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
+          };
+        }
+      }
     }
 
     if (!release) {
       return {
         update: null,
-        error: 'لم يتم نشر أي إصدار APK في قسم Releases على GitHub بعد.',
+        error: targetBeta
+          ? 'لم يتم نشر أي إصدار بروفا (Beta) في قسم Releases على GitHub بعد.'
+          : 'لم يتم نشر أي إصدار رسمي في قسم Releases على GitHub بعد.',
       };
     }
 
     const tag = (release.tag_name || release.name || '').trim();
     if (!tag) return { update: null };
 
-    const latestVersion = tag.replace(/^v/i, '');
+    const latestVersion = normalizeVersionFromTag(tag);
     const latestVersionCode = parseVersionCodeFromTag(tag);
     const assets = release.assets ?? [];
     const desktopMode = isDesktopApp();
+
     const targetAsset = desktopMode
       ? assets.find((a) => {
           const name = (a.name || '').toLowerCase();
-          return name.endsWith('.exe') && name.includes('setup');
-        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'))
-      : assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+          return (
+            name.endsWith('.exe') &&
+            name.includes('setup') &&
+            (targetBeta ? name.includes('beta') : !name.includes('beta'))
+          );
+        }) ||
+        assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'))
+      : assets.find((a) => {
+          const name = (a.name || '').toLowerCase();
+          return (
+            name.endsWith('.apk') &&
+            (targetBeta ? name.includes('beta') : !name.includes('beta'))
+          );
+        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+
+    const liveBundleAsset = desktopMode
+      ? assets.find((a) => {
+          const name = (a.name || '').toLowerCase();
+          return (
+            name.endsWith('.zip') &&
+            name.includes('web-bundle') &&
+            (targetBeta ? name.includes('beta') : !name.includes('beta'))
+          );
+        }) ||
+        assets.find((a) => {
+          const name = (a.name || '').toLowerCase();
+          return name.endsWith('.zip') && name.includes('web-bundle');
+        })
+      : undefined;
 
     const isTrustedGithubReleaseUrl = (rawUrl: string): boolean => {
       if (!rawUrl) return false;
@@ -152,23 +241,27 @@ export async function checkForAppUpdate(
     };
 
     const rawDownloadUrl = targetAsset?.browser_download_url || release.html_url || '';
+    const rawLiveBundleUrl = liveBundleAsset?.browser_download_url || '';
     const rawReleasePageUrl = release.html_url || '';
     const downloadUrl = isTrustedGithubReleaseUrl(rawDownloadUrl) ? rawDownloadUrl : '';
+    const liveBundleUrl = isTrustedGithubReleaseUrl(rawLiveBundleUrl) ? rawLiveBundleUrl : '';
     const releasePageUrl = isTrustedGithubReleaseUrl(rawReleasePageUrl) ? rawReleasePageUrl : '';
 
     const hasNewerCode =
       CURRENT_APP_VERSION_CODE > 0 && latestVersionCode > CURRENT_APP_VERSION_CODE;
     const hasNewerSemver = compareSemver(latestVersion, CURRENT_APP_VERSION) > 0;
-    const hasUpdate = Boolean(downloadUrl) && (hasNewerCode || hasNewerSemver);
+    const hasUpdate = Boolean(downloadUrl || liveBundleUrl) && (hasNewerCode || hasNewerSemver);
 
     return {
       update: {
+        channel,
         currentVersion: CURRENT_APP_VERSION,
         currentVersionCode: CURRENT_APP_VERSION_CODE,
         latestVersion,
         latestVersionCode,
         releaseNotes: (release.body || '').trim(),
         downloadUrl,
+        liveBundleUrl,
         releasePageUrl,
         publishedAt: release.published_at || '',
         hasUpdate,

@@ -10,7 +10,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-const TOPIC = 'giza_quality_updates';
+const APP_CHANNEL =
+  (process.env.APP_CHANNEL || 'production').trim().toLowerCase() === 'beta' ? 'beta' : 'production';
+const IS_BETA = APP_CHANNEL === 'beta';
+const TOPIC = IS_BETA ? 'giza_quality_beta_updates' : 'giza_quality_updates';
 const CHANNEL_ID = 'giza_quality_updates_high_v2';
 
 function base64UrlEncode(input) {
@@ -72,8 +75,11 @@ async function main() {
   const versionName = (process.env.VERSION_NAME || '1.0.0').trim();
   const versionCode = (process.env.VERSION_CODE || '1').trim();
   const githubRepo = (process.env.GITHUB_REPOSITORY || 'anwaryousif800-jpg/IGIZA').trim();
-  const tagName = `v${versionName}`;
-  const downloadUrl = `https://github.com/${githubRepo}/releases/download/${tagName}/giza-quality-${tagName}.apk`;
+  const tagName = IS_BETA ? `beta-v${versionName}` : `v${versionName}`;
+  const apkFileName = IS_BETA
+    ? `giza-quality-beta-v${versionName}.apk`
+    : `giza-quality-v${versionName}.apk`;
+  const downloadUrl = `https://github.com/${githubRepo}/releases/download/${tagName}/${apkFileName}`;
 
   if (!rawSecret) {
     console.log(
@@ -81,7 +87,7 @@ async function main() {
     );
     appendSummary(
       [
-        '### Instant Closed-App Push Notifications (FCM)',
+        `### Instant Closed-App Push Notifications (FCM - ${APP_CHANNEL})`,
         '- Status: **Waiting for GitHub Secret `FIREBASE_SERVICE_ACCOUNT_JSON`**',
         '- Once you add `FIREBASE_SERVICE_ACCOUNT_JSON` in **GitHub Repo -> Settings -> Secrets and variables -> Actions**, every APK release will send an instant 1-2s push notification to all Android phones even when the app is completely closed.',
       ].join('\n')
@@ -112,11 +118,16 @@ async function main() {
     message: {
       topic: TOPIC,
       notification: {
-        title: `تحديث جديد متاح لتطبيق وحدة الجودة (v${versionName})`,
-        body: 'اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.',
+        title: IS_BETA
+          ? `تحديث بروفا جديد لتطبيق وحدة الجودة (v${versionName})`
+          : `تحديث جديد متاح لتطبيق وحدة الجودة (v${versionName})`,
+        body: IS_BETA
+          ? 'اضغط هنا لتحميل تحديث نسخة البروفا (التجريبية) وتجربته قبل الرفع للنسخة الأصلية.'
+          : 'اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.',
       },
       data: {
         type: 'app_update',
+        channel: APP_CHANNEL,
         version: versionName,
         version_code: String(versionCode),
         tag: tagName,
@@ -155,8 +166,8 @@ async function main() {
   console.log(`Instant FCM push sent to topic "${TOPIC}" (${body.name || 'ok'}) for ${tagName}.`);
   appendSummary(
     [
-      '### Instant Closed-App Push Notifications (FCM)',
-      `- Status: **Sent instantly to all Android devices (topic \`${TOPIC}\`)**`,
+      `### Instant Closed-App Push Notifications (FCM - ${APP_CHANNEL})`,
+      `- Status: **Sent instantly to Android devices (topic \`${TOPIC}\`)**`,
       `- Release: \`${tagName}\``,
       `- Message ID: \`${body.name || 'delivered'}\``,
     ].join('\n')

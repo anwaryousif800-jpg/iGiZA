@@ -17,12 +17,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+const APP_CHANNEL =
+  (process.env.APP_CHANNEL || process.env.VITE_APP_CHANNEL || 'production').trim().toLowerCase() === 'beta'
+    ? 'beta'
+    : 'production';
+const IS_BETA = APP_CHANNEL === 'beta';
 const PACKAGE_NAME = 'edu.giza.quality.assistant';
+const APPLICATION_ID = IS_BETA ? 'edu.giza.quality.assistant.beta' : PACKAGE_NAME;
+const APP_DISPLAY_NAME = IS_BETA ? 'وحدة الجودة (بروفا)' : 'وحدة الجودة';
 const PACKAGE_DIR = path.join('android', 'app', 'src', 'main', 'java', ...PACKAGE_NAME.split('.'));
 const GITHUB_REPO = (process.env.VITE_GITHUB_REPO || 'anwaryousif800-jpg/IGIZA').trim();
 const VERSION_CODE = process.env.VERSION_CODE || '1';
 const VERSION_NAME = process.env.VERSION_NAME || '1.0.1';
-const FCM_TOPIC = 'giza_quality_updates';
+const FCM_TOPIC = IS_BETA ? 'giza_quality_beta_updates' : 'giza_quality_updates';
 
 function readFirebaseConfig() {
   try {
@@ -132,6 +139,7 @@ function updateGradleFiles() {
   const gradlePath = path.join('android', 'app', 'build.gradle');
   if (fs.existsSync(gradlePath)) {
     let gradle = fs.readFileSync(gradlePath, 'utf8');
+    gradle = gradle.replace(/applicationId\s+"[^"]*"/, `applicationId "${APPLICATION_ID}"`);
     gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${VERSION_CODE}`);
     gradle = gradle.replace(/versionName\s+"[^"]*"/, `versionName "${VERSION_NAME}"`);
 
@@ -160,7 +168,33 @@ function updateGradleFiles() {
     }
 
     fs.writeFileSync(gradlePath, gradle, 'utf8');
-    console.log(`Updated android/app/build.gradle (v${VERSION_NAME}, code ${VERSION_CODE}, FCM + Auth + WorkManager).`);
+    console.log(
+      `Updated android/app/build.gradle (${APPLICATION_ID}, channel=${APP_CHANNEL}, v${VERSION_NAME}, code ${VERSION_CODE}).`
+    );
+  }
+
+  // Ensure google-services.json includes an entry for the Beta applicationId so Gradle compiles cleanly
+  const googleServicesPath = path.join('android', 'app', 'google-services.json');
+  if (IS_BETA && fs.existsSync(googleServicesPath)) {
+    try {
+      const gs = JSON.parse(fs.readFileSync(googleServicesPath, 'utf8'));
+      if (Array.isArray(gs.client) && gs.client.length > 0) {
+        const hasBetaClient = gs.client.some(
+          (entry) => entry?.client_info?.android_client_info?.package_name === APPLICATION_ID
+        );
+        if (!hasBetaClient) {
+          const cloned = JSON.parse(JSON.stringify(gs.client[0]));
+          if (!cloned.client_info) cloned.client_info = {};
+          if (!cloned.client_info.android_client_info) cloned.client_info.android_client_info = {};
+          cloned.client_info.android_client_info.package_name = APPLICATION_ID;
+          gs.client.push(cloned);
+          fs.writeFileSync(googleServicesPath, JSON.stringify(gs, null, 2), 'utf8');
+          console.log(`Registered Beta package "${APPLICATION_ID}" inside android/app/google-services.json.`);
+        }
+      }
+    } catch (err) {
+      console.warn('Could not patch google-services.json for Beta package:', err instanceof Error ? err.message : err);
+    }
   }
 
   // Ensure root android/build.gradle includes google-services classpath
@@ -213,20 +247,45 @@ function updateStringsAndColorsXml() {
   const stringsPath = path.join(valuesDir, 'strings.xml');
   if (!fs.existsSync(stringsPath)) return;
 
+  let xml = fs.readFileSync(stringsPath, 'utf8');
+  let modified = false;
+
+  if (IS_BETA) {
+    xml = xml.replace(
+      /<string name="app_name">[^<]*<\/string>/,
+      `<string name="app_name">${APP_DISPLAY_NAME}</string>`
+    );
+    xml = xml.replace(
+      /<string name="title_activity_main">[^<]*<\/string>/,
+      `<string name="title_activity_main">${APP_DISPLAY_NAME}</string>`
+    );
+    xml = xml.replace(
+      /<string name="package_name">[^<]*<\/string>/,
+      `<string name="package_name">${APPLICATION_ID}</string>`
+    );
+    xml = xml.replace(
+      /<string name="custom_url_scheme">[^<]*<\/string>/,
+      `<string name="custom_url_scheme">${APPLICATION_ID}</string>`
+    );
+    modified = true;
+    console.log(`Configured Android Beta app name "${APP_DISPLAY_NAME}" (${APPLICATION_ID}) in strings.xml.`);
+  }
+
   const webClientId =
     typeof FIREBASE_CONFIG.oAuthClientId === 'string' ? FIREBASE_CONFIG.oAuthClientId.trim() : '';
   const hasGoogleServicesJson = fs.existsSync(path.join('android', 'app', 'google-services.json'));
 
-  if (!hasGoogleServicesJson && webClientId) {
-    let xml = fs.readFileSync(stringsPath, 'utf8');
-    if (!xml.includes('default_web_client_id')) {
-      xml = xml.replace(
-        '</resources>',
-        `    <string name="default_web_client_id" translatable="false">${webClientId}</string>\n</resources>`
-      );
-      fs.writeFileSync(stringsPath, xml, 'utf8');
-      console.log('Injected fallback default_web_client_id into strings.xml.');
-    }
+  if (!hasGoogleServicesJson && webClientId && !xml.includes('default_web_client_id')) {
+    xml = xml.replace(
+      '</resources>',
+      `    <string name="default_web_client_id" translatable="false">${webClientId}</string>\n</resources>`
+    );
+    modified = true;
+    console.log('Injected fallback default_web_client_id into strings.xml.');
+  }
+
+  if (modified) {
+    fs.writeFileSync(stringsPath, xml, 'utf8');
   }
 }
 
@@ -367,7 +426,7 @@ public class GizaPushListenerService extends Service {
 
             Notification notification = new NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("وحدة ضمان الجودة")
+                .setContentTitle("${APP_DISPLAY_NAME}")
                 .setContentText("استقبال الإشعارات الفورية مفعّل")
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -629,6 +688,7 @@ public class UpdateCheckWorker extends Worker {
     private static final String KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids_v1";
     private static final String KEY_CACHED_ID_TOKEN = "cached_firebase_id_token_v1";
     private static final String GITHUB_REPO = "${GITHUB_REPO}";
+    private static final boolean IS_BETA_CHANNEL = ${IS_BETA ? 'true' : 'false'};
     private static final String FIREBASE_PROJECT_ID = "${FIREBASE_PROJECT_ID}";
     private static final String FIRESTORE_DATABASE_ID = "${FIRESTORE_DATABASE_ID}";
     private static final int NOTIFICATION_ID = 202601;
@@ -739,7 +799,7 @@ public class UpdateCheckWorker extends Worker {
         String tag = release.optString("tag_name", release.optString("name", "")).trim();
         if (tag.isEmpty()) return;
 
-        String latestVersion = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+        String latestVersion = tag.replaceFirst("(?i)^(?:beta-)?v?", "");
         long latestCode = parseBuildCodeFromTag(latestVersion);
 
         PackageInfo pkgInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -759,8 +819,12 @@ public class UpdateCheckWorker extends Worker {
         String lastNotified = prefs.getString(KEY_LAST_NOTIFIED_TAG, "");
         if (tag.equals(lastNotified)) return;
 
-        String title = "تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")";
-        String body = "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
+        String title = IS_BETA_CHANNEL
+            ? ("تحديث بروفا جديد لتطبيق وحدة الجودة (v" + latestVersion + ")")
+            : ("تحديث جديد متاح لتطبيق وحدة الجودة (v" + latestVersion + ")");
+        String body = IS_BETA_CHANNEL
+            ? "اضغط هنا لتحميل تحديث نسخة البروفا (التجريبية) وتثبيته مباشرةً فوق نسخة البروفا."
+            : "اضغط هنا لتحميل الإصدار المحدث وتثبيته مباشرةً فوق التطبيق بدون حذف بياناتك.";
         postCustomUpdateNotification(context, title, body, downloadUrl);
         markTagNotified(context, tag);
     }
@@ -882,17 +946,39 @@ public class UpdateCheckWorker extends Worker {
         return obj != null ? obj.optString("timestampValue", "").trim() : "";
     }
 
+    private static boolean isBetaRelease(JSONObject release) {
+        String tag = release.optString("tag_name", release.optString("name", "")).trim().toLowerCase();
+        return release.optBoolean("prerelease", false) || tag.startsWith("beta-");
+    }
+
     private static JSONObject fetchLatestRelease() throws Exception {
+        if (IS_BETA_CHANNEL) {
+            String listJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=15");
+            if (listJson != null) {
+                JSONArray arr = new JSONArray(listJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.getJSONObject(i);
+                    if (!item.optBoolean("draft", false) && isBetaRelease(item)) {
+                        return item;
+                    }
+                }
+            }
+            return null;
+        }
+
         String latestJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest");
         if (latestJson != null) {
-            return new JSONObject(latestJson);
+            JSONObject latestObj = new JSONObject(latestJson);
+            if (!latestObj.optBoolean("draft", false) && !isBetaRelease(latestObj)) {
+                return latestObj;
+            }
         }
-        String listJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=3");
+        String listJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=15");
         if (listJson != null) {
             JSONArray arr = new JSONArray(listJson);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject item = arr.getJSONObject(i);
-                if (!item.optBoolean("draft", false)) {
+                if (!item.optBoolean("draft", false) && !isBetaRelease(item)) {
                     return item;
                 }
             }
@@ -964,6 +1050,7 @@ public class UpdateCheckWorker extends Worker {
 
     private static String extractApkDownloadUrl(JSONObject release) {
         JSONArray assets = release.optJSONArray("assets");
+        String fallbackApk = "";
         if (assets != null) {
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject asset = assets.optJSONObject(i);
@@ -971,10 +1058,18 @@ public class UpdateCheckWorker extends Worker {
                 String name = asset.optString("name", "").toLowerCase();
                 if (name.endsWith(".apk")) {
                     String url = asset.optString("browser_download_url", "");
-                    if (!url.isEmpty()) return url;
+                    if (url.isEmpty()) continue;
+                    boolean isBetaAsset = name.contains("beta");
+                    if (IS_BETA_CHANNEL == isBetaAsset) {
+                        return url;
+                    }
+                    if (fallbackApk.isEmpty()) {
+                        fallbackApk = url;
+                    }
                 }
             }
         }
+        if (!fallbackApk.isEmpty()) return fallbackApk;
         return release.optString("html_url", "");
     }
 

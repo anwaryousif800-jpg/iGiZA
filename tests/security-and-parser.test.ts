@@ -21,6 +21,11 @@ import {
   resolveSurveyQuestions,
   resolveTableCriteriaColumns,
 } from '../src/lib/surveyCallEngine';
+import {
+  compareSemver,
+  normalizeVersionFromTag,
+  parseVersionCodeFromTag,
+} from '../src/lib/appUpdater';
 
 let passed = 0;
 
@@ -467,6 +472,16 @@ runTest('Backup restore rejects tampered checksum and invalid JSON', () => {
 
   const malformed = parseAndValidateBackupJson('{not valid json', []);
   assert.equal(malformed.ok, false);
+});
+
+runTest('Release updater parses Beta (beta-v1.0.35) and Production (v1.0.35) tags accurately', () => {
+  assert.equal(normalizeVersionFromTag('beta-v1.0.35'), '1.0.35');
+  assert.equal(normalizeVersionFromTag('v1.0.35'), '1.0.35');
+  assert.equal(parseVersionCodeFromTag('beta-v1.0.35'), 35);
+  assert.equal(parseVersionCodeFromTag('v1.0.35'), 35);
+  assert.ok(compareSemver('beta-v1.0.36', '1.0.35') > 0);
+  assert.equal(compareSemver('beta-v1.0.35', 'v1.0.35'), 0);
+  assert.ok(compareSemver('1.0.34', 'beta-v1.0.35') < 0);
 });
 
 if (!process.exitCode) {

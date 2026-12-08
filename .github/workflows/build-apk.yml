@@ -3,6 +3,14 @@ name: Build Giza Quality (Android APK & Windows EXE)
 on:
   workflow_dispatch:
     inputs:
+      channel:
+        description: 'قناة النشر: beta (نسخة بروفا للتجربة أولاً) أو production (النسخة الأصلية للجميع)'
+        required: true
+        type: choice
+        default: beta
+        options:
+          - beta
+          - production
       api_base_url:
         description: 'Backend AI API Base URL (e.g. https://your-service.run.app)'
         required: false
@@ -17,7 +25,64 @@ permissions:
   id-token: write
 
 jobs:
+  resolve-channel:
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.meta.outputs.channel }}
+      is_beta: ${{ steps.meta.outputs.is_beta }}
+      code: ${{ steps.meta.outputs.code }}
+      name: ${{ steps.meta.outputs.name }}
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      apk_file: ${{ steps.meta.outputs.apk_file }}
+      web_bundle_file: ${{ steps.meta.outputs.web_bundle_file }}
+      package_id: ${{ steps.meta.outputs.package_id }}
+      release_title: ${{ steps.meta.outputs.release_title }}
+
+    steps:
+      - name: Determine release channel (Beta on push, Production via manual promotion)
+        id: meta
+        run: |
+          EVENT_NAME="${{ github.event_name }}"
+          INPUT_CHANNEL="${{ github.event.inputs.channel }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHANNEL" = "production" ]; then
+            CHANNEL="production"
+            IS_BETA="false"
+          else
+            CHANNEL="beta"
+            IS_BETA="true"
+          fi
+
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+
+          if [ "$IS_BETA" = "true" ]; then
+            TAG_NAME="beta-v${VERSION_NAME}"
+            APK_FILE="giza-quality-beta-v${VERSION_NAME}.apk"
+            WEB_BUNDLE_FILE="giza-web-bundle-beta-v${VERSION_NAME}.zip"
+            PACKAGE_ID="edu.giza.quality.assistant.beta"
+            RELEASE_TITLE="نسخة بروفا (تجريبية) وحدة الجودة v${VERSION_NAME} (أندرويد + ويندوز)"
+          else
+            TAG_NAME="v${VERSION_NAME}"
+            APK_FILE="giza-quality-v${VERSION_NAME}.apk"
+            WEB_BUNDLE_FILE="giza-web-bundle-v${VERSION_NAME}.zip"
+            PACKAGE_ID="edu.giza.quality.assistant"
+            RELEASE_TITLE="تحديث رسمي لتطبيق وحدة الجودة v${VERSION_NAME} (أندرويد + ويندوز)"
+          fi
+
+          echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "is_beta=${IS_BETA}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_file=${APK_FILE}" >> "$GITHUB_OUTPUT"
+          echo "web_bundle_file=${WEB_BUNDLE_FILE}" >> "$GITHUB_OUTPUT"
+          echo "package_id=${PACKAGE_ID}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release channel: ${CHANNEL} (${TAG_NAME})"
+
   build-android-apk:
+    needs: [resolve-channel]
     runs-on: ubuntu-latest
 
     steps:
@@ -34,15 +99,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-
-      - name: Compute auto-incrementing app version
-        id: version
-        run: |
-          VERSION_CODE="${{ github.run_number }}"
-          VERSION_NAME="1.0.${{ github.run_number }}"
-          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Building Giza Quality APK v${VERSION_NAME} (versionCode ${VERSION_CODE})"
 
       - name: Restore consistent Android signing keystore (enables seamless in-place APK updates)
         uses: actions/cache@v4
@@ -71,8 +127,8 @@ jobs:
           SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep -m1 "SHA1:" | awk '{print $2}')
           echo "Android Signing SHA-1: $SHA1"
           {
-            echo "### Android Signing Certificate (for Firebase Native Google Sign-In)"
-            echo "- **Package Name:** \`edu.giza.quality.assistant\`"
+            echo "### Android Signing Certificate (Channel: \`${{ needs.resolve-channel.outputs.channel }}\`)"
+            echo "- **Package Name:** \`${{ needs.resolve-channel.outputs.package_id }}\`"
             echo "- **SHA-1 Fingerprint:** \`$SHA1\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -81,11 +137,12 @@ jobs:
           npm install --legacy-peer-deps
           npm install @capacitor/android@^9.0.0 --legacy-peer-deps
 
-      - name: Build web bundle with version metadata
+      - name: Build web bundle with version & channel metadata
         env:
           VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
-          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
-          VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          VITE_APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           npm run build
@@ -112,19 +169,31 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure native Android notifications (WorkManager), Google Sign-In, audio & version
+      - name: Configure native Android notifications, Beta/Production packageId, Google Sign-In & version
         env:
-          VERSION_CODE: ${{ steps.version.outputs.code }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          VERSION_NAME: ${{ needs.resolve-channel.outputs.name }}
+          APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: node scripts/setup-android-native.mjs
 
-      - name: Apply official Giza Institute logo as Android APK launcher icon
+      - name: Apply official Giza Institute logo (with BETA ribbon on Beta channel) as Android APK launcher icon
+        env:
+          IS_BETA: ${{ needs.resolve-channel.outputs.is_beta }}
         run: |
           if [ -f "public/giza-logo.png" ]; then
             if ! command -v convert >/dev/null 2>&1; then
               sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
             fi
+            SRC_LOGO="public/giza-logo.png"
+            if [ "$IS_BETA" = "true" ]; then
+              convert public/giza-logo.png -resize 512x512 -background white -alpha remove -alpha off -gravity center -extent 512x512 \
+                -fill "#B45309" -draw "rectangle 0,382 512,512" \
+                -fill "#FEF3C7" -gravity south -pointsize 84 -annotate +0+22 "BETA" \
+                /tmp/giza-beta-logo.png
+              SRC_LOGO="/tmp/giza-beta-logo.png"
+            fi
+
             RES_DIR="android/app/src/main/res"
             declare -A LAUNCHER_SIZES=(
               ["mipmap-mdpi"]=48
@@ -145,14 +214,14 @@ jobs:
               size="${LAUNCHER_SIZES[$dir]}"
               fg="${FOREGROUND_SIZES[$dir]}"
               inner=$(( fg * 70 / 100 ))
-              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher.png"
-              convert public/giza-logo.png -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher_round.png"
-              convert public/giza-logo.png -resize "${inner}x${inner}" -background transparent -gravity center -extent "${fg}x${fg}" "${RES_DIR}/${dir}/ic_launcher_foreground.png"
+              convert "$SRC_LOGO" -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher.png"
+              convert "$SRC_LOGO" -background white -alpha remove -alpha off -resize "${size}x${size}" -gravity center -extent "${size}x${size}" "${RES_DIR}/${dir}/ic_launcher_round.png"
+              convert "$SRC_LOGO" -resize "${inner}x${inner}" -background transparent -gravity center -extent "${fg}x${fg}" "${RES_DIR}/${dir}/ic_launcher_foreground.png"
             done
             if [ -f "${RES_DIR}/values/ic_launcher_background.xml" ]; then
               sed -i 's/#[0-9A-Fa-f]\{6,8\}/#FFFFFF/g' "${RES_DIR}/values/ic_launcher_background.xml"
             fi
-            echo "Applied official Giza Institute seal to Android APK launcher icons."
+            echo "Applied Giza Institute launcher icons (beta=${IS_BETA})."
           fi
 
       - name: Build Android APK
@@ -163,12 +232,14 @@ jobs:
 
       - name: Prepare versioned APK file & verify actual APK SHA-1
         run: |
-          APK_FILE="giza-quality-v${{ steps.version.outputs.name }}.apk"
+          APK_FILE="${{ needs.resolve-channel.outputs.apk_file }}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_FILE"
           APK_SHA1=$(keytool -printcert -jarfile "$APK_FILE" | grep -m1 "SHA1:" | awk '{print $2}')
           echo "Verified Built APK SHA-1: $APK_SHA1"
           {
             echo "### Verified Built APK Signing Fingerprint"
+            echo "- **APK File:** \`$APK_FILE\`"
+            echo "- **Package ID:** \`${{ needs.resolve-channel.outputs.package_id }}\`"
             echo "- **Actual APK SHA-1:** \`$APK_SHA1\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -176,10 +247,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: giza-quality-android-apk
-          path: giza-quality-v${{ steps.version.outputs.name }}.apk
+          path: ${{ needs.resolve-channel.outputs.apk_file }}
           retention-days: 30
 
   build-windows-exe:
+    needs: [resolve-channel]
     runs-on: windows-latest
 
     steps:
@@ -191,26 +263,17 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Compute auto-incrementing app version
-        id: version
-        shell: pwsh
-        run: |
-          $versionCode = "${{ github.run_number }}"
-          $versionName = "1.0.${{ github.run_number }}"
-          "code=$versionCode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "name=$versionName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Building Giza Quality Windows EXE v$versionName (versionCode $versionCode)"
-
       - name: Install project dependencies
         shell: pwsh
         run: npm install --legacy-peer-deps
 
-      - name: Build web bundle with version metadata
+      - name: Build web bundle with version & channel metadata
         shell: pwsh
         env:
           VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
-          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
-          VITE_APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          VITE_APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           npm run build
@@ -218,8 +281,33 @@ jobs:
             Remove-Item -Recurse -Force "dist/assets/aistudio"
           }
 
-      - name: Generate 256x256 Windows .ico & tray icon from Giza logo
+      - name: Write Electron channel metadata & create lightweight Live Auto-Update ZIP bundle
+        shell: pwsh
+        env:
+          APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
+          VERSION_NAME: ${{ needs.resolve-channel.outputs.name }}
+          VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          WEB_BUNDLE_FILE: ${{ needs.resolve-channel.outputs.web_bundle_file }}
+        run: |
+          $channelMeta = [ordered]@{
+            channel = $env:APP_CHANNEL
+            version = $env:VERSION_NAME
+            versionCode = [int]$env:VERSION_CODE
+            repo = $env:GITHUB_REPOSITORY
+          } | ConvertTo-Json -Depth 4
+          Set-Content -Path "electron/channel.json" -Value $channelMeta -Encoding UTF8
+
+          New-Item -ItemType Directory -Force -Path "release-win" | Out-Null
+          $bundleOut = Join-Path "release-win" $env:WEB_BUNDLE_FILE
+          if (Test-Path $bundleOut) { Remove-Item -Force $bundleOut }
+          Compress-Archive -Path "dist\*" -DestinationPath $bundleOut -CompressionLevel Optimal
+          Get-Item $bundleOut | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
+
+      - name: Generate 256x256 Windows .ico & tray icon (with BETA badge on Beta channel)
         shell: powershell
+        env:
+          IS_BETA: ${{ needs.resolve-channel.outputs.is_beta }}
         run: |
           Add-Type -AssemblyName System.Drawing
           $srcPath = (Resolve-Path "public\giza-logo.png").Path
@@ -231,6 +319,21 @@ jobs:
           $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
           $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
           $graphics.DrawImage($srcImg, 0, 0, 256, 256)
+          if ($env:IS_BETA -eq "true") {
+            $barBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(240, 180, 83, 9))
+            $textBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 254, 243, 199))
+            $graphics.FillRectangle($barBrush, 0, 184, 256, 72)
+            $font = New-Object System.Drawing.Font("Segoe UI", 36, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+            $sf = New-Object System.Drawing.StringFormat
+            $sf.Alignment = [System.Drawing.StringAlignment]::Center
+            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $rect = New-Object System.Drawing.RectangleF(0, 184, 256, 72)
+            $graphics.DrawString("BETA", $font, $textBrush, $rect, $sf)
+            $font.Dispose()
+            $sf.Dispose()
+            $barBrush.Dispose()
+            $textBrush.Dispose()
+          }
           $bmp.Save($tmpPath, [System.Drawing.Imaging.ImageFormat]::Png)
           $graphics.Dispose()
           $bmp.Dispose()
@@ -242,34 +345,40 @@ jobs:
         shell: pwsh
         run: npm install -D electron@^34.0.0 electron-builder@^25.1.8 --legacy-peer-deps
 
-      - name: Build Windows Installer (Optimized Setup EXE)
+      - name: Build Windows Installer (Setup EXE + Portable ZIP)
         shell: pwsh
         env:
-          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_NAME: ${{ needs.resolve-channel.outputs.name }}
+          IS_BETA: ${{ needs.resolve-channel.outputs.is_beta }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
             $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
-            Write-Host "Building unsigned Windows EXE (add WIN_CSC_LINK & WIN_CSC_KEY_PASSWORD secrets to sign for Smart App Control)."
+            Write-Host "Building unsigned Windows EXE + Portable ZIP (add WIN_CSC_LINK & WIN_CSC_KEY_PASSWORD secrets for EV/OV Authenticode signing)."
           } else {
             $env:CSC_LINK = $env:WIN_CSC_LINK
             $env:CSC_KEY_PASSWORD = $env:WIN_CSC_KEY_PASSWORD
             Write-Host "Signing Windows EXE with configured Authenticode certificate."
           }
           npm version "$env:VERSION_NAME" --no-git-tag-version --allow-same-version
-          npx electron-builder --win --x64 --config electron-builder.json --publish never
-          Get-ChildItem -Path release-win -Filter "*.exe" | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
+          $builderConfig = if ($env:IS_BETA -eq "true") { "electron-builder.beta.json" } else { "electron-builder.json" }
+          Write-Host "Packaging Windows app with config: $builderConfig"
+          npx electron-builder --win --x64 --config "$builderConfig" --publish never
+          Get-ChildItem -Path release-win -Include "*.exe","*.zip" -Recurse | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 2)}}
 
-      - name: Upload downloadable Windows EXE Artifact
+      - name: Upload downloadable Windows EXE, Portable ZIP & Live Bundle Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: giza-quality-windows-exe
-          path: release-win/giza-quality-setup-v*.exe
+          path: |
+            release-win/giza-quality-*setup-v*.exe
+            release-win/giza-quality-*portable-v*.zip
+            release-win/giza-web-bundle-*.zip
           retention-days: 30
 
   publish-release:
-    needs: [build-android-apk, build-windows-exe]
+    needs: [resolve-channel, build-android-apk, build-windows-exe]
     if: always() && (needs.build-android-apk.result == 'success' || needs.build-windows-exe.result == 'success')
     runs-on: ubuntu-latest
 
@@ -282,14 +391,6 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Compute release version
-        id: version
-        run: |
-          VERSION_CODE="${{ github.run_number }}"
-          VERSION_NAME="1.0.${{ github.run_number }}"
-          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-
       - name: Download Android APK artifact
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -297,7 +398,7 @@ jobs:
           name: giza-quality-android-apk
           path: release-assets
 
-      - name: Download Windows EXE artifacts
+      - name: Download Windows EXE & Live Bundle artifacts
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -307,33 +408,38 @@ jobs:
       - name: List packaged release files
         run: ls -lh release-assets/
 
-      - name: Publish unified GitHub Release (Android APK + Windows EXE)
+      - name: Publish GitHub Release (Beta Pre-release or Official Production)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.name }}
-          name: "تحديث تطبيق وحدة الجودة v${{ steps.version.outputs.name }} (أندرويد + ويندوز)"
-          make_latest: true
+          tag_name: ${{ needs.resolve-channel.outputs.tag_name }}
+          name: ${{ needs.resolve-channel.outputs.release_title }}
+          prerelease: ${{ needs.resolve-channel.outputs.is_beta == 'true' }}
+          make_latest: ${{ needs.resolve-channel.outputs.is_beta == 'true' && 'false' || 'true' }}
           body: |
-            إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v${{ steps.version.outputs.name }}).
+            ${{ needs.resolve-channel.outputs.is_beta == 'true' && '🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.' || '✅ **الإصدار الرسمي المعتمد** لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية.' }}
 
-            ### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):
-            - **للأندرويد:** `giza-quality-v${{ steps.version.outputs.name }}.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).
-            - **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v${{ steps.version.outputs.name }}.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).
-            - **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.
+            ### ملفات التحميل المباشر (v${{ needs.resolve-channel.outputs.name }}):
+            - **للأندرويد (APK):** `${{ needs.resolve-channel.outputs.apk_file }}`
+            - **للويندوز (مثبّت رسمي EXE):** `${{ needs.resolve-channel.outputs.is_beta == 'true' && format('giza-quality-beta-setup-v{0}.exe', needs.resolve-channel.outputs.name) || format('giza-quality-setup-v{0}.exe', needs.resolve-channel.outputs.name) }}`
+            - **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `${{ needs.resolve-channel.outputs.is_beta == 'true' && format('giza-quality-beta-portable-v{0}.zip', needs.resolve-channel.outputs.name) || format('giza-quality-portable-v{0}.zip', needs.resolve-channel.outputs.name) }}`
+            - **حزمة التحديث التلقائي الداخلي للويندوز:** `${{ needs.resolve-channel.outputs.web_bundle_file }}` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Send instant closed-app FCM push notification to all Android phones
+      - name: Send instant closed-app FCM push notification to channel Android devices
         continue-on-error: true
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-          VERSION_CODE: ${{ steps.version.outputs.code }}
+          APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
+          VERSION_NAME: ${{ needs.resolve-channel.outputs.name }}
+          VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/send-fcm-update-push.mjs
 
   deploy-windows-pwa:
+    needs: [resolve-channel]
+    if: needs.resolve-channel.outputs.channel == 'production'
     runs-on: ubuntu-latest
     continue-on-error: true
     environment:
@@ -359,8 +465,9 @@ jobs:
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
           VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
-          VITE_APP_VERSION: 1.0.${{ github.run_number }}
-          VITE_APP_VERSION_CODE: ${{ github.run_number }}
+          VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
+          VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          VITE_APP_CHANNEL: production
           VITE_GITHUB_REPO: ${{ github.repository }}
         run: |
           npm run build
@@ -375,6 +482,3 @@ jobs:
       - name: Deploy permanent Windows App to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
-
-

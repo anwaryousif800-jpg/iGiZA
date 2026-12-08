@@ -5,7 +5,7 @@
   "directories": {
     "output": "release-win"
   },
-  "compression": "maximum",
+  "compression": "normal",
   "electronLanguages": ["ar", "en-US"],
   "files": [
     "dist/**/*",
@@ -21,9 +21,14 @@
     "icon": "electron/icon.ico",
     "requestedExecutionLevel": "asInvoker",
     "verifyUpdateCodeSignature": false,
+    "artifactName": "giza-quality-portable-v${version}.zip",
     "target": [
       {
         "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "zip",
         "arch": ["x64"]
       }
     ]

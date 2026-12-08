@@ -1,14 +1,51 @@
 const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, session, nativeImage } = require('electron');
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
-const APP_ID = 'edu.giza.quality.desktop';
-const APP_TITLE = 'وحدة ضمان الجودة - معهد الجيزة';
-const TRUSTED_GITHUB_PREFIX = 'https://github.com/anwaryousif800-jpg/igiza/';
+function loadChannelConfig() {
+  const defaults = {
+    channel: 'production',
+    version: '1.0.0',
+    versionCode: 0,
+    repo: 'anwaryousif800-jpg/IGIZA',
+  };
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'channel.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    const channel = String(parsed.channel || '').trim().toLowerCase() === 'beta' ? 'beta' : 'production';
+    const version = typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : defaults.version;
+    const versionCode = Number.isFinite(Number(parsed.versionCode)) ? Math.floor(Number(parsed.versionCode)) : 0;
+    const repo = typeof parsed.repo === 'string' && parsed.repo.trim() ? parsed.repo.trim() : defaults.repo;
+    return { channel, version, versionCode, repo };
+  } catch {
+    return defaults;
+  }
+}
+
+const CHANNEL_CONFIG = loadChannelConfig();
+const IS_BETA = CHANNEL_CONFIG.channel === 'beta';
+const APP_ID = IS_BETA ? 'edu.giza.quality.desktop.beta' : 'edu.giza.quality.desktop';
+const APP_TITLE = IS_BETA
+  ? 'وحدة الجودة (بروفا) - معهد الجيزة'
+  : 'وحدة ضمان الجودة - معهد الجيزة';
+const TRUSTED_GITHUB_PREFIX = `https://github.com/${CHANNEL_CONFIG.repo.toLowerCase()}/`;
 
 app.setAppUserModelId(APP_ID);
 app.setName(APP_TITLE);
+
+// Keep Beta ("بروفا") userData, login session, and live-web cache completely isolated from Production
+// so both desktop apps can be installed and run side-by-side without interfering with each other.
+if (IS_BETA) {
+  try {
+    const betaUserData = path.join(app.getPath('appData'), 'GizaQualityPortalBeta');
+    app.setPath('userData', betaUserData);
+  } catch {
+    // fallback to default userData if unavailable
+  }
+}
 
 // Ensure localhost always maps cleanly to our IPv4 loopback server on Windows 10/11
 // and keep cross-site Firebase Auth OAuth storage/opener channel working reliably
@@ -27,6 +64,12 @@ let staticServer = null;
 let serverOrigin = '';
 let isQuitting = false;
 let shownTrayHint = false;
+let isApplyingLiveUpdate = false;
+
+const BUNDLED_DIST_DIR = path.resolve(__dirname, '..', 'dist');
+const MAX_ZIP_DOWNLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_ZIP_EXTRACTED_BYTES = 80 * 1024 * 1024;
+const MAX_ZIP_FILES = 2000;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -47,10 +90,67 @@ const MIME_TYPES = {
   '.wav': 'audio/wav',
 };
 
+function getLiveWebRoot() {
+  return path.join(app.getPath('userData'), 'live-web');
+}
+
+function getLiveCurrentDir() {
+  return path.join(getLiveWebRoot(), 'current');
+}
+
+function getLiveMetaPath() {
+  return path.join(getLiveWebRoot(), 'meta.json');
+}
+
+function readLiveUpdateMeta() {
+  try {
+    const metaPath = getLiveMetaPath();
+    if (!fs.existsSync(metaPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (String(parsed.channel || '').toLowerCase() !== CHANNEL_CONFIG.channel) return null;
+    const versionCode = Number(parsed.versionCode) || 0;
+    const version = typeof parsed.version === 'string' ? parsed.version.trim() : '';
+    if (!version || versionCode <= CHANNEL_CONFIG.versionCode) return null;
+    const currentIndex = path.join(getLiveCurrentDir(), 'index.html');
+    if (!fs.existsSync(currentIndex)) return null;
+    return {
+      channel: CHANNEL_CONFIG.channel,
+      version,
+      versionCode,
+      appliedAt: typeof parsed.appliedAt === 'string' ? parsed.appliedAt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function resolveActiveDistDir() {
+  const liveMeta = readLiveUpdateMeta();
+  if (liveMeta) {
+    return getLiveCurrentDir();
+  }
+  return BUNDLED_DIST_DIR;
+}
+
+function getDesktopRuntimeMeta() {
+  const liveMeta = readLiveUpdateMeta();
+  return {
+    channel: CHANNEL_CONFIG.channel,
+    isBeta: IS_BETA,
+    bundledVersion: CHANNEL_CONFIG.version,
+    bundledVersionCode: CHANNEL_CONFIG.versionCode,
+    activeVersion: liveMeta ? liveMeta.version : CHANNEL_CONFIG.version,
+    activeVersionCode: liveMeta ? liveMeta.versionCode : CHANNEL_CONFIG.versionCode,
+    isLiveUpdated: Boolean(liveMeta),
+  };
+}
+
 function resolveIconPath() {
   const candidates = [
     path.join(__dirname, 'icon.png'),
-    path.join(__dirname, '..', 'dist', 'giza-logo.png'),
+    path.join(resolveActiveDistDir(), 'giza-logo.png'),
+    path.join(BUNDLED_DIST_DIR, 'giza-logo.png'),
     path.join(__dirname, '..', 'public', 'giza-logo.png'),
   ];
   for (const candidate of candidates) {
@@ -72,6 +172,288 @@ function isTrustedGithubUrl(rawUrl) {
     );
   } catch {
     return false;
+  }
+}
+
+function isTrustedGithubDownloadRedirect(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com' ||
+      host === 'github-releases.githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function downloadBufferFromGithub(rawUrl, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const allowed = redirectsLeft === 5
+      ? isTrustedGithubUrl(rawUrl)
+      : isTrustedGithubDownloadRedirect(rawUrl);
+    if (!allowed) {
+      reject(new Error('Untrusted update URL blocked.'));
+      return;
+    }
+
+    const req = https.get(
+      rawUrl,
+      {
+        headers: {
+          'User-Agent': 'GizaQualityDesktopUpdater/1.0',
+          Accept: 'application/octet-stream, application/zip, */*',
+        },
+        timeout: 45000,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          if (redirectsLeft <= 0) {
+            reject(new Error('Too many redirects while downloading update.'));
+            return;
+          }
+          const nextUrl = new URL(res.headers.location, rawUrl).toString();
+          downloadBufferFromGithub(nextUrl, redirectsLeft - 1).then(resolve, reject);
+          return;
+        }
+
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`Update download failed (HTTP ${status}).`));
+          return;
+        }
+
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > MAX_ZIP_DOWNLOAD_BYTES) {
+            req.destroy();
+            reject(new Error('Update bundle exceeds maximum allowed size.'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve(Buffer.concat(chunks, total)));
+        res.on('error', reject);
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Update download timed out.'));
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Pure Node.js (node:zlib) ZIP extractor with strict path-traversal and zip-bomb guards.
+ * Avoids spawning any external shell / PowerShell process when applying live web updates.
+ */
+function extractZipSafely(zipBuffer, destDir) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new Error('Invalid ZIP archive.');
+  }
+
+  // Locate End of Central Directory record (signature 0x06054b50)
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('ZIP End of Central Directory not found.');
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const centralDirOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  if (totalEntries === 0 || totalEntries > MAX_ZIP_FILES) {
+    throw new Error('ZIP archive entry count out of allowed range.');
+  }
+
+  const resolvedDest = path.resolve(destDir);
+  fs.mkdirSync(resolvedDest, { recursive: true });
+
+  let cursor = centralDirOffset;
+  let totalExtractedBytes = 0;
+  let extractedFiles = 0;
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + 46 > zipBuffer.length || zipBuffer.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error('Corrupted ZIP Central Directory header.');
+    }
+
+    const flags = zipBuffer.readUInt16LE(cursor + 8);
+    const compressionMethod = zipBuffer.readUInt16LE(cursor + 10);
+    const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = zipBuffer.readUInt32LE(cursor + 24);
+    const fileNameLen = zipBuffer.readUInt16LE(cursor + 28);
+    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
+    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(cursor + 42);
+
+    if ((flags & 0x1) !== 0) {
+      throw new Error('Encrypted ZIP entries are not supported.');
+    }
+
+    const rawName = zipBuffer.toString('utf8', cursor + 46, cursor + 46 + fileNameLen);
+    cursor += 46 + fileNameLen + extraLen + commentLen;
+
+    const normalizedName = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalizedName || normalizedName.includes('..') || /^[a-zA-Z]:/.test(normalizedName)) {
+      throw new Error(`Unsafe ZIP entry path rejected: ${rawName}`);
+    }
+
+    const targetPath = path.resolve(resolvedDest, normalizedName);
+    if (targetPath !== resolvedDest && !targetPath.startsWith(resolvedDest + path.sep)) {
+      throw new Error(`ZIP path traversal blocked: ${rawName}`);
+    }
+
+    if (normalizedName.endsWith('/')) {
+      fs.mkdirSync(targetPath, { recursive: true });
+      continue;
+    }
+
+    if (localHeaderOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error('Corrupted ZIP Local File Header.');
+    }
+
+    const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > zipBuffer.length) {
+      throw new Error('ZIP entry data truncated.');
+    }
+
+    const compressedSlice = zipBuffer.subarray(dataStart, dataEnd);
+    let content;
+    if (compressionMethod === 0) {
+      content = compressedSlice;
+    } else if (compressionMethod === 8) {
+      content = zlib.inflateRawSync(compressedSlice);
+    } else {
+      throw new Error(`Unsupported ZIP compression method: ${compressionMethod}`);
+    }
+
+    totalExtractedBytes += content.length;
+    if (totalExtractedBytes > MAX_ZIP_EXTRACTED_BYTES || (uncompressedSize > 0 && content.length > MAX_ZIP_EXTRACTED_BYTES)) {
+      throw new Error('Extracted ZIP bundle exceeds maximum allowed size.');
+    }
+
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, content);
+    extractedFiles += 1;
+  }
+
+  return extractedFiles;
+}
+
+async function applyLiveWebBundleUpdate(bundleUrl, version, versionCode) {
+  if (isApplyingLiveUpdate) {
+    return { ok: false, error: 'جارٍ تطبيق تحديث آخر بالفعل.' };
+  }
+  const cleanVersion = typeof version === 'string' ? version.trim().replace(/^(?:beta-)?v?/i, '') : '';
+  const cleanCode = Number.isFinite(Number(versionCode)) ? Math.floor(Number(versionCode)) : 0;
+
+  if (!isTrustedGithubUrl(bundleUrl) || !bundleUrl.toLowerCase().endsWith('.zip')) {
+    return { ok: false, error: 'رابط حزمة التحديث غير صالح.' };
+  }
+  if (!cleanVersion || cleanCode <= 0) {
+    return { ok: false, error: 'بيانات رقم الإصدار غير مكتملة.' };
+  }
+
+  isApplyingLiveUpdate = true;
+  const liveRoot = getLiveWebRoot();
+  const stagingDir = path.join(liveRoot, 'staging');
+  const currentDir = getLiveCurrentDir();
+  const backupDir = path.join(liveRoot, 'backup');
+
+  try {
+    const zipBuffer = await downloadBufferFromGithub(bundleUrl);
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    fs.mkdirSync(stagingDir, { recursive: true });
+
+    extractZipSafely(zipBuffer, stagingDir);
+
+    // Support archives that zip either dist/* directly or a nested dist/ folder
+    let extractedRoot = stagingDir;
+    if (!fs.existsSync(path.join(extractedRoot, 'index.html'))) {
+      const nestedDist = path.join(stagingDir, 'dist');
+      if (fs.existsSync(path.join(nestedDist, 'index.html'))) {
+        extractedRoot = nestedDist;
+      } else {
+        throw new Error('حزمة التحديث لا تحتوي على ملف index.html.');
+      }
+    }
+
+    fs.rmSync(backupDir, { recursive: true, force: true });
+    if (fs.existsSync(currentDir)) {
+      fs.renameSync(currentDir, backupDir);
+    }
+
+    try {
+      if (extractedRoot === stagingDir) {
+        fs.renameSync(stagingDir, currentDir);
+      } else {
+        fs.renameSync(extractedRoot, currentDir);
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+      }
+
+      const meta = {
+        channel: CHANNEL_CONFIG.channel,
+        version: cleanVersion,
+        versionCode: cleanCode,
+        appliedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(getLiveMetaPath(), JSON.stringify(meta, null, 2), 'utf8');
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch (swapErr) {
+      // Restore previous working live bundle if swap fails
+      if (!fs.existsSync(currentDir) && fs.existsSync(backupDir)) {
+        try {
+          fs.renameSync(backupDir, currentDir);
+        } catch {
+          // ignore restore error
+        }
+      }
+      throw swapErr;
+    }
+
+    showDesktopNotification(
+      APP_TITLE,
+      `تم تحديث التطبيق تلقائياً إلى الإصدار v${cleanVersion} بنجاح!`
+    );
+
+    if (mainWindow && !mainWindow.isDestroyed() && serverOrigin) {
+      // Reload clean root URL so the newly extracted bundle takes effect immediately
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadURL(serverOrigin).catch(() => {});
+        }
+      }, 250);
+    }
+
+    return { ok: true, version: cleanVersion, versionCode: cleanCode };
+  } catch (err) {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'تعذر تطبيق التحديث التلقائي.',
+    };
+  } finally {
+    isApplyingLiveUpdate = false;
   }
 }
 
@@ -108,9 +490,6 @@ function isTrustedAuthUrl(rawUrl) {
 
 function startStaticServer() {
   return new Promise((resolve, reject) => {
-    const distDir = path.resolve(__dirname, '..', 'dist');
-    const indexHtml = path.join(distDir, 'index.html');
-
     const server = http.createServer((req, res) => {
       try {
         const method = (req.method || 'GET').toUpperCase();
@@ -120,6 +499,9 @@ function startStaticServer() {
           return;
         }
 
+        const activeDistDir = resolveActiveDistDir();
+        const indexHtml = path.join(activeDistDir, 'index.html');
+
         const parsedUrl = new URL(req.url || '/', 'http://localhost');
         let pathname = decodeURIComponent(parsedUrl.pathname || '/');
         if (pathname === '/' || pathname === '') {
@@ -127,11 +509,11 @@ function startStaticServer() {
         }
 
         const normalizedRel = pathname.replace(/^\/+/, '');
-        const candidatePath = path.resolve(distDir, normalizedRel);
+        const candidatePath = path.resolve(activeDistDir, normalizedRel);
 
         // Strict path traversal guard
         const isInsideDist =
-          candidatePath === distDir || candidatePath.startsWith(distDir + path.sep);
+          candidatePath === activeDistDir || candidatePath.startsWith(activeDistDir + path.sep);
 
         let fileToServe = indexHtml;
         if (isInsideDist && fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
@@ -144,7 +526,7 @@ function startStaticServer() {
         res.writeHead(200, {
           'Content-Type': contentType,
           'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+          'Cache-Control': ext === '.html' ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable',
         });
 
         if (method === 'HEAD') {
@@ -175,7 +557,7 @@ function startStaticServer() {
 function getCleanChromeUserAgent(rawUa) {
   return String(rawUa || '')
     .replace(/\s*Electron\/[\d.]+/gi, '')
-    .replace(/\s*GizaQualityPortal\/[\d.]+/gi, '')
+    .replace(/\s*GizaQualityPortal(?:Beta)?\/[\d.]+/gi, '')
     .replace(/\s*react-example\/[\d.]+/gi, '')
     .trim();
 }
@@ -234,7 +616,7 @@ function createTray() {
     const loginSettings = app.getLoginItemSettings();
     const contextMenu = Menu.buildFromTemplate([
       {
-        label: 'فتح وحدة ضمان الجودة',
+        label: IS_BETA ? 'فتح وحدة الجودة (بروفا)' : 'فتح وحدة ضمان الجودة',
         click: () => showMainWindow(),
       },
       {
@@ -439,6 +821,15 @@ ipcMain.handle('giza:set-auto-launch', (_event, enabled) => {
   } catch {
     return false;
   }
+});
+
+ipcMain.handle('giza:get-desktop-meta', () => getDesktopRuntimeMeta());
+
+ipcMain.handle('giza:apply-live-update', async (_event, payload) => {
+  if (!payload || typeof payload !== 'object') {
+    return { ok: false, error: 'بيانات التحديث غير صالحة.' };
+  }
+  return applyLiveWebBundleUpdate(payload.bundleUrl, payload.version, payload.versionCode);
 });
 
 app.on('second-instance', () => {

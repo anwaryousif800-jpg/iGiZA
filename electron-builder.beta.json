@@ -1,0 +1,47 @@
+{
+  "appId": "edu.giza.quality.desktop.beta",
+  "productName": "GizaQualityPortalBeta",
+  "copyright": "Copyright © Giza Higher Institute of Administrative Sciences",
+  "directories": {
+    "output": "release-win"
+  },
+  "compression": "normal",
+  "electronLanguages": ["ar", "en-US"],
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "!dist/assets/aistudio/**/*",
+    "!node_modules/**/*"
+  ],
+  "npmRebuild": false,
+  "extraMetadata": {
+    "main": "electron/main.cjs"
+  },
+  "win": {
+    "icon": "electron/icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "verifyUpdateCodeSignature": false,
+    "artifactName": "giza-quality-beta-portable-v${version}.zip",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "zip",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "unicode": true,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "وحدة الجودة (بروفا) - معهد الجيزة",
+    "artifactName": "giza-quality-beta-setup-v${version}.exe",
+    "deleteAppDataOnUninstall": false
+  }
+}
