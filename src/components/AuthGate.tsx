@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { FileSpreadsheet, Mic, ShieldCheck, Loader2 } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase';
 import { isNativeMobileApp } from '../lib/apiConfig';
-import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_CODE } from '../lib/appUpdater';
+import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_CODE, IS_BETA_CHANNEL } from '../lib/appUpdater';
 import { GlassIcon, InstituteCrest } from './GlassIcon';
 
 const HERO_ATRIUM_SRC = '/src/assets/images/hero_campus_atrium_1796323979866.jpg';
@@ -29,8 +29,9 @@ export function AuthGate() {
       if (lower.includes('popup-closed-by-user') || lower.includes('cancel') || lower.includes('12501')) {
         setError('تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يُرجى المحاولة مرة أخرى.');
       } else if (lower.includes('unauthorized-domain')) {
+        const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
         setError(
-          'نطاق التشغيل الحالي غير مضاف في إعدادات Firebase Authorized Domains (رمز: auth/unauthorized-domain).'
+          `نطاق التشغيل الحالي (${currentHost || 'localhost'}) غير مضاف في إعدادات Firebase Authorized Domains (رمز: auth/unauthorized-domain).`
         );
       } else if (lower.includes('network-request-failed') || (isNative && (lower.includes('network') || /\b7\b/.test(lower)))) {
         setError('تعذر الاتصال بخوادم جوجل. يُرجى التحقق من اتصال الإنترنت ثم المحاولة مجدداً.');
@@ -203,8 +204,16 @@ export function AuthGate() {
         {/* Quiet Institutional Footer with Installed Version */}
         <div className="pt-5 border-t border-[#065F46]/10 flex flex-wrap items-center justify-between gap-2 text-xs text-[#547166]">
           <span>وحدة ضمان الجودة · معهد الجيزة العالي للعلوم الإدارية</span>
-          <span className="inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-lg bg-[#ECFDF5] border border-[#065F46]/15 text-[#064E3B] font-extrabold text-[11px]">
-            <span>الإصدار v{CURRENT_APP_VERSION}</span>
+          <span
+            className={`inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-lg border font-extrabold text-[11px] ${
+              IS_BETA_CHANNEL
+                ? 'bg-[#FEF3C7] border-[#B45309]/35 text-[#78350F]'
+                : 'bg-[#ECFDF5] border-[#065F46]/15 text-[#064E3B]'
+            }`}
+          >
+            <span>
+              {IS_BETA_CHANNEL ? 'بروفا' : 'الإصدار'} v{CURRENT_APP_VERSION}
+            </span>
             {CURRENT_APP_VERSION_CODE > 0 && (
               <span className="text-[#9A7520]">(#{CURRENT_APP_VERSION_CODE})</span>
             )}

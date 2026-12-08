@@ -47,9 +47,23 @@ if (IS_BETA) {
   }
 }
 
-// Ensure localhost always maps cleanly to our IPv4 loopback server on Windows 10/11
-// and keep cross-site Firebase Auth OAuth storage/opener channel working reliably
-app.commandLine.appendSwitch('host-resolver-rules', 'MAP localhost 127.0.0.1');
+const GITHUB_OWNER = (CHANNEL_CONFIG.repo.split('/')[0] || 'anwaryousif800-jpg').trim().toLowerCase();
+const DESKTOP_HOST = IS_BETA
+  ? `beta-desktop.${GITHUB_OWNER}.github.io`
+  : `desktop.${GITHUB_OWNER}.github.io`;
+const PORT_CANDIDATES = IS_BETA
+  ? [47831, 47832, 47833, 47834, 47835]
+  : [47821, 47822, 47823, 47824, 47825];
+const SECURE_DESKTOP_ORIGINS = PORT_CANDIDATES.map((p) => `http://${DESKTOP_HOST}:${p}`).join(',');
+
+// Map our local-only subdomain (already matched by Firebase Authorized Domains) strictly to 127.0.0.1,
+// treat our loopback ports as Secure Contexts (for microphone, notifications & crypto),
+// and keep cross-site Firebase Auth OAuth storage/opener channel working reliably.
+app.commandLine.appendSwitch(
+  'host-resolver-rules',
+  `MAP ${DESKTOP_HOST} 127.0.0.1, MAP localhost 127.0.0.1`
+);
+app.commandLine.appendSwitch('unsafely-treat-insecure-origin-as-secure', SECURE_DESKTOP_ORIGINS);
 app.commandLine.appendSwitch('disable-features', 'ThirdPartyStoragePartitioning');
 
 const gotLock = app.requestSingleInstanceLock();
@@ -541,16 +555,33 @@ function startStaticServer() {
       }
     });
 
-    server.on('error', reject);
-    // Bind strictly to loopback 127.0.0.1 on an ephemeral port
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Failed to bind local loopback server'));
-        return;
-      }
-      resolve({ server, port: addr.port });
-    });
+    // Try deterministic loopback ports first so localStorage/IndexedDB (and Firebase login session)
+    // persist cleanly across app restarts; fall back to ephemeral port 0 only if all candidates are busy.
+    const tryPorts = [...PORT_CANDIDATES, 0];
+    let attemptIndex = 0;
+
+    const tryNextPort = () => {
+      const targetPort = tryPorts[attemptIndex++];
+      const onError = (err) => {
+        if (err && err.code === 'EADDRINUSE' && attemptIndex < tryPorts.length) {
+          tryNextPort();
+        } else {
+          reject(err);
+        }
+      };
+      server.once('error', onError);
+      server.listen(targetPort, '127.0.0.1', () => {
+        server.removeListener('error', onError);
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          reject(new Error('Failed to bind local loopback server'));
+          return;
+        }
+        resolve({ server, port: addr.port });
+      });
+    };
+
+    tryNextPort();
   });
 }
 
@@ -652,7 +683,7 @@ function createTray() {
 async function createWindow() {
   const { server, port } = await startStaticServer();
   staticServer = server;
-  serverOrigin = `http://localhost:${port}`;
+  serverOrigin = `http://${DESKTOP_HOST}:${port}`;
 
   // Use clean Chromium UA & strip Electron from Client Hints so Google OAuth never rejects desktop login
   const cleanUa = getCleanChromeUserAgent(session.defaultSession.getUserAgent());
