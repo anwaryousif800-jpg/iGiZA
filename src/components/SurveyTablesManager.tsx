@@ -18,9 +18,14 @@ import {
 } from 'lucide-react';
 import {
   ASSISTANT_TITLES,
+  CUSTOM_UNIT_SUGGESTIONS,
   DEPARTMENTS,
   FACULTY_TITLES,
+  getCategoryItemLabel,
+  getCategoryLabel,
+  isBuiltInAcademicCategory,
   type AcademicCategory,
+  type EvaluationCategoryItem,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
   type SurveyCriterionItem,
@@ -42,6 +47,7 @@ import {
 interface SurveyRosterTableProps {
   roster: SurveyRosterMember[];
   evaluations: PerformanceEvaluation[];
+  evaluationCategories?: EvaluationCategoryItem[];
   onAdd: (input: SurveyRosterDraftInput) => Promise<void>;
   onUpdate: (id: string, input: SurveyRosterDraftInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -50,6 +56,7 @@ interface SurveyRosterTableProps {
 export function SurveyRosterTable({
   roster,
   evaluations,
+  evaluationCategories = [],
   onAdd,
   onUpdate,
   onDelete,
@@ -83,7 +90,16 @@ export function SurveyRosterTable({
 
   const handleCategoryChange = (cat: AcademicCategory) => {
     setAcademicCategory(cat);
-    setAcademicTitle(cat === 'assistant' ? 'معيد' : 'دكتور');
+    if (cat === 'faculty') {
+      setAcademicTitle('دكتور');
+    } else if (cat === 'assistant') {
+      setAcademicTitle('معيد');
+    } else {
+      setAcademicTitle(getCategoryItemLabel(cat, evaluationCategories));
+      if (DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+        setDepartment(CUSTOM_UNIT_SUGGESTIONS[0]);
+      }
+    }
   };
 
   const handleAddSubmit = async (e: FormEvent) => {
@@ -96,8 +112,11 @@ export function SurveyRosterTable({
       await onAdd({
         facultyName: clean,
         academicCategory,
-        academicTitle: academicTitle.trim() || (academicCategory === 'assistant' ? 'معيد' : 'دكتور'),
-        department: department.trim() || 'العلوم الإدارية',
+        academicTitle:
+          academicTitle.trim() || getCategoryItemLabel(academicCategory, evaluationCategories),
+        department:
+          department.trim() ||
+          (isBuiltInAcademicCategory(academicCategory) ? 'العلوم الإدارية' : 'الإدارة العامة'),
         courseName: courseName.trim(),
         active: true,
       });
@@ -123,8 +142,9 @@ export function SurveyRosterTable({
       let added = 0;
       for (const line of lines.slice(0, 60)) {
         const isAssistant = /^(م\.|م\.م\.|معيد|معيدة|معيده|المعيد|المعيدة|مدرس مساعد)/.test(line);
-        const cat: AcademicCategory = isAssistant ? 'assistant' : bulkCategory;
-        const title = cat === 'assistant' ? 'معيد' : 'دكتور';
+        const cat: AcademicCategory =
+          isBuiltInAcademicCategory(bulkCategory) && isAssistant ? 'assistant' : bulkCategory;
+        const title = getCategoryItemLabel(cat, evaluationCategories);
         await onAdd({
           facultyName: line,
           academicCategory: cat,
@@ -184,8 +204,11 @@ export function SurveyRosterTable({
       await onUpdate(row.id, {
         facultyName: editName.trim(),
         academicCategory: editCategory,
-        academicTitle: editTitle.trim() || (editCategory === 'assistant' ? 'معيد' : 'دكتور'),
-        department: editDept.trim() || 'العلوم الإدارية',
+        academicTitle:
+          editTitle.trim() || getCategoryItemLabel(editCategory, evaluationCategories),
+        department:
+          editDept.trim() ||
+          (isBuiltInAcademicCategory(editCategory) ? 'العلوم الإدارية' : 'الإدارة العامة'),
         courseName: editCourse.trim(),
         active: row.active,
       });
@@ -213,11 +236,13 @@ export function SurveyRosterTable({
     }
   };
 
+  const isCustomSelected = !isBuiltInAcademicCategory(academicCategory);
   const titles = academicCategory === 'assistant' ? ASSISTANT_TITLES : FACULTY_TITLES;
+  const allUnitOptions = Array.from(new Set<string>([...DEPARTMENTS, ...CUSTOM_UNIT_SUGGESTIONS]));
 
   return (
     <div className="space-y-4 text-[#06281F]">
-      {/* Add Single Doctor / Assistant Form */}
+      {/* Add Single Doctor / Assistant / Custom Category Item Form */}
       <form
         onSubmit={handleAddSubmit}
         className="rounded-2xl bg-white p-3.5 sm:p-4 border border-[#065F46]/15 space-y-3"
@@ -225,7 +250,7 @@ export function SurveyRosterTable({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-extrabold text-[#064E3B] inline-flex items-center gap-1.5">
             <Users className="w-4 h-4 text-[#9A7520]" />
-            <span>أضف دكتور أو معيد إلى جدول مكالمة التقييم</span>
+            <span>أضف عضو أو عنصر (دكتور، معيد، موظف، معمل...) إلى جدول مكالمة التقييم</span>
           </p>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -256,37 +281,57 @@ export function SurveyRosterTable({
             required
             value={facultyName}
             onChange={(e) => setFacultyName(e.target.value)}
-            placeholder="الاسم (مثال: د. طارق الشافعي أو م. سارة إبراهيم)"
+            placeholder={
+              isCustomSelected
+                ? `اسم العنصر ضمن ${getCategoryLabel(academicCategory, evaluationCategories)}`
+                : 'الاسم (مثال: د. طارق الشافعي أو م. سارة إبراهيم)'
+            }
             className="glass-input lg:col-span-4 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[#06281F]"
           />
           <select
             value={academicCategory}
-            onChange={(e) => handleCategoryChange(e.target.value as AcademicCategory)}
+            onChange={(e) => handleCategoryChange(e.target.value)}
             aria-label="الفئة"
             className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
           >
             <option value="faculty">دكتور (هيئة تدريس)</option>
             <option value="assistant">معيد (هيئة معاونة)</option>
-          </select>
-          <select
-            value={academicTitle}
-            onChange={(e) => setAcademicTitle(e.target.value)}
-            aria-label="الدرجة"
-            className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
-          >
-            {titles.map((t) => (
-              <option key={t} value={t}>
-                {t}
+            {evaluationCategories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.name}
               </option>
             ))}
           </select>
+          {isCustomSelected ? (
+            <input
+              type="text"
+              value={academicTitle}
+              onChange={(e) => setAcademicTitle(e.target.value)}
+              aria-label="الصفة"
+              placeholder="الصفة / التصنيف"
+              className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
+            />
+          ) : (
+            <select
+              value={academicTitle}
+              onChange={(e) => setAcademicTitle(e.target.value)}
+              aria-label="الدرجة"
+              className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
+            >
+              {titles.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             value={department}
             onChange={(e) => setDepartment(e.target.value)}
-            aria-label="القسم"
+            aria-label="القسم أو الإدارة"
             className="glass-input lg:col-span-2 px-3 py-2.5 rounded-xl text-xs font-bold text-[#06281F]"
           >
-            {DEPARTMENTS.map((d) => (
+            {allUnitOptions.map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -306,30 +351,35 @@ export function SurveyRosterTable({
         {bulkOpen && (
           <div className="pt-3 border-t border-[#065F46]/10 space-y-2.5">
             <p className="text-[11px] font-bold text-[#4C6A5F]">
-              اكتب أو الصق كل اسم في سطر مستقل (لو بدأ بـ «معيد / م.» يتصنّف معيد تلقائياً):
+              اكتب أو الصق كل اسم أو عنصر في سطر مستقل:
             </p>
             <textarea
               rows={4}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              placeholder={'د. أحمد محمود\nد. هبة الله عبد الرحمن\nم. سارة إبراهيم\nم. كريم حسن'}
+              placeholder={'د. أحمد محمود\nم. سارة إبراهيم\nمعمل الحاسب 1\nمكتب شؤون الطلاب'}
               className="glass-input w-full px-3.5 py-2.5 rounded-xl text-xs text-[#06281F]"
             />
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={bulkCategory}
-                onChange={(e) => setBulkCategory(e.target.value as AcademicCategory)}
+                onChange={(e) => setBulkCategory(e.target.value)}
                 className="glass-input px-3 py-2 rounded-xl text-xs font-bold"
               >
-                <option value="faculty">الافتراضي: دكتور</option>
-                <option value="assistant">الافتراضي: معيد</option>
+                <option value="faculty">الفئة: هيئة التدريس</option>
+                <option value="assistant">الفئة: الهيئة المعاونة</option>
+                {evaluationCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    الفئة: {cat.name}
+                  </option>
+                ))}
               </select>
               <select
                 value={bulkDepartment}
                 onChange={(e) => setBulkDepartment(e.target.value)}
                 className="glass-input px-3 py-2 rounded-xl text-xs font-bold"
               >
-                {DEPARTMENTS.map((d) => (
+                {allUnitOptions.map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
@@ -404,14 +454,19 @@ export function SurveyRosterTable({
                             <select
                               value={editCategory}
                               onChange={(e) => {
-                                const c = e.target.value as AcademicCategory;
+                                const c = e.target.value;
                                 setEditCategory(c);
-                                setEditTitle(c === 'assistant' ? 'معيد' : 'دكتور');
+                                setEditTitle(getCategoryItemLabel(c, evaluationCategories));
                               }}
                               className="glass-input px-2 py-1.5 rounded-lg text-xs"
                             >
                               <option value="faculty">دكتور</option>
                               <option value="assistant">معيد</option>
+                              {evaluationCategories.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.name}
+                                </option>
+                              ))}
                             </select>
                             <input
                               type="text"
@@ -422,7 +477,7 @@ export function SurveyRosterTable({
                           </div>
                         ) : (
                           <span>
-                            {row.academicCategory === 'assistant' ? 'معيد / هيئة معاونة' : 'دكتور / هيئة تدريس'} ·{' '}
+                            {getCategoryLabel(row.academicCategory, evaluationCategories)} ·{' '}
                             <span className="font-bold">{row.academicTitle}</span>
                           </span>
                         )}
@@ -434,7 +489,7 @@ export function SurveyRosterTable({
                             onChange={(e) => setEditDept(e.target.value)}
                             className="glass-input px-2 py-1.5 rounded-lg text-xs"
                           >
-                            {DEPARTMENTS.map((d) => (
+                            {allUnitOptions.map((d) => (
                               <option key={d} value={d}>
                                 {d}
                               </option>

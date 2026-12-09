@@ -1,7 +1,10 @@
 import {
   computePerformanceGrade,
   getTodayIsoDate,
+  isBuiltInAcademicCategory,
+  type AcademicCategory,
   type AssistantApiResponse,
+  type EvaluationCategoryItem,
   type PerformanceEvaluation,
 } from '../types/quality';
 import {
@@ -260,10 +263,87 @@ function extractDate(rawText: string, normText: string): string {
   return getTodayIsoDate();
 }
 
-function extractCategoryAndTitle(normText: string): {
-  category: 'faculty' | 'assistant';
+const GENERIC_CATEGORY_WORDS = new Set([
+  'فئه',
+  'تقييم',
+  'عنصر',
+  'قسم',
+  'الاقسام',
+  'عام',
+  'عامه',
+  'اخر',
+  'اخري',
+  'غير',
+  'وحدات',
+  'وحده',
+  'المعهد',
+  'معهد',
+  'الجيزه',
+]);
+
+function stripArabicDefiniteArticle(word: string): string {
+  return word.startsWith('ال') && word.length >= 5 ? word.slice(2) : word;
+}
+
+function matchCustomCategory(
+  normText: string,
+  customCategories: EvaluationCategoryItem[]
+): EvaluationCategoryItem | null {
+  if (customCategories.length === 0) return null;
+
+  // 1. Exact full category name or itemLabel match
+  for (const cat of customCategories) {
+    const normName = normalizeArabic(cat.name);
+    const normItem = normalizeArabic(cat.itemLabel || '');
+    if (normName.length >= 3 && normText.includes(normName)) {
+      return cat;
+    }
+    if (normItem.length >= 3 && !GENERIC_CATEGORY_WORDS.has(normItem) && normText.includes(normItem)) {
+      return cat;
+    }
+  }
+
+  // 2. Distinctive token match from category name / itemLabel (e.g., "معمل" matches "المعامل والقاعات الدراسية")
+  let bestMatch: { cat: EvaluationCategoryItem; score: number } | null = null;
+  for (const cat of customCategories) {
+    const tokens = `${cat.name} ${cat.itemLabel || ''}`
+      .split(/[\s،,/\-و]+/)
+      .map((t) => stripArabicDefiniteArticle(normalizeArabic(t)))
+      .filter((t) => t.length >= 3 && !GENERIC_CATEGORY_WORDS.has(t));
+
+    let hits = 0;
+    for (const token of new Set(tokens)) {
+      if (normText.includes(token)) {
+        hits += token.length;
+      }
+    }
+    if (hits > 0 && (!bestMatch || hits > bestMatch.score)) {
+      bestMatch = { cat, score: hits };
+    }
+  }
+
+  return bestMatch ? bestMatch.cat : null;
+}
+
+function hasExplicitAcademicTitle(normText: string): boolean {
+  return /(الدكتور|الدكتوره|دكتور|دكتوره|د\.|ا\.د\.|استاذ دكتور|استاذ مساعد|المعيد|المعيده|معيد|معيده|المدرس المساعد|مدرس مساعد|م\.م\.)/.test(
+    normText
+  );
+}
+
+function extractCategoryAndTitle(
+  normText: string,
+  matchedCustomCat: EvaluationCategoryItem | null
+): {
+  category: AcademicCategory;
   title: string;
 } {
+  if (matchedCustomCat && !hasExplicitAcademicTitle(normText)) {
+    return {
+      category: matchedCustomCat.id,
+      title: matchedCustomCat.itemLabel || matchedCustomCat.name,
+    };
+  }
   if (/(المعيده|معيده)/.test(normText)) return { category: 'assistant', title: 'معيدة' };
   if (/(المعيد|معيد|المهندس|مهندس)/.test(normText)) return { category: 'assistant', title: 'معيد' };
   if (/(المدرس المساعد|مدرس مساعد|م\.م\.)/.test(normText)) {
@@ -272,23 +352,36 @@ function extractCategoryAndTitle(normText: string): {
   if (/(استاذ مساعد)/.test(normText)) return { category: 'faculty', title: 'أستاذ مساعد' };
   if (/(استاذ دكتور|ا\.د\.)/.test(normText)) return { category: 'faculty', title: 'أستاذ' };
   if (/(الدكتوره|دكتوره|د\.)/.test(normText)) return { category: 'faculty', title: 'دكتور' };
+  if (matchedCustomCat) {
+    return {
+      category: matchedCustomCat.id,
+      title: matchedCustomCat.itemLabel || matchedCustomCat.name,
+    };
+  }
   return { category: 'faculty', title: 'دكتور' };
 }
 
-function extractDepartment(rawText: string, normText: string): string {
+function extractDepartment(
+  rawText: string,
+  normText: string,
+  matchedCustomCat: EvaluationCategoryItem | null
+): string {
   const explicitDept = rawText.match(
-    /(?:بقسم|في قسم|قسم)\s+([\u0600-\u06FF\s]{3,40}?)(?=\s+(?:في|عن|بتاريخ|النهارده|اليوم|أداؤه|ادائه|والطلاب|والمادة|بمادة|وكان|وكانت|لكن|بس)|$|[،,.])/
+    /(?:بقسم|في قسم|قسم|بإدارة|بادارة|في إدارة|في ادارة|بمبنى|بمبني|في مبنى|في مبني)\s+([\u0600-\u06FF\s]{3,40}?)(?=\s+(?:في|عن|بتاريخ|النهارده|اليوم|أداؤه|ادائه|والطلاب|والمادة|بمادة|وكان|وكانت|لكن|بس|ممتاز|كويس|جيد|ضعيف)|$|[،,.])/
   );
   if (explicitDept && explicitDept[1].trim().length >= 3) {
     return explicitDept[1].trim();
   }
+  if (matchedCustomCat && !hasExplicitAcademicTitle(normText)) {
+    return matchedCustomCat.name;
+  }
   for (const item of DEPARTMENT_KEYWORDS) {
     if (item.pattern.test(normText)) return item.department;
   }
-  return 'العلوم الإدارية';
+  return matchedCustomCat ? matchedCustomCat.name : 'العلوم الإدارية';
 }
 
-function extractCourse(rawText: string): string {
+function extractCourse(rawText: string, isCustomCategory: boolean): string {
   const courseMatch = rawText.match(
     /(?:^|\s)(?:محاضرة|محاضره|سكشن|مادة|ماده|مقرر|كورس)\s+([\u0600-\u06FF0-9\s]{2,42}?)(?=\s+(?:بقسم|في قسم|قسم|والطلاب|وكان|وكانت|النهارده|اليوم|بتاريخ|أداؤه|اداؤه|أداؤها|الأداء|الاداء|لكن|بس|مش|ليس|ليست|غير)|$|[،,.])/
   );
@@ -302,7 +395,7 @@ function extractCourse(rawText: string): string {
       return candidate;
     }
   }
-  return 'محاضرة أكاديمية';
+  return isCustomCategory ? '' : 'محاضرة أكاديمية';
 }
 
 const NAME_STOP_WORDS = new Set([
@@ -391,9 +484,60 @@ const NAME_STOP_WORDS = new Set([
   'شخص',
 ]);
 
-function extractFacultyName(rawText: string, existingNames: string[]): string {
+function extractCustomEntityName(
+  rawText: string,
+  matchedCat: EvaluationCategoryItem | null
+): string {
+  if (!matchedCat) return '';
+
+  // 1. Common non-academic entity prefixes (labs, halls, staff, offices, services, libraries, buildings)
+  const entityPrefixMatch = rawText.match(
+    /(?:معمل|المعمل|قاعة|قاعه|القاعة|القاعه|مدرج|المدرج|مكتب|المكتب|موظف|الموظف|موظفة|موظفه|الموظفة|الموظفه|إداري|اداري|الإداري|الاداري|مكتبة|مكتبه|المكتبة|المكتبه|شؤون|شئون|كافتيريا|الكافتيريا|أمن|امن|الأمن|الامن|نظافة|نظافه|النظافة|النظافه|مبنى|مبني|المبنى|المبني|مركز|المركز|خدمة|خدمه|الخدمة|الخدمه|مرفق|المرفق|بوابة|بوابه|البوابة|البوابه|عيادة|عياده|العيادة|العياده)\s*([\u0600-\u06FF0-9]+(?:\s+[\u0600-\u06FF0-9]+){0,3})?/
+  );
+  if (entityPrefixMatch) {
+    const head = entityPrefixMatch[0].trim().split(/\s+/)[0];
+    const tailWords = (entityPrefixMatch[1] ?? '').trim().split(/\s+/).filter(Boolean);
+    const kept: string[] = [head];
+    for (const w of tailWords) {
+      const nw = normalizeArabic(w);
+      if (NAME_STOP_WORDS.has(nw) || nw === 'فئه' || nw === 'تقييم') break;
+      kept.push(w);
+      if (kept.length >= 4) break;
+    }
+    if (kept.length >= 1) {
+      return kept.join(' ').trim();
+    }
+  }
+
+  // 2. Command-verb guided extraction (e.g. "قيّم شباك الخزينة ممتاز 95%")
+  const verbMatch = rawText.match(
+    /(?:سجل|سجّل|قيم|قيّم|أضف|اضف|تقييم)\s+(?:تقييم\s+)?(?:لـ\s*|ل\s+)?([\u0600-\u06FF0-9]+(?:\s+[\u0600-\u06FF0-9]+){0,3})/
+  );
+  if (verbMatch) {
+    const words = verbMatch[1].trim().split(/\s+/);
+    const kept: string[] = [];
+    for (const w of words) {
+      const nw = normalizeArabic(w);
+      if (NAME_STOP_WORDS.has(nw) || nw === 'فئه') break;
+      kept.push(w);
+      if (kept.length >= 3) break;
+    }
+    if (kept.length >= 1) {
+      return kept.join(' ').trim();
+    }
+  }
+
+  // 3. Fallback to the custom category name itself if the user evaluated the whole service/unit
+  return matchedCat.name;
+}
+
+function extractFacultyName(
+  rawText: string,
+  existingNames: string[],
+  matchedCustomCat: EvaluationCategoryItem | null
+): string {
   const normInput = normalizeArabic(rawText);
-  // 1. Exact/fuzzy match against previously registered faculty names
+  // 1. Exact/fuzzy match against previously registered names (faculty, assistants, or custom items)
   for (const existing of existingNames) {
     const cleanExisting = existing.replace(/^(أ\.د\.|د\.|م\.م\.|م\.)\s*/g, '').trim();
     const normExisting = normalizeArabic(cleanExisting);
@@ -406,7 +550,7 @@ function extractFacultyName(rawText: string, existingNames: string[]): string {
     }
   }
 
-  // 2. Title-guided name extraction
+  // 2. Title-guided name extraction (for built-in academic titles)
   const titlePrefixMatch = rawText.match(
     /(?:أ\.د\.|ا\.د\.|أستاذ دكتور|استاذ دكتور|أستاذ مساعد|استاذ مساعد|الدكتور|الدكتورة|الدكتوره|دكتور|دكتورة|دكتوره|د\.|الأستاذ|الاستاذ|الأستاذة|الاستاذة|المعيد|المعيدة|المعيده|معيد|معيدة|معيده|المدرس المساعد|مدرس مساعد|المهندس|المهندسة|م\.م\.|م\.)\s+([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+){0,3})/
   );
@@ -428,9 +572,16 @@ function extractFacultyName(rawText: string, existingNames: string[]): string {
           ? 'م.م.'
           : /(استاذ دكتور|ا\.د\.)/.test(prefixRaw)
             ? 'أ.د.'
-            : 'د.';
+            : /(استاذ|الاستاذ|استاذه|الاستاذه)/.test(prefixRaw) && matchedCustomCat
+              ? 'أ.'
+              : 'د.';
       return `${prefix} ${nameTokens.join(' ')}`;
     }
+  }
+
+  // 3. Custom category non-academic item extraction
+  if (matchedCustomCat) {
+    return extractCustomEntityName(rawText, matchedCustomCat);
   }
 
   return '';
@@ -530,7 +681,8 @@ function handleRichQuery(
  */
 export function parseArabicCommandLocally(
   text: string,
-  evaluations: PerformanceEvaluation[]
+  evaluations: PerformanceEvaluation[],
+  customCategories: EvaluationCategoryItem[] = []
 ): AssistantApiResponse {
   const trimmed = text.trim();
   const normAll = normalizeArabic(trimmed);
@@ -570,12 +722,22 @@ export function parseArabicCommandLocally(
 
   for (const seg of segments) {
     const normSeg = normalizeArabic(seg);
-    const facultyName = extractFacultyName(seg, existingNames);
+    const matchedCustomCat = matchCustomCategory(normSeg, customCategories);
+    const facultyName = extractFacultyName(seg, existingNames, matchedCustomCat);
     if (!facultyName) continue;
 
-    const { category, title } = extractCategoryAndTitle(normSeg);
-    const department = extractDepartment(seg, normSeg);
-    const courseName = extractCourse(seg);
+    // If the item already exists under a custom category and speaker didn't specify a built-in title, preserve it
+    const existingItem = evaluations.find((e) => e.facultyName === facultyName);
+    const existingCustomCat =
+      existingItem && !isBuiltInAcademicCategory(existingItem.academicCategory)
+        ? customCategories.find((c) => c.id === existingItem.academicCategory) ?? null
+        : null;
+    const effectiveCustomCat = matchedCustomCat ?? existingCustomCat;
+
+    const { category, title } = extractCategoryAndTitle(normSeg, effectiveCustomCat);
+    const isCustomCat = !isBuiltInAcademicCategory(category);
+    const department = extractDepartment(seg, normSeg, effectiveCustomCat);
+    const courseName = extractCourse(seg, isCustomCat);
     const evaluationDate = extractDate(seg, normSeg) || sharedDate;
 
     // Split segment into independent clauses so contrast phrases like

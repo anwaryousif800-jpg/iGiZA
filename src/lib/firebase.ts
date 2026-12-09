@@ -32,8 +32,13 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   FIELD_LIMITS,
+  getCategoryItemLabel,
   getTodayIsoDate,
+  isBuiltInAcademicCategory,
+  normalizeCategoryId,
   sanitizeEvaluationInput,
+  type EvaluationCategoryDraftInput,
+  type EvaluationCategoryItem,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
@@ -61,6 +66,7 @@ export const FIRESTORE_COLLECTIONS = {
   surveyRoster: resolveFirestoreCollectionName('surveyRoster'),
   surveyQuestions: resolveFirestoreCollectionName('surveyQuestions'),
   surveyCriteria: resolveFirestoreCollectionName('surveyCriteria'),
+  evaluationCategories: resolveFirestoreCollectionName('evaluationCategories'),
 } as const;
 
 // Startup Firestore connection validation (required by Firebase Integration guidelines)
@@ -277,7 +283,7 @@ export function subscribeToEvaluations(
           id: d.id,
           ownerId: String(data.ownerId ?? ''),
           facultyName: String(data.facultyName ?? ''),
-          academicCategory: data.academicCategory === 'assistant' ? 'assistant' : 'faculty',
+          academicCategory: normalizeCategoryId(data.academicCategory),
           academicTitle: String(data.academicTitle ?? ''),
           department: String(data.department ?? ''),
           courseName: String(data.courseName ?? ''),
@@ -667,8 +673,14 @@ export async function deleteAdminAnnouncement(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 function sanitizeRosterInput(input: SurveyRosterDraftInput) {
-  const category = input.academicCategory === 'assistant' ? 'assistant' : 'faculty';
-  const defaultTitle = category === 'assistant' ? 'معيد' : 'دكتور';
+  const category = normalizeCategoryId(input.academicCategory);
+  const isCustom = !isBuiltInAcademicCategory(category);
+  const defaultTitle = isCustom
+    ? getCategoryItemLabel(category)
+    : category === 'assistant'
+      ? 'معيد'
+      : 'دكتور';
+  const defaultDept = isCustom ? 'الإدارة العامة' : 'العلوم الإدارية';
 
   let facultyName = String(input.facultyName ?? '').trim().slice(0, FIELD_LIMITS.facultyName.max);
   if (facultyName.length < FIELD_LIMITS.facultyName.min) {
@@ -680,14 +692,14 @@ function sanitizeRosterInput(input: SurveyRosterDraftInput) {
   }
   let department = String(input.department ?? '').trim().slice(0, FIELD_LIMITS.department.max);
   if (department.length < FIELD_LIMITS.department.min) {
-    department = 'العلوم الإدارية';
+    department = defaultDept;
   }
   const courseName = String(input.courseName ?? '').trim().slice(0, FIELD_LIMITS.courseName.max);
   const active = input.active !== false;
 
   return {
     facultyName,
-    academicCategory: category as 'faculty' | 'assistant',
+    academicCategory: category,
     academicTitle,
     department,
     courseName,
@@ -711,7 +723,7 @@ export function subscribeToSurveyRoster(
           id: d.id,
           ownerId: String(data.ownerId ?? ''),
           facultyName: String(data.facultyName ?? ''),
-          academicCategory: data.academicCategory === 'assistant' ? 'assistant' : 'faculty',
+          academicCategory: normalizeCategoryId(data.academicCategory),
           academicTitle: String(data.academicTitle ?? 'دكتور'),
           department: String(data.department ?? 'العلوم الإدارية'),
           courseName: String(data.courseName ?? ''),
@@ -1012,6 +1024,115 @@ export async function updateSurveyCriterion(
 
 export async function deleteSurveyCriterion(id: string): Promise<void> {
   const col = FIRESTORE_COLLECTIONS.surveyCriteria;
+  const path = `${col}/${id}`;
+  try {
+    await deleteDoc(doc(db, col, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// User-Managed Custom Evaluation Categories (Staff, Labs, Facilities, etc.)
+// ---------------------------------------------------------------------------
+
+function sanitizeEvaluationCategoryInput(input: EvaluationCategoryDraftInput) {
+  let name = String(input.name ?? '').trim().slice(0, FIELD_LIMITS.categoryName.max);
+  if (name.length < FIELD_LIMITS.categoryName.min) {
+    name = 'فئة تقييم جديدة';
+  }
+  let itemLabel = String(input.itemLabel ?? '').trim().slice(0, FIELD_LIMITS.categoryItemLabel.max);
+  if (itemLabel.length < FIELD_LIMITS.categoryItemLabel.min) {
+    itemLabel = name.slice(0, FIELD_LIMITS.categoryItemLabel.max).trim();
+    if (itemLabel.length < FIELD_LIMITS.categoryItemLabel.min) {
+      itemLabel = 'عنصر تقييم';
+    }
+  }
+  const rawOrder = Number(input.sortOrder ?? 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(500, Math.round(rawOrder))) : 10;
+
+  return {
+    name,
+    itemLabel,
+    sortOrder,
+  };
+}
+
+export function subscribeToEvaluationCategories(
+  ownerId: string,
+  onData: (items: EvaluationCategoryItem[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = FIRESTORE_COLLECTIONS.evaluationCategories;
+  const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: EvaluationCategoryItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? ''),
+          name: String(data.name ?? ''),
+          itemLabel: String(data.itemLabel ?? ''),
+          sortOrder: Number(data.sortOrder ?? 0),
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ar'));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createEvaluationCategory(
+  ownerId: string,
+  input: EvaluationCategoryDraftInput
+): Promise<string> {
+  const id = createSafeDocId('cat');
+  const col = FIRESTORE_COLLECTIONS.evaluationCategories;
+  const path = `${col}/${id}`;
+  const clean = sanitizeEvaluationCategoryInput(input);
+  try {
+    await setDoc(doc(db, col, id), {
+      ownerId,
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateEvaluationCategory(
+  id: string,
+  input: EvaluationCategoryDraftInput
+): Promise<void> {
+  const col = FIRESTORE_COLLECTIONS.evaluationCategories;
+  const path = `${col}/${id}`;
+  const clean = sanitizeEvaluationCategoryInput(input);
+  try {
+    await updateDoc(doc(db, col, id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteEvaluationCategory(id: string): Promise<void> {
+  const col = FIRESTORE_COLLECTIONS.evaluationCategories;
   const path = `${col}/${id}`;
   try {
     await deleteDoc(doc(db, col, id));

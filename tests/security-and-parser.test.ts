@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { parseArabicCommandLocally } from '../src/lib/onDeviceVoiceParser';
-import { sanitizeEvaluationInput, type PerformanceEvaluation } from '../src/types/quality';
+import {
+  getCategoryItemLabel,
+  getCategoryLabel,
+  normalizeCategoryId,
+  sanitizeEvaluationInput,
+  setActiveEvaluationCategories,
+  type EvaluationCategoryItem,
+  type PerformanceEvaluation,
+} from '../src/types/quality';
 import {
   buildBackupPayload,
   parseAndValidateBackupJson,
@@ -488,7 +496,8 @@ runTest('Release updater parses Beta (beta-v1.0.35) and Production (v1.0.35) tag
 });
 
 runTest('Beta channel isolates all Firestore collections and localStorage keys from Production', () => {
-  assert.equal(FIRESTORE_BASE_COLLECTIONS.length, 7);
+  assert.equal(FIRESTORE_BASE_COLLECTIONS.length, 8);
+  assert.ok(FIRESTORE_BASE_COLLECTIONS.includes('evaluationCategories'));
   for (const col of FIRESTORE_BASE_COLLECTIONS) {
     assert.equal(resolveFirestoreCollectionName(col, false), col);
     assert.equal(resolveFirestoreCollectionName(col, true), `beta_${col}`);
@@ -505,6 +514,77 @@ runTest('Beta channel isolates all Firestore collections and localStorage keys f
     resolveChannelStorageKey('giza_quality_local_evaluations_v1', true),
     'giza_quality_local_evaluations_v1_beta'
   );
+});
+
+runTest('Custom evaluation categories resolve labels, preserve IDs through sanitization and backup, and work in voice parser', () => {
+  const customCategories: EvaluationCategoryItem[] = [
+    {
+      id: 'cat_labs_01',
+      ownerId: 'u1',
+      name: 'المعامل والقاعات الدراسية',
+      itemLabel: 'معمل / قاعة',
+      sortOrder: 1,
+    },
+    {
+      id: 'cat_staff_02',
+      ownerId: 'u1',
+      name: 'الموظفون والإداريون',
+      itemLabel: 'موظف',
+      sortOrder: 2,
+    },
+  ];
+  setActiveEvaluationCategories(customCategories);
+
+  assert.equal(normalizeCategoryId('cat_labs_01'), 'cat_labs_01');
+  assert.equal(normalizeCategoryId('invalid category!!'), 'faculty');
+  assert.equal(getCategoryLabel('cat_labs_01', customCategories), 'المعامل والقاعات الدراسية');
+  assert.equal(getCategoryItemLabel('cat_staff_02', customCategories), 'موظف');
+
+  const sanitized = sanitizeEvaluationInput({
+    facultyName: 'معمل الحاسب الآلي 1',
+    academicCategory: 'cat_labs_01',
+    academicTitle: '',
+    department: '',
+    courseName: '',
+    evaluationDate: '2026-12-09',
+    performanceScore: 92,
+    studentSatisfaction: 90,
+    commitmentScore: 95,
+    academicQuality: 91,
+    notes: 'جاهزية ممتازة للأجهزة والتكييف',
+    source: 'manual',
+  });
+  assert.equal(sanitized.academicCategory, 'cat_labs_01');
+  assert.equal(sanitized.academicTitle, 'معمل / قاعة');
+  assert.equal(sanitized.department, 'المعامل والقاعات الدراسية');
+
+  const customEval: PerformanceEvaluation = {
+    ...sampleHistory[0],
+    id: 'eval_custom_1',
+    facultyName: 'معمل الحاسب الآلي 1',
+    academicCategory: 'cat_labs_01',
+    academicTitle: 'معمل / قاعة',
+    department: 'المعامل والقاعات الدراسية',
+  };
+  const backup = buildBackupPayload([customEval], 'مسؤول الجودة');
+  const restored = parseAndValidateBackupJson(JSON.stringify(backup), []);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.equal(restored.recordsToImport[0].academicCategory, 'cat_labs_01');
+  }
+
+  const parsedVoice = parseArabicCommandLocally(
+    'قيّم معمل الحاسب 1 ممتاز 95%',
+    sampleHistory,
+    customCategories
+  );
+  assert.equal(parsedVoice.action, 'create_evaluations');
+  assert.equal(parsedVoice.evaluations.length, 1);
+  assert.equal(parsedVoice.evaluations[0].academicCategory, 'cat_labs_01');
+  assert.match(parsedVoice.evaluations[0].facultyName, /معمل الحاسب 1/);
+  assert.equal(parsedVoice.evaluations[0].performanceScore, 95);
+
+  setActiveEvaluationCategories([]);
 });
 
 if (!process.exitCode) {

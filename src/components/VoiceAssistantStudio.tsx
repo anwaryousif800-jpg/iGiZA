@@ -21,6 +21,7 @@ import {
   getTodayIsoDate,
   sanitizeEvaluationInput,
   type AssistantApiResponse,
+  type EvaluationCategoryItem,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
@@ -96,6 +97,7 @@ interface VoiceAssistantStudioProps {
   surveyRoster: SurveyRosterMember[];
   surveyQuestions: SurveyQuestionItem[];
   surveyCriteria: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
@@ -131,6 +133,7 @@ export function VoiceAssistantStudio({
   surveyRoster,
   surveyQuestions,
   surveyCriteria,
+  evaluationCategories = [],
   onSaveExtractedEvaluations,
   onAddRosterMember,
   onUpdateRosterMember,
@@ -237,14 +240,20 @@ export function VoiceAssistantStudio({
       .slice(0, 20)
       .map(
         (e) =>
-          `${e.facultyName} (${getCategoryLabel(e.academicCategory)} - ${e.department}) بتاريخ ${e.evaluationDate}: أداء ${e.performanceScore}%، رضا طلاب ${e.studentSatisfaction}%، التقدير ${e.performanceGrade}`
+          `${e.facultyName} (${getCategoryLabel(e.academicCategory, evaluationCategories)} - ${e.department}) بتاريخ ${e.evaluationDate}: أداء ${e.performanceScore}%، رضا طلاب ${e.studentSatisfaction}%، التقدير ${e.performanceGrade}`
       )
       .join('\n');
+    const customCategories = evaluationCategories.map((c) => ({
+      id: c.id,
+      name: c.name,
+      itemLabel: c.itemLabel,
+    }));
 
     return {
       todayDate: getTodayIsoDate(),
       existingNames,
       summaryContext: summaryLines,
+      customCategories,
     };
   };
 
@@ -414,6 +423,7 @@ export function VoiceAssistantStudio({
               extractedText: prepared.extractedText,
               todayDate: ctx.todayDate,
               existingNames: ctx.existingNames,
+              customCategories: ctx.customCategories,
               speakReply: autoSpeak,
             }),
           });
@@ -606,7 +616,7 @@ export function VoiceAssistantStudio({
         setProcessing(true);
         setStatusLabel('جارٍ تسجيل التقييم الصوتي وحفظه تلقائياً...');
         try {
-          const parsed = parseArabicCommandLocally(spoken, evaluations);
+          const parsed = parseArabicCommandLocally(spoken, evaluations, evaluationCategories);
           await handleAssistantPayload(parsed, 'voice');
           setTextInput('');
         } catch (err) {
@@ -773,7 +783,7 @@ export function VoiceAssistantStudio({
     setStatusLabel('جارٍ استخراج التقييم وحفظه تلقائياً...');
     try {
       if (isNativeApiMissing()) {
-        const localResult = parseArabicCommandLocally(trimmed, evaluations);
+        const localResult = parseArabicCommandLocally(trimmed, evaluations, evaluationCategories);
         await handleAssistantPayload(localResult, 'text');
         setTextInput('');
         return;
@@ -798,7 +808,7 @@ export function VoiceAssistantStudio({
     } catch (err) {
       // Automatic fallback to on-device Arabic engine if remote server is unreachable
       try {
-        const localFallback = parseArabicCommandLocally(trimmed, evaluations);
+        const localFallback = parseArabicCommandLocally(trimmed, evaluations, evaluationCategories);
         await handleAssistantPayload(localFallback, 'text');
         setTextInput('');
         return;
@@ -866,6 +876,7 @@ export function VoiceAssistantStudio({
             surveyRoster={surveyRoster}
             surveyQuestions={surveyQuestions}
             surveyCriteria={surveyCriteria}
+            evaluationCategories={evaluationCategories}
             autoSpeak={autoSpeak}
             onSaveExtractedEvaluations={onSaveExtractedEvaluations}
             onAddRosterMember={onAddRosterMember}
@@ -1287,7 +1298,8 @@ export function VoiceAssistantStudio({
                             {item.facultyName}
                           </td>
                           <td className="px-3 py-2.5 text-[#3E5C51]">
-                            {getCategoryLabel(item.academicCategory)} · {item.department}
+                            {getCategoryLabel(item.academicCategory, evaluationCategories)} ·{' '}
+                            {item.department}
                           </td>
                           <td className="px-3 py-2.5 text-center font-tabular text-[#3E5C51]">
                             {item.evaluationDate}

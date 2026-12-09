@@ -17,16 +17,20 @@ import {
   Upload,
   Bell,
   Megaphone,
+  Layers,
+  Tag,
 } from 'lucide-react';
 import {
   archiveEvaluationRecord,
   auth,
   completeDesktopRedirectSignIn,
+  createEvaluationCategory,
   createEvaluationRecord,
   createSurveyCriterion,
   createSurveyQuestion,
   createSurveyRosterMember,
   createVoiceLog,
+  deleteEvaluationCategory,
   deleteEvaluationRecord,
   deleteSurveyCriterion,
   deleteSurveyQuestion,
@@ -36,11 +40,13 @@ import {
   seedSampleEvaluations,
   signOutUser,
   subscribeToAnnouncements,
+  subscribeToEvaluationCategories,
   subscribeToEvaluations,
   subscribeToSurveyCriteria,
   subscribeToSurveyQuestions,
   subscribeToSurveyRoster,
   subscribeToVoiceLogs,
+  updateEvaluationCategory,
   updateEvaluationRecord,
   updateSurveyCriterion,
   updateSurveyQuestion,
@@ -56,6 +62,11 @@ import { resolveChannelStorageKey } from './lib/appUpdater';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
   getQualitativePresetForScore,
+  isBuiltInAcademicCategory,
+  setActiveEvaluationCategories,
+  type AcademicCategory,
+  type EvaluationCategoryDraftInput,
+  type EvaluationCategoryItem,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
@@ -72,6 +83,7 @@ import { GlassIcon, InstituteCrest } from './components/GlassIcon';
 import { VoiceAssistantStudio } from './components/VoiceAssistantStudio';
 import { EvaluationMatrixView } from './components/EvaluationMatrixView';
 import { EvaluationFormModal } from './components/EvaluationFormModal';
+import { EvaluationCategoriesManager } from './components/EvaluationCategoriesManager';
 import { PrintableReport } from './components/PrintableReport';
 import {
   HeaderVersionBox,
@@ -89,7 +101,7 @@ import {
   parseAndValidateBackupJson,
 } from './lib/backupRestore';
 
-type WorkspaceTab = 'voice' | 'matrix' | 'faculty' | 'assistants' | 'broadcast';
+type WorkspaceTab = 'voice' | 'matrix' | 'faculty' | 'assistants' | 'categories' | 'broadcast' | `cat:${string}`;
 
 const DISMISSED_ANNOUNCEMENTS_KEY = resolveChannelStorageKey('giza_dismissed_announcements_v1');
 const LAST_NOTIFIED_ANNOUNCEMENT_KEY = resolveChannelStorageKey(
@@ -123,6 +135,7 @@ function QualityPortalApp() {
   const [surveyRoster, setSurveyRoster] = useState<SurveyRosterMember[]>([]);
   const [surveyQuestions, setSurveyQuestions] = useState<SurveyQuestionItem[]>([]);
   const [surveyCriteria, setSurveyCriteria] = useState<SurveyCriterionItem[]>([]);
+  const [evaluationCategories, setEvaluationCategories] = useState<EvaluationCategoryItem[]>([]);
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() =>
     loadDismissedAnnouncements()
@@ -138,6 +151,7 @@ function QualityPortalApp() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<PerformanceEvaluation | null>(null);
+  const [defaultModalCategory, setDefaultModalCategory] = useState<AcademicCategory>('faculty');
 
   const [toast, setToast] = useState<string | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
@@ -178,6 +192,8 @@ function QualityPortalApp() {
         setSurveyRoster([]);
         setSurveyQuestions([]);
         setSurveyCriteria([]);
+        setEvaluationCategories([]);
+        setActiveEvaluationCategories([]);
         setAnnouncements([]);
         announcementsInitializedRef.current = false;
         setDataLoading(false);
@@ -221,6 +237,15 @@ function QualityPortalApp() {
     const unsubSurveyCriteria = subscribeToSurveyCriteria(
       user.uid,
       (items) => setSurveyCriteria(items),
+      (err) => setFatalError(err)
+    );
+
+    const unsubCategories = subscribeToEvaluationCategories(
+      user.uid,
+      (items) => {
+        setEvaluationCategories(items);
+        setActiveEvaluationCategories(items);
+      },
       (err) => setFatalError(err)
     );
 
@@ -310,6 +335,7 @@ function QualityPortalApp() {
       unsubRoster();
       unsubSurveyQuestions();
       unsubSurveyCriteria();
+      unsubCategories();
       unsubAnnouncements();
     };
   }, [authReady, user]);
@@ -339,6 +365,11 @@ function QualityPortalApp() {
     const uniqueAssistants = new Set(
       evaluations.filter((e) => e.academicCategory === 'assistant').map((e) => e.facultyName)
     ).size;
+    const uniqueCustom = new Set(
+      evaluations
+        .filter((e) => !isBuiltInAcademicCategory(e.academicCategory))
+        .map((e) => `${e.academicCategory}::${e.facultyName}`)
+    ).size;
 
     return {
       total,
@@ -348,6 +379,8 @@ function QualityPortalApp() {
       featuredCriterionCount: featuredStats.count,
       uniqueFaculty,
       uniqueAssistants,
+      uniqueCustom,
+      uniqueTotal: uniqueFaculty + uniqueAssistants + uniqueCustom,
     };
   }, [evaluations, surveyCriteria]);
 
@@ -436,6 +469,40 @@ function QualityPortalApp() {
   const handleDeleteSurveyCriterion = async (id: string) => {
     await deleteSurveyCriterion(id);
     showToast('تم حذف معيار التقييم.');
+  };
+
+  const handleAddEvaluationCategory = async (input: EvaluationCategoryDraftInput) => {
+    if (!user) return;
+    const newId = await createEvaluationCategory(user.uid, input);
+    return newId;
+  };
+
+  const handleUpdateEvaluationCategory = async (
+    id: string,
+    input: EvaluationCategoryDraftInput
+  ) => {
+    await updateEvaluationCategory(id, input);
+  };
+
+  const handleDeleteEvaluationCategory = async (id: string) => {
+    await deleteEvaluationCategory(id);
+    if (activeTab === `cat:${id}`) {
+      setActiveTab('categories');
+    }
+    showToast('تم حذف فئة التقييم المخصصة.');
+  };
+
+  const openNewEvaluationModal = (category?: AcademicCategory) => {
+    const resolvedCategory: AcademicCategory =
+      category ??
+      (activeTab === 'assistants'
+        ? 'assistant'
+        : activeTab.startsWith('cat:')
+          ? activeTab.slice(4)
+          : 'faculty');
+    setDefaultModalCategory(resolvedCategory);
+    setEditingRecord(null);
+    setModalOpen(true);
   };
 
   const handleSeedSamples = async () => {
@@ -547,6 +614,18 @@ function QualityPortalApp() {
     (item) => item.active && !dismissedAnnouncementIds.includes(item.id)
   ).length;
 
+  const customCategoryNavItems = evaluationCategories.map((cat) => {
+    const uniqueCount = new Set(
+      evaluations.filter((e) => e.academicCategory === cat.id).map((e) => e.facultyName)
+    ).size;
+    return {
+      id: `cat:${cat.id}` as WorkspaceTab,
+      label: cat.name,
+      subtitle: `${uniqueCount} ${cat.itemLabel || 'عنصر'} مقيّم`,
+      icon: Tag,
+    };
+  });
+
   const navItems: Array<{
     id: WorkspaceTab;
     label: string;
@@ -577,6 +656,16 @@ function QualityPortalApp() {
       subtitle: `${kpis.uniqueAssistants} عضو مقيّم`,
       icon: Users,
     },
+    ...customCategoryNavItems,
+    {
+      id: 'categories',
+      label: 'فئات التقييم المخصصة',
+      subtitle:
+        evaluationCategories.length > 0
+          ? `${evaluationCategories.length} فئة إضافية مفعّلة`
+          : 'أضف فئات غير التدريس',
+      icon: Layers,
+    },
     ...(isAdmin
       ? [
           {
@@ -589,8 +678,16 @@ function QualityPortalApp() {
       : []),
   ];
 
+  const activeCustomCategory = activeTab.startsWith('cat:')
+    ? evaluationCategories.find((c) => `cat:${c.id}` === activeTab) ?? null
+    : null;
+
   const safeActiveTab: WorkspaceTab =
-    activeTab === 'broadcast' && !isAdmin ? 'voice' : activeTab;
+    activeTab === 'broadcast' && !isAdmin
+      ? 'voice'
+      : activeTab.startsWith('cat:') && !activeCustomCategory
+        ? 'categories'
+        : activeTab;
   const activeNavMeta = navItems.find((n) => n.id === safeActiveTab) ?? navItems[0];
   const displayName =
     user.displayName || user.email?.split('@')[0] || 'مسؤول وحدة الجودة';
@@ -802,10 +899,7 @@ function QualityPortalApp() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setEditingRecord(null);
-                  setModalOpen(true);
-                }}
+                onClick={() => openNewEvaluationModal()}
                 className="btn-gold-glass inline-flex items-center justify-center gap-1 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ClipboardCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#042F24] shrink-0" />
@@ -905,13 +999,14 @@ function QualityPortalApp() {
               <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
-                    الأعضاء المقيّمون
+                    {kpis.uniqueCustom > 0 ? 'العناصر والأعضاء المقيّمون' : 'الأعضاء المقيّمون'}
                   </p>
                   <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
-                    {kpis.uniqueFaculty + kpis.uniqueAssistants}
+                    {kpis.uniqueTotal}
                   </p>
                   <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 truncate">
                     {kpis.uniqueFaculty} تدريس · {kpis.uniqueAssistants} معاونة
+                    {kpis.uniqueCustom > 0 ? ` · ${kpis.uniqueCustom} أخرى` : ''}
                   </p>
                 </div>
                 <div className="hidden min-[380px]:block shrink-0">
@@ -931,6 +1026,7 @@ function QualityPortalApp() {
                   surveyRoster={surveyRoster}
                   surveyQuestions={surveyQuestions}
                   surveyCriteria={surveyCriteria}
+                  evaluationCategories={evaluationCategories}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
                   onAddRosterMember={handleAddRosterMember}
                   onUpdateRosterMember={handleUpdateRosterMember}
@@ -947,14 +1043,12 @@ function QualityPortalApp() {
                   <EvaluationMatrixView
                     evaluations={evaluations}
                     surveyCriteria={surveyCriteria}
+                    evaluationCategories={evaluationCategories}
                     loading={dataLoading}
                     forcedCategory="all"
                     viewMode={matrixViewMode}
                     onViewModeChange={setMatrixViewMode}
-                    onAddManual={() => {
-                      setEditingRecord(null);
-                      setModalOpen(true);
-                    }}
+                    onAddManual={() => openNewEvaluationModal('faculty')}
                     onEditRecord={(rec) => {
                       setEditingRecord(rec);
                       setModalOpen(true);
@@ -974,14 +1068,12 @@ function QualityPortalApp() {
               <EvaluationMatrixView
                 evaluations={evaluations}
                 surveyCriteria={surveyCriteria}
+                evaluationCategories={evaluationCategories}
                 loading={dataLoading}
                 forcedCategory="all"
                 viewMode={matrixViewMode}
                 onViewModeChange={setMatrixViewMode}
-                onAddManual={() => {
-                  setEditingRecord(null);
-                  setModalOpen(true);
-                }}
+                onAddManual={() => openNewEvaluationModal('faculty')}
                 onEditRecord={(rec) => {
                   setEditingRecord(rec);
                   setModalOpen(true);
@@ -999,14 +1091,12 @@ function QualityPortalApp() {
               <EvaluationMatrixView
                 evaluations={evaluations}
                 surveyCriteria={surveyCriteria}
+                evaluationCategories={evaluationCategories}
                 loading={dataLoading}
                 forcedCategory="faculty"
                 viewMode={matrixViewMode}
                 onViewModeChange={setMatrixViewMode}
-                onAddManual={() => {
-                  setEditingRecord(null);
-                  setModalOpen(true);
-                }}
+                onAddManual={() => openNewEvaluationModal('faculty')}
                 onEditRecord={(rec) => {
                   setEditingRecord(rec);
                   setModalOpen(true);
@@ -1024,14 +1114,48 @@ function QualityPortalApp() {
               <EvaluationMatrixView
                 evaluations={evaluations}
                 surveyCriteria={surveyCriteria}
+                evaluationCategories={evaluationCategories}
                 loading={dataLoading}
                 forcedCategory="assistant"
                 viewMode={matrixViewMode}
                 onViewModeChange={setMatrixViewMode}
-                onAddManual={() => {
-                  setEditingRecord(null);
+                onAddManual={() => openNewEvaluationModal('assistant')}
+                onEditRecord={(rec) => {
+                  setEditingRecord(rec);
                   setModalOpen(true);
                 }}
+                onArchiveRecord={handleArchiveRecord}
+                onDeleteRecord={handleDeleteRecord}
+                onSeedSamples={handleSeedSamples}
+                onGoToVoice={() => setActiveTab('voice')}
+                onPrintReport={handlePrintReport}
+                onNotify={showToast}
+              />
+            )}
+
+            {safeActiveTab === 'categories' && (
+              <EvaluationCategoriesManager
+                categories={evaluationCategories}
+                evaluations={evaluations}
+                onAddCategory={handleAddEvaluationCategory}
+                onUpdateCategory={handleUpdateEvaluationCategory}
+                onDeleteCategory={handleDeleteEvaluationCategory}
+                onOpenCategoryEvaluations={(catId) => setActiveTab(`cat:${catId}`)}
+                onAddEvaluationInCategory={(catId) => openNewEvaluationModal(catId)}
+                onNotify={showToast}
+              />
+            )}
+
+            {safeActiveTab.startsWith('cat:') && activeCustomCategory && (
+              <EvaluationMatrixView
+                evaluations={evaluations}
+                surveyCriteria={surveyCriteria}
+                evaluationCategories={evaluationCategories}
+                loading={dataLoading}
+                forcedCategory={activeCustomCategory.id}
+                viewMode={matrixViewMode}
+                onViewModeChange={setMatrixViewMode}
+                onAddManual={() => openNewEvaluationModal(activeCustomCategory.id)}
                 onEditRecord={(rec) => {
                   setEditingRecord(rec);
                   setModalOpen(true);
@@ -1069,6 +1193,9 @@ function QualityPortalApp() {
         open={modalOpen}
         editingRecord={editingRecord}
         surveyCriteria={surveyCriteria}
+        evaluationCategories={evaluationCategories}
+        defaultCategory={defaultModalCategory}
+        onQuickCreateCategory={handleAddEvaluationCategory}
         onClose={() => {
           setModalOpen(false);
           setEditingRecord(null);

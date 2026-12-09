@@ -47,6 +47,13 @@ service cloud.firestore {
       return (n is int || n is float) && n >= 0 && n <= 100;
     }
 
+    function isValidCategoryId(cat) {
+      return cat is string &&
+        cat.size() >= 1 &&
+        cat.size() <= 64 &&
+        cat.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     // Validation Blueprints synchronized verbatim with firebase-blueprint.json
     function isValidUser(data) {
       return data.uid is string &&
@@ -75,7 +82,7 @@ service cloud.firestore {
         data.facultyName is string &&
         data.facultyName.size() >= 2 &&
         data.facultyName.size() <= 120 &&
-        data.academicCategory in ['faculty', 'assistant'] &&
+        isValidCategoryId(data.academicCategory) &&
         data.academicTitle is string &&
         data.academicTitle.size() >= 2 &&
         data.academicTitle.size() <= 60 &&
@@ -149,7 +156,7 @@ service cloud.firestore {
         data.facultyName is string &&
         data.facultyName.size() >= 2 &&
         data.facultyName.size() <= 120 &&
-        data.academicCategory in ['faculty', 'assistant'] &&
+        isValidCategoryId(data.academicCategory) &&
         data.academicTitle is string &&
         data.academicTitle.size() >= 2 &&
         data.academicTitle.size() <= 60 &&
@@ -194,6 +201,25 @@ service cloud.firestore {
         data.label.size() >= 2 &&
         data.label.size() <= 80 &&
         data.scoreBucket in ['work', 'students', 'commitment', 'lectures', 'overall'] &&
+        (data.sortOrder is int || data.sortOrder is float) &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluationCategory(data) {
+      return data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 80 &&
+        data.itemLabel is string &&
+        data.itemLabel.size() >= 2 &&
+        data.itemLabel.size() <= 60 &&
         (data.sortOrder is int || data.sortOrder is float) &&
         data.sortOrder >= 0 &&
         data.sortOrder <= 500 &&
@@ -466,6 +492,45 @@ service cloud.firestore {
         (existing().ownerId == request.auth.uid || isAdmin());
     }
 
+    // Collection 8: User-Defined Custom Evaluation Categories (Staff, Labs, Facilities, etc.)
+    match /evaluationCategories/{categoryId} {
+      allow get: if isSignedIn() &&
+        isValidId(categoryId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(categoryId) &&
+        isValidEvaluationCategory(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'name', 'itemLabel', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'name', 'itemLabel', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(categoryId) &&
+        isValidEvaluationCategory(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'itemLabel', 'sortOrder', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(categoryId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
     // =========================================================================
     // ISOLATED BETA («بروفا») COLLECTIONS — Identical Eight-Pillar Hardening
     // =========================================================================
@@ -728,6 +793,45 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() &&
         isValidId(criterionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 8: Isolated Beta User-Defined Custom Evaluation Categories
+    match /beta_evaluationCategories/{categoryId} {
+      allow get: if isSignedIn() &&
+        isValidId(categoryId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(categoryId) &&
+        isValidEvaluationCategory(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'name', 'itemLabel', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'name', 'itemLabel', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(categoryId) &&
+        isValidEvaluationCategory(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'itemLabel', 'sortOrder', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(categoryId) &&
         (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

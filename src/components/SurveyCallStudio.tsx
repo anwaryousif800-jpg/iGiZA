@@ -17,15 +17,18 @@ import {
   Table2,
   Plus,
 } from 'lucide-react';
-import type {
-  EvaluationDraftInput,
-  PerformanceEvaluation,
-  SurveyCriterionDraftInput,
-  SurveyCriterionItem,
-  SurveyQuestionDraftInput,
-  SurveyQuestionItem,
-  SurveyRosterDraftInput,
-  SurveyRosterMember,
+import {
+  getCategoryItemLabel,
+  getCategoryLabel,
+  type EvaluationCategoryItem,
+  type EvaluationDraftInput,
+  type PerformanceEvaluation,
+  type SurveyCriterionDraftInput,
+  type SurveyCriterionItem,
+  type SurveyQuestionDraftInput,
+  type SurveyQuestionItem,
+  type SurveyRosterDraftInput,
+  type SurveyRosterMember,
 } from '../types/quality';
 import {
   buildEvaluationDraftFromRecordedAnswers,
@@ -74,6 +77,7 @@ interface SurveyCallStudioProps {
   surveyRoster: SurveyRosterMember[];
   surveyQuestions: SurveyQuestionItem[];
   surveyCriteria: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
   autoSpeak: boolean;
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
@@ -109,6 +113,7 @@ export function SurveyCallStudio({
   surveyRoster,
   surveyQuestions,
   surveyCriteria,
+  evaluationCategories = [],
   autoSpeak,
   onSaveExtractedEvaluations,
   onAddRosterMember,
@@ -755,6 +760,7 @@ export function SurveyCallStudio({
             <SurveyRosterTable
               roster={surveyRoster}
               evaluations={evaluations}
+              evaluationCategories={evaluationCategories}
               onAdd={onAddRosterMember}
               onUpdate={onUpdateRosterMember}
               onDelete={onDeleteRosterMember}
@@ -958,7 +964,7 @@ export function SurveyCallStudio({
                         />
                         <span>{c.facultyName}</span>
                         <span className="text-[10px] opacity-70">
-                          ({c.academicCategory === 'assistant' ? 'معيد' : 'دكتور'})
+                          ({getCategoryItemLabel(c.academicCategory, evaluationCategories)})
                         </span>
                       </button>
                     );
@@ -1003,7 +1009,7 @@ export function SurveyCallStudio({
                       {activeCandidate.facultyName}
                     </h4>
                     <p className="text-xs text-white/75">
-                      {activeCandidate.academicCategory === 'assistant' ? 'الهيئة المعاونة' : 'هيئة التدريس'} ·{' '}
+                      {getCategoryLabel(activeCandidate.academicCategory, evaluationCategories)} ·{' '}
                       {activeCandidate.department} · السؤال الحالي:{' '}
                       <span className="text-[#F3DC9B] font-bold">{activeQuestion.shortLabel}</span>
                     </p>

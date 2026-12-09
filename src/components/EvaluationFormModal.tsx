@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { X, Save, Loader2, ClipboardCheck, SlidersHorizontal } from 'lucide-react';
+import { X, Save, Loader2, ClipboardCheck, SlidersHorizontal, Plus, Check } from 'lucide-react';
 import {
   ASSISTANT_TITLES,
   computePerformanceGrade,
+  CUSTOM_UNIT_SUGGESTIONS,
   DEPARTMENTS,
   FACULTY_TITLES,
   FIELD_LIMITS,
+  getCategoryItemLabel,
+  getCategoryLabel,
   getQualitativePresetForScore,
   getTodayIsoDate,
+  isBuiltInAcademicCategory,
   QUALITATIVE_LEVELS,
   type AcademicCategory,
+  type EvaluationCategoryDraftInput,
+  type EvaluationCategoryItem,
   type EvaluationDraftInput,
   type PerformanceEvaluation,
   type SurveyCriterionItem,
@@ -27,6 +33,9 @@ interface EvaluationFormModalProps {
   open: boolean;
   editingRecord: PerformanceEvaluation | null;
   surveyCriteria?: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
+  defaultCategory?: AcademicCategory;
+  onQuickCreateCategory?: (input: EvaluationCategoryDraftInput) => Promise<string | void>;
   onClose: () => void;
   onSubmit: (data: EvaluationDraftInput, editingId?: string) => Promise<void>;
 }
@@ -40,6 +49,9 @@ export function EvaluationFormModal({
   open,
   editingRecord,
   surveyCriteria = [],
+  evaluationCategories = [],
+  defaultCategory = 'faculty',
+  onQuickCreateCategory,
   onClose,
   onSubmit,
 }: EvaluationFormModalProps) {
@@ -60,10 +72,17 @@ export function EvaluationFormModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Quick inline custom category creation right inside the modal
+  const [quickCatOpen, setQuickCatOpen] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [quickCatSaving, setQuickCatSaving] = useState(false);
+
   useEffect(() => {
     if (!open) return;
     setError(null);
     setShowExactSliders(false);
+    setQuickCatOpen(false);
+    setQuickCatName('');
 
     const initialScores: Record<string, number> = {};
     if (editingRecord) {
@@ -82,10 +101,18 @@ export function EvaluationFormModal({
       }
       setNotes(stripStructuredCriteriaNoteSuffix(editingRecord.notes));
     } else {
+      const startCat = defaultCategory || 'faculty';
+      const isCustom = !isBuiltInAcademicCategory(startCat);
       setFacultyName('');
-      setAcademicCategory('faculty');
-      setAcademicTitle('دكتور');
-      setDepartment(DEPARTMENTS[0]);
+      setAcademicCategory(startCat);
+      setAcademicTitle(
+        isCustom
+          ? getCategoryItemLabel(startCat, evaluationCategories)
+          : startCat === 'assistant'
+            ? 'معيد'
+            : 'دكتور'
+      );
+      setDepartment(isCustom ? CUSTOM_UNIT_SUGGESTIONS[0] : DEPARTMENTS[0]);
       setCourseName('');
       setEvaluationDate(getTodayIsoDate());
       for (const col of criteriaColumns) {
@@ -94,9 +121,13 @@ export function EvaluationFormModal({
       setNotes('');
     }
     setScoresByCriterionId(initialScores);
-  }, [open, editingRecord, criteriaColumns]);
+  }, [open, editingRecord, criteriaColumns, defaultCategory, evaluationCategories]);
 
   if (!open) return null;
+
+  const isCustomCategory = !isBuiltInAcademicCategory(academicCategory);
+  const activeCategoryLabel = getCategoryLabel(academicCategory, evaluationCategories);
+  const activeItemLabel = getCategoryItemLabel(academicCategory, evaluationCategories);
 
   const getScoreForCriterion = (id: string): number => scoresByCriterionId[id] ?? 85;
 
@@ -144,13 +175,60 @@ export function EvaluationFormModal({
 
   const handleCategorySwitch = (cat: AcademicCategory) => {
     setAcademicCategory(cat);
-    setAcademicTitle(cat === 'assistant' ? 'معيد' : 'دكتور');
+    if (cat === 'faculty') {
+      setAcademicTitle('دكتور');
+      if (!DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+        setDepartment(DEPARTMENTS[0]);
+      }
+    } else if (cat === 'assistant') {
+      setAcademicTitle('معيد');
+      if (!DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+        setDepartment(DEPARTMENTS[0]);
+      }
+    } else {
+      setAcademicTitle(getCategoryItemLabel(cat, evaluationCategories));
+      if (DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+        setDepartment(CUSTOM_UNIT_SUGGESTIONS[0]);
+      }
+    }
+  };
+
+  const handleQuickAddCategory = async () => {
+    const clean = quickCatName.trim();
+    if (!onQuickCreateCategory || clean.length < FIELD_LIMITS.categoryName.min || quickCatSaving) {
+      return;
+    }
+    setQuickCatSaving(true);
+    try {
+      const newId = await onQuickCreateCategory({
+        name: clean,
+        itemLabel: clean,
+        sortOrder: (evaluationCategories.length + 1) * 10,
+      });
+      if (typeof newId === 'string' && newId) {
+        setAcademicCategory(newId);
+        setAcademicTitle(clean.slice(0, FIELD_LIMITS.categoryItemLabel.max));
+        if (DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+          setDepartment(CUSTOM_UNIT_SUGGESTIONS[0]);
+        }
+      }
+      setQuickCatName('');
+      setQuickCatOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إضافة الفئة الجديدة.');
+    } finally {
+      setQuickCatSaving(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (facultyName.trim().length < FIELD_LIMITS.facultyName.min) {
-      setError('يُرجى إدخال اسم عضو هيئة التدريس أو الهيئة المعاونة بشكل صحيح.');
+      setError(
+        isCustomCategory
+          ? `يُرجى إدخال اسم العنصر المراد تقييمه ضمن «${activeCategoryLabel}» بشكل صحيح.`
+          : 'يُرجى إدخال اسم عضو هيئة التدريس أو الهيئة المعاونة بشكل صحيح.'
+      );
       return;
     }
 
@@ -169,8 +247,9 @@ export function EvaluationFormModal({
         {
           facultyName: facultyName.trim(),
           academicCategory,
-          academicTitle: academicTitle.trim(),
-          department: department.trim(),
+          academicTitle: academicTitle.trim() || activeItemLabel,
+          department:
+            department.trim() || (isCustomCategory ? CUSTOM_UNIT_SUGGESTIONS[0] : DEPARTMENTS[0]),
           courseName: courseName.trim(),
           evaluationDate,
           performanceScore: aggregatedScores.performanceScore,
@@ -219,6 +298,16 @@ export function EvaluationFormModal({
     }
   };
 
+  const allCategoryButtons: Array<{ id: AcademicCategory; label: string }> = [
+    { id: 'faculty', label: 'أعضاء هيئة التدريس' },
+    { id: 'assistant', label: 'أعضاء الهيئة المعاونة' },
+    ...evaluationCategories.map((c) => ({ id: c.id, label: c.name })),
+  ];
+
+  const unitDatalistOptions = Array.from(
+    new Set<string>([...CUSTOM_UNIT_SUGGESTIONS, ...DEPARTMENTS])
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/48 p-4"
@@ -235,7 +324,7 @@ export function EvaluationFormModal({
             </GlassIcon>
             <div>
               <h2 id="eval-modal-title" className="text-lg font-extrabold text-[#064E3B]">
-                {editingRecord ? 'تعديل تقييم الأداء' : 'إضافة تقييم أداء جديد'}
+                {editingRecord ? 'تعديل تقييم الأداء' : 'إضافة تقييم جديد'}
               </h2>
               <p className="text-xs text-[#4C6A5F] mt-0.5">
                 التقدير العام المحتسب تلقائياً:{' '}
@@ -260,42 +349,73 @@ export function EvaluationFormModal({
             </div>
           )}
 
-          {/* Academic Category Segmented Toggle */}
-          <div>
-            <label className="block text-xs font-bold text-[#064E3B] mb-2">
-              الفئة الأكاديمية
-            </label>
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#065F46]/6 rounded-2xl border border-[#065F46]/10">
-              <button
-                type="button"
-                onClick={() => handleCategorySwitch('faculty')}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  academicCategory === 'faculty'
-                    ? 'bg-[#065F46] text-white shadow-sm'
-                    : 'text-[#3E5C51] hover:text-[#064E3B]'
-                }`}
-              >
-                أعضاء هيئة التدريس
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCategorySwitch('assistant')}
-                className={`py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  academicCategory === 'assistant'
-                    ? 'bg-[#065F46] text-white shadow-sm'
-                    : 'text-[#3E5C51] hover:text-[#064E3B]'
-                }`}
-              >
-                أعضاء الهيئة المعاونة
-              </button>
+          {/* Evaluation Category Selector (Built-in + User Custom Categories + Inline Add) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-[#064E3B]">
+                فئة / مجال التقييم
+              </label>
+              {onQuickCreateCategory && (
+                <button
+                  type="button"
+                  onClick={() => setQuickCatOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FCF8EC] hover:bg-[#FEF3C7] border border-[#C8A24A]/40 text-[#856114] text-[11px] font-extrabold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{quickCatOpen ? 'إلغاء' : 'إضافة فئة جديدة'}</span>
+                </button>
+              )}
+            </div>
+
+            {quickCatOpen && onQuickCreateCategory && (
+              <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-2xl bg-[#FCF8EC]/80 border border-[#C8A24A]/35">
+                <input
+                  type="text"
+                  value={quickCatName}
+                  maxLength={FIELD_LIMITS.categoryName.max}
+                  onChange={(e) => setQuickCatName(e.target.value)}
+                  placeholder="اكتب اسم الفئة الجديدة (مثال: الموظفين، المعامل، المكتبة...)"
+                  className="glass-input flex-1 min-w-[200px] px-3 py-2 rounded-xl text-xs font-semibold text-[#06281F] bg-white"
+                />
+                <button
+                  type="button"
+                  disabled={quickCatSaving || quickCatName.trim().length < 2}
+                  onClick={() => void handleQuickAddCategory()}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#065F46] hover:bg-[#047857] text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+                >
+                  {quickCatSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>حفظ واختيار</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5 p-1.5 bg-[#065F46]/6 rounded-2xl border border-[#065F46]/10">
+              {allCategoryButtons.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleCategorySwitch(opt.id)}
+                  className={`flex-1 min-w-[130px] py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    academicCategory === opt.id
+                      ? 'bg-[#065F46] text-white shadow-sm'
+                      : 'text-[#3E5C51] hover:text-[#064E3B] hover:bg-white/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Name & Title */}
+          {/* Name & Title / Classification */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-[#064E3B] mb-1.5">
-                الاسم الكامل
+                {isCustomCategory ? `اسم العنصر أو الجهة (${activeCategoryLabel})` : 'الاسم الكامل'}
               </label>
               <input
                 type="text"
@@ -303,58 +423,94 @@ export function EvaluationFormModal({
                 maxLength={FIELD_LIMITS.facultyName.max}
                 value={facultyName}
                 onChange={(e) => setFacultyName(e.target.value)}
-                placeholder="مثال: أ.د. أحمد محمود عبد الله"
+                placeholder={
+                  isCustomCategory
+                    ? `مثال: معمل الحاسب 1، أو اسم ${activeItemLabel}`
+                    : 'مثال: أ.د. أحمد محمود عبد الله'
+                }
                 className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-[#064E3B] mb-1.5">
-                الدرجة العلمية
+                {isCustomCategory ? 'الصفة / التصنيف' : 'الدرجة العلمية'}
               </label>
-              <select
-                value={academicTitle}
-                onChange={(e) => setAcademicTitle(e.target.value)}
-                className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
-              >
-                {titleChoices.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+              {isCustomCategory ? (
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.academicTitle.max}
+                  value={academicTitle}
+                  onChange={(e) => setAcademicTitle(e.target.value)}
+                  placeholder={activeItemLabel}
+                  className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
+                />
+              ) : (
+                <select
+                  value={academicTitle}
+                  onChange={(e) => setAcademicTitle(e.target.value)}
+                  className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
+                >
+                  {titleChoices.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
-          {/* Department, Course, Date */}
+          {/* Department / Unit, Course / Details, Date */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-[#064E3B] mb-1.5">
-                القسم العلمي
+                {isCustomCategory ? 'القسم / الإدارة / الموقع' : 'القسم العلمي'}
               </label>
-              <select
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
-              >
-                {DEPARTMENTS.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
+              {isCustomCategory ? (
+                <>
+                  <input
+                    type="text"
+                    list="custom-unit-suggestions-list"
+                    maxLength={FIELD_LIMITS.department.max}
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="مثال: الإدارة العامة، شؤون الطلاب، الدور الثاني..."
+                    className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
+                  />
+                  <datalist id="custom-unit-suggestions-list">
+                    {unitDatalistOptions.map((u) => (
+                      <option key={u} value={u} />
+                    ))}
+                  </datalist>
+                </>
+              ) : (
+                <select
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                  className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
+                >
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-bold text-[#064E3B] mb-1.5">
-                المقرر الدراسي (اختياري)
+                {isCustomCategory ? 'التفاصيل / النطاق (اختياري)' : 'المقرر الدراسي (اختياري)'}
               </label>
               <input
                 type="text"
                 maxLength={FIELD_LIMITS.courseName.max}
                 value={courseName}
                 onChange={(e) => setCourseName(e.target.value)}
-                placeholder="مثال: المحاسبة الإدارية"
+                placeholder={
+                  isCustomCategory ? 'مثال: الفترة الصباحية، تجهيز الأجهزة...' : 'مثال: المحاسبة الإدارية'
+                }
                 className="glass-input w-full px-3.5 py-2.5 rounded-xl text-sm text-[#06281F]"
               />
             </div>

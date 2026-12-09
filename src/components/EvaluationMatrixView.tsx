@@ -22,6 +22,7 @@ import {
   getSourceLabel,
   GRADE_OPTIONS,
   type AcademicCategory,
+  type EvaluationCategoryItem,
   type PerformanceEvaluation,
   type PerformanceGrade,
   type SurveyCriterionItem,
@@ -40,6 +41,7 @@ import { GlassIcon } from './GlassIcon';
 interface EvaluationMatrixViewProps {
   evaluations: PerformanceEvaluation[];
   surveyCriteria?: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
   loading: boolean;
   forcedCategory?: AcademicCategory | 'all';
   viewMode: 'detailed' | 'matrix';
@@ -57,6 +59,7 @@ interface EvaluationMatrixViewProps {
 export const EvaluationMatrixView = memo(function EvaluationMatrixView({
   evaluations,
   surveyCriteria = [],
+  evaluationCategories = [],
   loading,
   forcedCategory = 'all',
   viewMode,
@@ -100,13 +103,25 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
 
   const filterDescription = useMemo(() => {
     const parts: string[] = [];
-    if (effectiveCategory === 'faculty') parts.push('أعضاء هيئة التدريس');
-    else if (effectiveCategory === 'assistant') parts.push('أعضاء الهيئة المعاونة');
-    else parts.push('جميع أعضاء هيئة التدريس والهيئة المعاونة');
-    if (departmentFilter !== 'all') parts.push(`قسم ${departmentFilter}`);
+    if (effectiveCategory !== 'all') {
+      parts.push(getCategoryLabel(effectiveCategory, evaluationCategories));
+    } else if (evaluationCategories.length > 0) {
+      parts.push('جميع فئات التقييم (الأكاديمية والمخصصة)');
+    } else {
+      parts.push('جميع أعضاء هيئة التدريس والهيئة المعاونة');
+    }
+    if (departmentFilter !== 'all') parts.push(`قسم / جهة ${departmentFilter}`);
     if (gradeFilter !== 'all') parts.push(`تقدير ${gradeFilter}`);
     return parts.join(' · ');
-  }, [effectiveCategory, departmentFilter, gradeFilter]);
+  }, [effectiveCategory, evaluationCategories, departmentFilter, gradeFilter]);
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set<string>(DEPARTMENTS);
+    for (const ev of evaluations) {
+      if (ev.department.trim()) set.add(ev.department.trim());
+    }
+    return Array.from(set);
+  }, [evaluations]);
 
   const criteriaColumns = useMemo(
     () => resolveTableCriteriaColumns(surveyCriteria),
@@ -288,14 +303,13 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
           </div>
 
           {forcedCategory === 'all' && (
-            <div className="inline-flex items-center p-1 bg-[#065F46]/6 rounded-xl border border-[#065F46]/10">
-              {(
-                [
-                  { id: 'all', label: 'الكل' },
-                  { id: 'faculty', label: 'هيئة التدريس' },
-                  { id: 'assistant', label: 'الهيئة المعاونة' },
-                ] as const
-              ).map((opt) => (
+            <div className="inline-flex flex-wrap items-center p-1 bg-[#065F46]/6 rounded-xl border border-[#065F46]/10 gap-0.5">
+              {[
+                { id: 'all', label: 'الكل' },
+                { id: 'faculty', label: 'هيئة التدريس' },
+                { id: 'assistant', label: 'الهيئة المعاونة' },
+                ...evaluationCategories.map((c) => ({ id: c.id, label: c.name })),
+              ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -313,13 +327,13 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
           )}
 
           <select
-            aria-label="تصفية حسب القسم العلمي"
+            aria-label="تصفية حسب القسم أو الإدارة"
             value={departmentFilter}
             onChange={(e) => setDepartmentFilter(e.target.value)}
             className="glass-input px-3 py-2 rounded-xl text-xs font-medium text-[#06281F]"
           >
-            <option value="all">كل الأقسام العلمية</option>
-            {DEPARTMENTS.map((dept) => (
+            <option value="all">كل الأقسام والإدارات</option>
+            {departmentOptions.map((dept) => (
               <option key={dept} value={dept}>
                 {dept}
               </option>
@@ -444,7 +458,7 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                   </td>
                   <td className="border px-3 py-3 text-[#3E5C51]">
                     <div className="font-semibold text-[#06281F]">
-                      {getCategoryLabel(row.academicCategory)}
+                      {getCategoryLabel(row.academicCategory, evaluationCategories)}
                     </div>
                     <div className="text-[11px] text-[#547166] mt-0.5">{row.department}</div>
                   </td>
@@ -547,7 +561,7 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                   </td>
                   <td className="border px-3 py-3">
                     <div className="font-semibold text-[#06281F]">
-                      {getCategoryLabel(ev.academicCategory)}
+                      {getCategoryLabel(ev.academicCategory, evaluationCategories)}
                     </div>
                     <div className="text-[11px] text-[#547166] mt-0.5">{ev.department}</div>
                   </td>

@@ -1,4 +1,7 @@
-export type AcademicCategory = 'faculty' | 'assistant';
+export type BuiltInAcademicCategory = 'faculty' | 'assistant';
+export type AcademicCategory = string;
+
+export const CATEGORY_ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 
 export type PerformanceGrade =
   | 'ممتاز'
@@ -119,6 +122,22 @@ export interface SurveyCriterionDraftInput {
   sortOrder?: number;
 }
 
+export interface EvaluationCategoryItem {
+  id: string;
+  ownerId: string;
+  name: string;
+  itemLabel: string;
+  sortOrder: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface EvaluationCategoryDraftInput {
+  name: string;
+  itemLabel?: string;
+  sortOrder?: number;
+}
+
 export interface AssistantApiResponse {
   transcript: string;
   action: 'create_evaluations' | 'person_report' | 'answer_query' | 'clarify';
@@ -164,6 +183,8 @@ export const FIELD_LIMITS = {
   questionText: { min: 3, max: 300 },
   shortLabel: { min: 2, max: 80 },
   criterionLabel: { min: 2, max: 80 },
+  categoryName: { min: 2, max: 80 },
+  categoryItemLabel: { min: 2, max: 60 },
 } as const;
 
 export const DEPARTMENTS = [
@@ -174,6 +195,29 @@ export const DEPARTMENTS = [
   'العلوم الإدارية',
   'التسويق والتجارة الإلكترونية',
 ] as const;
+
+export const CUSTOM_UNIT_SUGGESTIONS = [
+  'الإدارة العامة',
+  'شؤون الطلاب',
+  'المعامل والقاعات',
+  'المكتبة ومصادر التعلم',
+  'الشؤون المالية والإدارية',
+  'المرافق والخدمات',
+  'الأمن والنظافة',
+  'وحدة ضمان الجودة',
+] as const;
+
+export const DEFAULT_CUSTOM_CATEGORY_PRESETS: ReadonlyArray<{
+  name: string;
+  itemLabel: string;
+  hint: string;
+}> = [
+  { name: 'الموظفين والإداريين', itemLabel: 'موظف إداري', hint: 'شؤون الطلاب، الخزينة، السكرتارية، والإدارات' },
+  { name: 'المعامل والقاعات الدراسية', itemLabel: 'معمل / قاعة', hint: 'تجهيز المعامل، النظافة، أجهزة العرض، والتكييف' },
+  { name: 'شؤون الطلاب والخدمات', itemLabel: 'وحدة خدمية', hint: 'سرعة الإنجاز، حسن المعاملة، ودقة السجلات' },
+  { name: 'المكتبة ومصادر التعلم', itemLabel: 'قسم / مرفق', hint: 'توافر المراجع، التنظيم، ومساعدة الباحثين' },
+  { name: 'الأمن والنظافة والمرافق', itemLabel: 'مرفق / خدمة', hint: 'النظافة العامة، الصيانة، والانضباط الأمني' },
+];
 
 export const FACULTY_TITLES = [
   'أستاذ',
@@ -286,12 +330,22 @@ export function sanitizeEvaluationInput(input: EvaluationDraftInput): Required<E
     return (s || fallback).slice(0, max);
   };
 
-  const category: AcademicCategory =
-    input.academicCategory === 'assistant' ? 'assistant' : 'faculty';
+  const category: AcademicCategory = normalizeCategoryId(input.academicCategory);
+  const isCustom = !isBuiltInAcademicCategory(category);
+  const defaultTitle = isCustom
+    ? getCategoryItemLabel(category)
+    : category === 'assistant'
+      ? 'معيد'
+      : 'دكتور';
+  const customCatRecord = isCustom
+    ? activeEvaluationCategoriesRegistry.find((c) => c.id === category)
+    : undefined;
+  const defaultNameFallback = isCustom ? 'عنصر تقييم' : 'عضو هيئة تدريس';
+  const defaultDepartmentFallback = isCustom
+    ? customCatRecord?.name || 'الإدارة العامة'
+    : 'العلوم الإدارية';
 
-  const defaultTitle = category === 'assistant' ? 'معيد' : 'دكتور';
-
-  let facultyName = cleanStr(input.facultyName, FIELD_LIMITS.facultyName.max, 'عضو هيئة تدريس');
+  let facultyName = cleanStr(input.facultyName, FIELD_LIMITS.facultyName.max, defaultNameFallback);
   if (facultyName.length < FIELD_LIMITS.facultyName.min) {
     facultyName = `${defaultTitle} ${facultyName}`.trim();
   }
@@ -301,9 +355,9 @@ export function sanitizeEvaluationInput(input: EvaluationDraftInput): Required<E
     academicTitle = defaultTitle;
   }
 
-  let department = cleanStr(input.department, FIELD_LIMITS.department.max, 'العلوم الإدارية');
+  let department = cleanStr(input.department, FIELD_LIMITS.department.max, defaultDepartmentFallback);
   if (department.length < FIELD_LIMITS.department.min) {
-    department = 'العلوم الإدارية';
+    department = defaultDepartmentFallback;
   }
 
   const evaluationDate = DATE_REGEX.test(String(input.evaluationDate ?? ''))
@@ -437,8 +491,49 @@ export function buildPerformanceMatrix(evaluations: PerformanceEvaluation[]): {
   return { dates, rows };
 }
 
-export function getCategoryLabel(cat: AcademicCategory): string {
-  return cat === 'faculty' ? 'أعضاء هيئة التدريس' : 'الهيئة المعاونة';
+let activeEvaluationCategoriesRegistry: EvaluationCategoryItem[] = [];
+
+export function setActiveEvaluationCategories(items: EvaluationCategoryItem[]): void {
+  activeEvaluationCategoriesRegistry = Array.isArray(items) ? items : [];
+}
+
+export function getActiveEvaluationCategories(): EvaluationCategoryItem[] {
+  return activeEvaluationCategoriesRegistry;
+}
+
+export function isBuiltInAcademicCategory(
+  cat: AcademicCategory
+): cat is BuiltInAcademicCategory {
+  return cat === 'faculty' || cat === 'assistant';
+}
+
+export function normalizeCategoryId(raw: unknown): AcademicCategory {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (s === 'faculty' || s === 'assistant') return s;
+  if (s.length >= 1 && s.length <= 64 && CATEGORY_ID_REGEX.test(s)) {
+    return s;
+  }
+  return 'faculty';
+}
+
+export function getCategoryLabel(
+  cat: AcademicCategory,
+  customCategories: EvaluationCategoryItem[] = activeEvaluationCategoriesRegistry
+): string {
+  if (cat === 'faculty') return 'أعضاء هيئة التدريس';
+  if (cat === 'assistant') return 'الهيئة المعاونة';
+  const match = customCategories.find((c) => c.id === cat);
+  return match?.name || 'فئة مخصصة';
+}
+
+export function getCategoryItemLabel(
+  cat: AcademicCategory,
+  customCategories: EvaluationCategoryItem[] = activeEvaluationCategoriesRegistry
+): string {
+  if (cat === 'faculty') return 'دكتور';
+  if (cat === 'assistant') return 'معيد';
+  const match = customCategories.find((c) => c.id === cat);
+  return match?.itemLabel || match?.name || 'عنصر تقييم';
 }
 
 export function getSourceLabel(source: EvaluationSource): string {

@@ -240,24 +240,27 @@ const EVALUATION_RESPONSE_SCHEMA = {
         properties: {
           facultyName: {
             type: Type.STRING,
-            description: 'Full name of the faculty member or teaching assistant in clean Arabic (e.g., د. أحمد محمود).',
+            description:
+              'Full name of the evaluated person, staff member, lab, hall, unit, or service in clean Arabic (e.g., د. أحمد محمود، أو معمل الحاسب 1، أو شؤون الطلاب).',
           },
           academicCategory: {
             type: Type.STRING,
-            description: "Strictly 'faculty' (أعضاء هيئة التدريس: أستاذ، أستاذ مساعد، مدرس، دكتور) or 'assistant' (الهيئة المعاونة: مدرس مساعد، معيد، معيدة).",
+            description:
+              "Either 'faculty' (أعضاء هيئة التدريس), 'assistant' (الهيئة المعاونة), OR the exact custom category id from the customCategories list provided in the system prompt when the evaluated subject belongs to a user-defined custom category.",
           },
           academicTitle: {
             type: Type.STRING,
-            description: 'Academic rank in Arabic, e.g. أستاذ، أستاذ مساعد، مدرس، دكتور، مدرس مساعد، معيد.',
+            description:
+              'Academic rank or item classification in Arabic, e.g. أستاذ، أستاذ مساعد، مدرس، دكتور، مدرس مساعد، معيد، أو صفة العنصر المخصص (موظف، معمل، قاعة، خدمة، إلخ).',
           },
           department: {
             type: Type.STRING,
             description:
-              'Academic department at Giza Higher Institute of Administrative Sciences (e.g., المحاسبة والمراجعة، إدارة الأعمال، نظم المعلومات الإدارية، الاقتصاد والعلوم السياسية). Default to العلوم الإدارية if not stated.',
+              'Academic department, administrative unit, or location at Giza Higher Institute of Administrative Sciences. Default to the matching custom category name for custom items or العلوم الإدارية for academic staff if not stated.',
           },
           courseName: {
             type: Type.STRING,
-            description: 'Course or lecture name if mentioned, otherwise empty string.',
+            description: 'Course, lecture, task, or scope name if mentioned, otherwise empty string.',
           },
           evaluationDate: {
             type: Type.STRING,
@@ -310,14 +313,51 @@ const EVALUATION_RESPONSE_SCHEMA = {
   required: ['action', 'assistantReply', 'matchedNames', 'evaluations'],
 };
 
-function buildSystemInstruction(todayDate: string, existingNames: string[], summaryContext: string): string {
+interface CustomCategoryContext {
+  id: string;
+  name: string;
+  itemLabel: string;
+}
+
+const CUSTOM_CATEGORY_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function sanitizeCustomCategories(raw: unknown): CustomCategoryContext[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CustomCategoryContext[] = [];
+  for (const item of raw.slice(0, 40)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 80) : '';
+    const itemLabel = typeof obj.itemLabel === 'string' ? obj.itemLabel.trim().slice(0, 40) : '';
+    if (!CUSTOM_CATEGORY_ID_RE.test(id) || !name) continue;
+    out.push({ id, name, itemLabel: itemLabel || 'عنصر' });
+  }
+  return out;
+}
+
+function buildCustomCategoriesPromptSection(customCategories: CustomCategoryContext[]): string {
+  if (customCategories.length === 0) return '';
+  const list = customCategories
+    .map((c) => `- id="${c.id}" => الاسم: «${c.name}» (نوع العنصر: ${c.itemLabel})`)
+    .join('\n');
+  return `\nفئات التقييم المخصصة التي أضافها المستخدم (بخلاف أعضاء هيئة التدريس والهيئة المعاونة):\n${list}\nمهم جداً: إذا كان المتحدث يقيّم عنصراً أو شخصاً أو مرفقاً أو خدمة تنتمي إلى إحدى هذه الفئات المخصصة، استخدم في حقل academicCategory الـ id الدقيق الخاص بتلك الفئة (مثل "${customCategories[0].id}")، واستخدم في academicTitle نوع العنصر الخاص بها (مثل «${customCategories[0].itemLabel}»).\n`;
+}
+
+function buildSystemInstruction(
+  todayDate: string,
+  existingNames: string[],
+  summaryContext: string,
+  customCategories: CustomCategoryContext[] = []
+): string {
+  const customCategoriesBlock = buildCustomCategoriesPromptSection(customCategories);
   return `أنت المساعد الصوتي الشخصي لوحدة ضمان الجودة في معهد الجيزة العالي للعلوم الإدارية — وبتتكلم مع المستخدم بأسلوب ودود وطبيعي جداً باللهجة المصرية الراقية وكأنك صاحبه وزميله القريب اللي تعرفه بقالك سنين (محترم، دقيق جداً في الأرقام والأسماء، دمك خفيف بهدوء، وعمرك ما تكون رسمي جامد أو آلي).
-مهمتك مساعدة المستخدم في تسجيل ومراجعة تقييمات أداء أعضاء هيئة التدريس (أستاذ، أستاذ مساعد، مدرس، دكتور) وأعضاء الهيئة المعاونة (مدرس مساعد، معيد، معيدة) بأقصى دقة ممكنة سواء بالكلام الطبيعي أو بتقييم من 1 إلى 5 أو بنسبة مئوية.
+مهمتك مساعدة المستخدم في تسجيل ومراجعة تقييمات أداء أعضاء هيئة التدريس (أستاذ، أستاذ مساعد، مدرس، دكتور) وأعضاء الهيئة المعاونة (مدرس مساعد، معيد، معيدة) وكذلك أي فئات تقييم مخصصة أضافها المستخدم (مثل الموظفين، المعامل والقاعات، شؤون الطلاب، المكتبة، النظافة والمرافق، إلخ) بأقصى دقة ممكنة سواء بالكلام الطبيعي أو بتقييم من 1 إلى 5 أو بنسبة مئوية.
 
 تاريخ اليوم هو: ${todayDate}
-أسماء أعضاء هيئة التدريس والهيئة المعاونة المسجلين سابقاً في النظام (استخدم نفس الصياغة الدقيقة للاسم عند تطابق النطق):
+أسماء الأعضاء والعناصر المسجلين سابقاً في النظام (استخدم نفس الصياغة الدقيقة للاسم عند تطابق النطق):
 ${existingNames.length > 0 ? existingNames.join('، ') : 'لا توجد أسماء مسجلة بعد.'}
-
+${customCategoriesBlock}
 ملخص أحدث البيانات المسجلة حالياً للإجابة عن الاستفسارات:
 ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
 
@@ -349,12 +389,12 @@ ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
    - مثال 2: «المعيدة سارة ممتازة مع الطلاب في السكاشن بس غير ملتزمة في الشغل والمواعيد»:
      • studentSatisfaction = 94، academicQuality = 92
      • commitmentScore = 48، performanceScore = 52
-3. إذا ذكر المستخدم تقييماً لأكثر من شخص في جملة واحدة، استخرج كل شخص كتقييم مستقل ودقيق داخل مصفوفة evaluations دون فقدان أي شخص.
+3. إذا ذكر المستخدم تقييماً لأكثر من شخص أو عنصر في جملة واحدة، استخرج كل واحد كتقييم مستقل ودقيق داخل مصفوفة evaluations دون فقدان أي عنصر.
 4. إذا ذكر المستخدم "النهارده" أو "اليوم" أو لم يذكر تاريخاً، استخدم ${todayDate}. وإذا ذكر "امبارح" أو "أول امبارح" أو يوم سابق، احسب التاريخ بدقة YYYY-MM-DD.
 5. حدد performanceGrade بدقة من هذه القيم فقط: 'ممتاز' (>=90)، 'جيد جداً' (80-89)، 'جيد' (70-79)، 'مقبول' (60-69)، 'يحتاج تحسين' (<60).
-6. صنّف academicCategory بدقة: 'assistant' للمعيد / المعيدة / المدرس المساعد / السكشن، و'faculty' للدكتور / الدكتورة / الأستاذ / المدرس / المحاضرة.
+6. صنّف academicCategory بدقة: 'assistant' للمعيد / المعيدة / المدرس المساعد / السكشن، و'faculty' للدكتور / الدكتورة / الأستاذ / المدرس / المحاضرة، أو الـ id الدقيق للفئة المخصصة المطابقة من قائمة فئات التقييم المخصصة أعلاه.
 7. البحث الفوري والتقارير الفردية (action = "person_report"):
-   - إذا سأل المستخدم عن شخص واحد أو أكثر من الأسماء المسجلة (مثل «عايز أعرف تقييم دكتور طارق» أو «تقرير طارق وسارة» أو ذكر أسماءهم بدون تقييم جديد)، اجعل action = "person_report"، وضع أسماءهم الدقيقة في matchedNames، واجعل evaluations = [].
+   - إذا سأل المستخدم عن شخص أو عنصر واحد أو أكثر من الأسماء المسجلة (مثل «عايز أعرف تقييم دكتور طارق» أو «تقرير طارق وسارة» أو ذكر أسماءهم بدون تقييم جديد)، اجعل action = "person_report"، وضع أسماءهم الدقيقة في matchedNames، واجعل evaluations = [].
 8. أسلوب assistantReply: رد مصري دافئ وقريب للقلب كأنك بتكلم صاحبك اللي تعرفه بقالك سنين (جملة أو جملتين قصار ومباشرين)، وبدون ذكر أي رسوم بيانية أو تحليلات.`;
 }
 
@@ -457,19 +497,21 @@ async function parseDocumentEvaluations(params: {
   extractedText?: string;
   todayDate: string;
   existingNames: string[];
+  customCategories?: CustomCategoryContext[];
 }) {
-  const docSystemInstruction = `أنت محلل تقارير جودة أكاديمية خبير في وحدة ضمان الجودة بمعهد الجيزة العالي للعلوم الإدارية.
-مهمتك قراءة الملف المرفق (${params.fileName} - صيغة ${params.fileKind.toUpperCase()}) واستخراج كل تقييمات أداء أعضاء هيئة التدريس والهيئة المعاونة الموجودة به بدقة عالية.
+  const customBlock = buildCustomCategoriesPromptSection(params.customCategories ?? []);
+  const docSystemInstruction = `أنت محلل تقارير جودة أكاديمية وإدارية خبير في وحدة ضمان الجودة بمعهد الجيزة العالي للعلوم الإدارية.
+مهمتك قراءة الملف المرفق (${params.fileName} - صيغة ${params.fileKind.toUpperCase()}) واستخراج كل تقييمات الأداء الموجودة به بدقة عالية (سواء لأعضاء هيئة التدريس أو الهيئة المعاونة أو أي فئات مخصصة).
 تاريخ اليوم الافتراضي إذا لم يُذكر تاريخ داخل الملف: ${params.todayDate}.
 الأسماء المسجلة سابقاً بالنظام (طابقها عند تشابه الاسم): ${params.existingNames.length > 0 ? params.existingNames.join('، ') : 'لا توجد أسماء مسجلة بعد.'}
-
+${customBlock}
 قواعد الاستخراج الصارمة:
-1. استخرج كل شخص/صف تقييم موجود في التقرير أو الجدول (بحد أقصى 50 تقييماً في الملف الواحد) واجعل action = "create_evaluations" ومصفوفة matchedNames فارغة [].
-2. افصل بدقة بين: الأداء في العمل (performanceScore)، ورضا الطلاب والتعامل (studentSatisfaction)، والالتزام (commitmentScore)، وجودة المحاضرات والشرح (academicQuality).
+1. استخرج كل شخص/عنصر/صف تقييم موجود في التقرير أو الجدول (بحد أقصى 50 تقييماً في الملف الواحد) واجعل action = "create_evaluations" ومصفوفة matchedNames فارغة [].
+2. افصل بدقة بين: الأداء في العمل (performanceScore)، ورضا الطلاب/المستفيدين (studentSatisfaction)، والالتزام (commitmentScore)، وجودة التنفيذ/المحاضرات (academicQuality).
 3. إذا وردت الدرجة بالوصف فقط (ممتاز / جيد جداً / جيد / مقبول / ضعيف) حوّلها لرقم متوازن (95 / 85 / 76 / 65 / 48). وإذا وردت درجة من 10 أو 5 حوّلها لنسبة مئوية من 100.
-4. صنّف academicCategory إلى 'assistant' للمعيدين والمدرسين المساعدين و'faculty' للدكاترة والأساتذة والمدرسين.
-5. اكتب في notes ملخصاً واضحاً للملاحظات الواردة في الملف لكل شخص.
-6. إذا لم يحتوي الملف على أي تقييمات أو أسماء أعضاء، اجعل action = "clarify" وأخبر المستخدم بلطف في assistantReply.`;
+4. صنّف academicCategory إلى 'assistant' للمعيدين والمدرسين المساعدين و'faculty' للدكاترة والأساتذة والمدرسين، أو الـ id الدقيق للفئة المخصصة المطابقة من القائمة أعلاه.
+5. اكتب في notes ملخصاً واضحاً للملاحظات الواردة في الملف لكل عنصر.
+6. إذا لم يحتوي الملف على أي تقييمات أو أسماء، اجعل action = "clarify" وأخبر المستخدم بلطف في assistantReply.`;
 
   const config = {
     systemInstruction: docSystemInstruction,
@@ -614,10 +656,16 @@ async function parseEvaluationCommand(
   userText: string,
   todayDate: string,
   existingNames: string[],
-  summaryContext: string
+  summaryContext: string,
+  customCategories: CustomCategoryContext[] = []
 ) {
   const config = {
-    systemInstruction: buildSystemInstruction(todayDate, existingNames, summaryContext),
+    systemInstruction: buildSystemInstruction(
+      todayDate,
+      existingNames,
+      summaryContext,
+      customCategories
+    ),
     responseMimeType: 'application/json',
     responseSchema: EVALUATION_RESPONSE_SCHEMA,
   };
@@ -841,6 +889,7 @@ async function startServer() {
         todayDate = new Date().toISOString().slice(0, 10),
         existingNames = [],
         summaryContext = '',
+        customCategories = [],
         speakReply = true,
       } = req.body ?? {};
 
@@ -879,6 +928,7 @@ async function startServer() {
       const safeNames = Array.isArray(existingNames)
         ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
         : [];
+      const safeCustomCategories = sanitizeCustomCategories(customCategories);
       const transcript = await transcribeArabicAudio(audioBase64, safeMime, safeNames);
 
       if (!transcript) {
@@ -893,7 +943,8 @@ async function startServer() {
         transcript,
         safeTodayDate,
         safeNames,
-        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : ''
+        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : '',
+        safeCustomCategories
       );
 
       // Step 3: Optional Arabic voice reply
@@ -939,6 +990,7 @@ async function startServer() {
         todayDate = new Date().toISOString().slice(0, 10),
         existingNames = [],
         summaryContext = '',
+        customCategories = [],
         speakReply = false,
       } = req.body ?? {};
 
@@ -954,12 +1006,14 @@ async function startServer() {
       const safeNames = Array.isArray(existingNames)
         ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
         : [];
+      const safeCustomCategories = sanitizeCustomCategories(customCategories);
 
       const parsed = await parseEvaluationCommand(
         text.trim().slice(0, 2000),
         safeTodayDate,
         safeNames,
-        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : ''
+        typeof summaryContext === 'string' ? summaryContext.slice(0, 3000) : '',
+        safeCustomCategories
       );
 
       const audioReplyBase64 = speakReply
@@ -1006,6 +1060,7 @@ async function startServer() {
         extractedText,
         todayDate = new Date().toISOString().slice(0, 10),
         existingNames = [],
+        customCategories = [],
         speakReply = false,
       } = req.body ?? {};
 
@@ -1028,6 +1083,7 @@ async function startServer() {
       const safeNames = Array.isArray(existingNames)
         ? existingNames.filter((n): n is string => typeof n === 'string').slice(0, 100)
         : [];
+      const safeCustomCategories = sanitizeCustomCategories(customCategories);
 
       if (fileKind === 'pdf') {
         if (typeof pdfBase64 !== 'string' || pdfBase64.length < 32) {
@@ -1057,6 +1113,7 @@ async function startServer() {
         extractedText: fileKind !== 'pdf' ? String(extractedText).slice(0, 58000) : undefined,
         todayDate: safeTodayDate,
         existingNames: safeNames,
+        customCategories: safeCustomCategories,
       });
 
       const evaluations = Array.isArray(parsed.evaluations) ? parsed.evaluations.slice(0, 50) : [];

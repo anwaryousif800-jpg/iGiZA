@@ -66,8 +66,10 @@
         },
         "academicCategory": {
           "type": "string",
-          "enum": ["faculty", "assistant"],
-          "description": "Classification: faculty (أعضاء هيئة التدريس) or assistant (الهيئة المعاونة)."
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Classification ID: 'faculty' (أعضاء هيئة التدريس), 'assistant' (الهيئة المعاونة), or a user-defined custom EvaluationCategoryItem ID."
         },
         "academicTitle": {
           "type": "string",
@@ -288,8 +290,10 @@
         },
         "academicCategory": {
           "type": "string",
-          "enum": ["faculty", "assistant"],
-          "description": "Whether this person is faculty (دكتور/هيئة تدريس) or assistant (معيد/هيئة معاونة)."
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Category ID: 'faculty', 'assistant', or a user-defined custom EvaluationCategoryItem ID."
         },
         "academicTitle": {
           "type": "string",
@@ -440,6 +444,54 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "EvaluationCategoryItem": {
+      "title": "EvaluationCategoryItem",
+      "description": "User-defined custom evaluation category (e.g., Administrative Staff, Labs & Halls, Facilities, Student Affairs) alongside built-in faculty and assistant categories.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator who owns this custom category."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Arabic display name of the custom evaluation category."
+        },
+        "itemLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Default singular label for evaluated items/people in this category (e.g., موظف إداري، معمل / قاعة)."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display order in sidebar and filters (0-500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "itemLabel",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -471,6 +523,10 @@
       "schema": { "$ref": "#/entities/SurveyCriterionItem" },
       "description": "User-managed editable list of evaluation criteria options (Add, Edit, Delete) for survey questions."
     },
+    "/evaluationCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/EvaluationCategoryItem" },
+      "description": "User-defined custom evaluation categories (e.g., staff, labs, facilities) isolated per evaluator."
+    },
     "/beta_users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Isolated Beta (بروفا) private profile documents for Quality Assurance Unit evaluators."
@@ -498,6 +554,10 @@
     "/beta_surveyCriteria/{criterionId}": {
       "schema": { "$ref": "#/entities/SurveyCriterionItem" },
       "description": "Isolated Beta (بروفا) user-managed editable list of evaluation criteria options for survey questions."
+    },
+    "/beta_evaluationCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/EvaluationCategoryItem" },
+      "description": "Isolated Beta (بروفا) user-defined custom evaluation categories."
     }
   }
 }

@@ -1,6 +1,8 @@
 import {
   getTodayIsoDate,
+  normalizeCategoryId,
   sanitizeEvaluationInput,
+  type AcademicCategory,
   type EvaluationDraftInput,
   type EvaluationSource,
   type PerformanceEvaluation,
@@ -13,7 +15,7 @@ const MAX_BACKUP_RECORDS = 2000;
 
 export interface BackupEvaluationEntry {
   facultyName: string;
-  academicCategory: 'faculty' | 'assistant';
+  academicCategory: AcademicCategory;
   academicTitle: string;
   department: string;
   courseName: string;
@@ -74,7 +76,7 @@ export function buildBackupPayload(
 ): QualityBackupPayload {
   const entries: BackupEvaluationEntry[] = evaluations.map((item) => ({
     facultyName: item.facultyName,
-    academicCategory: item.academicCategory === 'assistant' ? 'assistant' : 'faculty',
+    academicCategory: normalizeCategoryId(item.academicCategory),
     academicTitle: item.academicTitle,
     department: item.department,
     courseName: item.courseName,
@@ -216,7 +218,7 @@ export function parseAndValidateBackupJson(
     const perfScore = typeof item.performanceScore === 'number' ? item.performanceScore : 85;
     const clean = sanitizeEvaluationInput({
       facultyName,
-      academicCategory: item.academicCategory === 'assistant' ? 'assistant' : 'faculty',
+      academicCategory: normalizeCategoryId(item.academicCategory),
       academicTitle: typeof item.academicTitle === 'string' ? item.academicTitle : '',
       department: typeof item.department === 'string' ? item.department : '',
       courseName: typeof item.courseName === 'string' ? item.courseName : '',
