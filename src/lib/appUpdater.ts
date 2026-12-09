@@ -23,6 +23,39 @@ export const CURRENT_APP_CHANNEL: AppReleaseChannel =
 
 export const IS_BETA_CHANNEL = CURRENT_APP_CHANNEL === 'beta';
 
+export const FIRESTORE_BASE_COLLECTIONS = [
+  'users',
+  'evaluations',
+  'voiceLogs',
+  'announcements',
+  'surveyRoster',
+  'surveyQuestions',
+  'surveyCriteria',
+] as const;
+
+export type FirestoreCollectionBaseName = (typeof FIRESTORE_BASE_COLLECTIONS)[number];
+
+/**
+ * Routes all Beta ("بروفا") Firestore reads/writes to dedicated `beta_*` collections
+ * so testing on Beta can never read, modify, or delete Production data.
+ */
+export function resolveFirestoreCollectionName(
+  baseName: FirestoreCollectionBaseName,
+  isBeta: boolean = IS_BETA_CHANNEL
+): string {
+  return isBeta ? `beta_${baseName}` : baseName;
+}
+
+/**
+ * Keeps Production localStorage keys untouched while isolating Beta browser/device keys.
+ */
+export function resolveChannelStorageKey(
+  productionKey: string,
+  isBeta: boolean = IS_BETA_CHANNEL
+): string {
+  return isBeta ? `${productionKey}_beta` : productionKey;
+}
+
 export const CURRENT_APP_VERSION =
   (import.meta.env?.VITE_APP_VERSION ?? '').trim() || '1.0.0';
 

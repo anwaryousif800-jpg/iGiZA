@@ -52,6 +52,7 @@ import {
   resolveTableCriteriaColumns,
 } from './lib/surveyCallEngine';
 import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
+import { resolveChannelStorageKey } from './lib/appUpdater';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
   getQualitativePresetForScore,
@@ -90,8 +91,10 @@ import {
 
 type WorkspaceTab = 'voice' | 'matrix' | 'faculty' | 'assistants' | 'broadcast';
 
-const DISMISSED_ANNOUNCEMENTS_KEY = 'giza_dismissed_announcements_v1';
-const LAST_NOTIFIED_ANNOUNCEMENT_KEY = 'giza_last_notified_announcement_v1';
+const DISMISSED_ANNOUNCEMENTS_KEY = resolveChannelStorageKey('giza_dismissed_announcements_v1');
+const LAST_NOTIFIED_ANNOUNCEMENT_KEY = resolveChannelStorageKey(
+  'giza_last_notified_announcement_v1'
+);
 
 interface GizaNativeBridgeWindow extends Window {
   GizaNativeNotifications?: {

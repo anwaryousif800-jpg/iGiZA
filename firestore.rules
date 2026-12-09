@@ -201,6 +201,10 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // =========================================================================
+    // PRODUCTION COLLECTIONS
+    // =========================================================================
+
     // Collection 1: Private Evaluator Profiles (PII Isolated)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -425,6 +429,271 @@ service cloud.firestore {
 
     // Collection 7: Editable Evaluation Criteria Options for Survey Questions
     match /surveyCriteria/{criterionId} {
+      allow get: if isSignedIn() &&
+        isValidId(criterionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(criterionId) &&
+        isValidSurveyCriterion(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'label', 'scoreBucket', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'label', 'scoreBucket', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(criterionId) &&
+        isValidSurveyCriterion(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'label', 'scoreBucket', 'sortOrder', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(criterionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // ISOLATED BETA («بروفا») COLLECTIONS — Identical Eight-Pillar Hardening
+    // =========================================================================
+
+    // Beta Collection 1: Private Evaluator Profiles (PII Isolated)
+    match /beta_users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().keys().hasAll(['uid', 'displayName', 'photoUrl', 'role', 'department', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'displayName', 'photoUrl', 'role', 'department', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Beta Collection 2: Isolated Beta Performance Evaluations
+    match /beta_evaluations/{evaluationId} {
+      allow get: if isSignedIn() &&
+        isValidId(evaluationId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(evaluationId) &&
+        isValidEvaluation(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'evaluationDate', 'performanceScore',
+          'studentSatisfaction', 'commitmentScore', 'academicQuality',
+          'performanceGrade', 'notes', 'source', 'voiceTranscript',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'evaluationDate', 'performanceScore',
+          'studentSatisfaction', 'commitmentScore', 'academicQuality',
+          'performanceGrade', 'notes', 'source', 'voiceTranscript',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(evaluationId) &&
+        isValidEvaluation(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status == 'active' &&
+            (
+              // Action 1: Edit active evaluation fields
+              (
+                incoming().status == 'active' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'facultyName', 'academicCategory', 'academicTitle',
+                  'department', 'courseName', 'evaluationDate',
+                  'performanceScore', 'studentSatisfaction', 'commitmentScore',
+                  'academicQuality', 'performanceGrade', 'notes', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Archive evaluation (Terminal state transition)
+              (
+                incoming().status == 'archived' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(evaluationId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 3: Isolated Beta Voice AI Assistant Audit Logs
+    match /beta_voiceLogs/{logId} {
+      allow get: if isSignedIn() &&
+        isValidId(logId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(logId) &&
+        isValidVoiceLog(incoming()) &&
+        incoming().keys().hasAll(['ownerId', 'transcript', 'assistantReply', 'extractedCount', 'inputMode', 'createdAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'transcript', 'assistantReply', 'extractedCount', 'inputMode', 'createdAt']) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() &&
+        isValidId(logId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 4: Isolated Beta Admin Broadcast Announcements
+    match /beta_announcements/{announcementId} {
+      allow get: if isSignedIn() &&
+        isValidId(announcementId) &&
+        existing().audience == 'all';
+      allow list: if isSignedIn() &&
+        existing().audience == 'all';
+      allow create: if isAdmin() &&
+        isValidId(announcementId) &&
+        isValidAnnouncement(incoming()) &&
+        incoming().keys().hasAll([
+          'authorUid', 'authorName', 'title', 'body',
+          'priority', 'audience', 'active', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'authorUid', 'authorName', 'title', 'body',
+          'priority', 'audience', 'active', 'createdAt'
+        ]) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().audience == 'all' &&
+        incoming().active == true &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // Beta Collection 5: Isolated Beta Doctors & Teaching Assistants Directory
+    match /beta_surveyRoster/{memberId} {
+      allow get: if isSignedIn() &&
+        isValidId(memberId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidSurveyRosterMember(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'facultyName', 'academicCategory', 'academicTitle',
+          'department', 'courseName', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(memberId) &&
+        isValidSurveyRosterMember(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'facultyName', 'academicCategory', 'academicTitle',
+              'department', 'courseName', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(memberId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 6: Isolated Beta Custom Questions Table
+    match /beta_surveyQuestions/{questionId} {
+      allow get: if isSignedIn() &&
+        isValidId(questionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(questionId) &&
+        isValidSurveyQuestion(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'questionText', 'shortLabel', 'targetMetric',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'questionText', 'shortLabel', 'targetMetric',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(questionId) &&
+        isValidSurveyQuestion(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'questionText', 'shortLabel', 'targetMetric',
+              'sortOrder', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(questionId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 7: Isolated Beta Evaluation Criteria Options
+    match /beta_surveyCriteria/{criterionId} {
       allow get: if isSignedIn() &&
         isValidId(criterionId) &&
         (existing().ownerId == request.auth.uid || isAdmin());

@@ -23,8 +23,11 @@ import {
 } from '../src/lib/surveyCallEngine';
 import {
   compareSemver,
+  FIRESTORE_BASE_COLLECTIONS,
   normalizeVersionFromTag,
   parseVersionCodeFromTag,
+  resolveChannelStorageKey,
+  resolveFirestoreCollectionName,
 } from '../src/lib/appUpdater';
 
 let passed = 0;
@@ -482,6 +485,26 @@ runTest('Release updater parses Beta (beta-v1.0.35) and Production (v1.0.35) tag
   assert.ok(compareSemver('beta-v1.0.36', '1.0.35') > 0);
   assert.equal(compareSemver('beta-v1.0.35', 'v1.0.35'), 0);
   assert.ok(compareSemver('1.0.34', 'beta-v1.0.35') < 0);
+});
+
+runTest('Beta channel isolates all Firestore collections and localStorage keys from Production', () => {
+  assert.equal(FIRESTORE_BASE_COLLECTIONS.length, 7);
+  for (const col of FIRESTORE_BASE_COLLECTIONS) {
+    assert.equal(resolveFirestoreCollectionName(col, false), col);
+    assert.equal(resolveFirestoreCollectionName(col, true), `beta_${col}`);
+    assert.notEqual(
+      resolveFirestoreCollectionName(col, false),
+      resolveFirestoreCollectionName(col, true)
+    );
+  }
+  assert.equal(
+    resolveChannelStorageKey('giza_quality_local_evaluations_v1', false),
+    'giza_quality_local_evaluations_v1'
+  );
+  assert.equal(
+    resolveChannelStorageKey('giza_quality_local_evaluations_v1', true),
+    'giza_quality_local_evaluations_v1_beta'
+  );
 });
 
 if (!process.exitCode) {

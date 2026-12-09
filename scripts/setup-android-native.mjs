@@ -866,8 +866,9 @@ public class UpdateCheckWorker extends Worker {
             + FIRESTORE_DATABASE_ID
             + "/documents:runQuery";
 
+        String announcementsCollection = IS_BETA_CHANNEL ? "beta_announcements" : "announcements";
         String payload = "{\\"structuredQuery\\":{"
-            + "\\"from\\":[{\\"collectionId\\":\\"announcements\\"}],"
+            + "\\"from\\":[{\\"collectionId\\":\\"" + announcementsCollection + "\\"}],"
             + "\\"where\\":{\\"fieldFilter\\":{\\"field\\":{\\"fieldPath\\":\\"audience\\"},\\"op\\":\\"EQUAL\\",\\"value\\":{\\"stringValue\\":\\"all\\"}}},"
             + "\\"limit\\":15"
             + "}}";

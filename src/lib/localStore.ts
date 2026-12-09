@@ -6,6 +6,7 @@ import {
   type PerformanceEvaluation,
   type VoiceInteractionLog,
 } from '../types/quality';
+import { resolveChannelStorageKey } from './appUpdater';
 
 export interface NativeDeviceUser {
   uid: string;
@@ -14,9 +15,9 @@ export interface NativeDeviceUser {
   photoURL: string | null;
 }
 
-const NATIVE_USER_KEY = 'giza_quality_native_user_v1';
-const LOCAL_EVALS_KEY = 'giza_quality_local_evaluations_v1';
-const LOCAL_LOGS_KEY = 'giza_quality_local_voice_logs_v1';
+const NATIVE_USER_KEY = resolveChannelStorageKey('giza_quality_native_user_v1');
+const LOCAL_EVALS_KEY = resolveChannelStorageKey('giza_quality_local_evaluations_v1');
+const LOCAL_LOGS_KEY = resolveChannelStorageKey('giza_quality_local_voice_logs_v1');
 
 function createLocalId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);

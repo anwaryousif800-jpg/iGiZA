@@ -12,6 +12,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { isDesktopApp } from './apiConfig';
+import { resolveFirestoreCollectionName } from './appUpdater';
 import {
   collection,
   deleteDoc,
@@ -51,6 +52,16 @@ export const auth = getAuth(app);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const FIRESTORE_COLLECTIONS = {
+  users: resolveFirestoreCollectionName('users'),
+  evaluations: resolveFirestoreCollectionName('evaluations'),
+  voiceLogs: resolveFirestoreCollectionName('voiceLogs'),
+  announcements: resolveFirestoreCollectionName('announcements'),
+  surveyRoster: resolveFirestoreCollectionName('surveyRoster'),
+  surveyQuestions: resolveFirestoreCollectionName('surveyQuestions'),
+  surveyCriteria: resolveFirestoreCollectionName('surveyCriteria'),
+} as const;
 
 // Startup Firestore connection validation (required by Firebase Integration guidelines)
 async function testConnection() {
@@ -217,8 +228,9 @@ export async function signOutUser(): Promise<void> {
 }
 
 export async function ensureUserProfile(user: User): Promise<void> {
-  const path = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
+  const usersCol = FIRESTORE_COLLECTIONS.users;
+  const path = `${usersCol}/${user.uid}`;
+  const ref = doc(db, usersCol, user.uid);
   try {
     const snap = await getDoc(ref);
     const displayName = (user.displayName || user.email?.split('@')[0] || 'عضو وحدة الجودة')
@@ -254,7 +266,7 @@ export function subscribeToEvaluations(
   onData: (items: PerformanceEvaluation[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'evaluations';
+  const path = FIRESTORE_COLLECTIONS.evaluations;
   const q = query(collection(db, path), where('ownerId', '==', ownerId));
   return onSnapshot(
     q,
@@ -306,7 +318,7 @@ export function subscribeToVoiceLogs(
   onData: (items: VoiceInteractionLog[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'voiceLogs';
+  const path = FIRESTORE_COLLECTIONS.voiceLogs;
   const q = query(collection(db, path), where('ownerId', '==', ownerId));
   return onSnapshot(
     q,
@@ -345,11 +357,12 @@ export async function createEvaluationRecord(
   input: EvaluationDraftInput
 ): Promise<string> {
   const id = createSafeDocId('eval');
-  const path = `evaluations/${id}`;
+  const col = FIRESTORE_COLLECTIONS.evaluations;
+  const path = `${col}/${id}`;
   const clean = sanitizeEvaluationInput(input);
 
   try {
-    await setDoc(doc(db, 'evaluations', id), {
+    await setDoc(doc(db, col, id), {
       ownerId,
       facultyName: clean.facultyName,
       academicCategory: clean.academicCategory,
@@ -379,11 +392,12 @@ export async function updateEvaluationRecord(
   id: string,
   input: EvaluationDraftInput
 ): Promise<void> {
-  const path = `evaluations/${id}`;
+  const col = FIRESTORE_COLLECTIONS.evaluations;
+  const path = `${col}/${id}`;
   const clean = sanitizeEvaluationInput(input);
 
   try {
-    await updateDoc(doc(db, 'evaluations', id), {
+    await updateDoc(doc(db, col, id), {
       facultyName: clean.facultyName,
       academicCategory: clean.academicCategory,
       academicTitle: clean.academicTitle,
@@ -404,9 +418,10 @@ export async function updateEvaluationRecord(
 }
 
 export async function archiveEvaluationRecord(id: string): Promise<void> {
-  const path = `evaluations/${id}`;
+  const col = FIRESTORE_COLLECTIONS.evaluations;
+  const path = `${col}/${id}`;
   try {
-    await updateDoc(doc(db, 'evaluations', id), {
+    await updateDoc(doc(db, col, id), {
       status: 'archived',
       updatedAt: serverTimestamp(),
     });
@@ -416,9 +431,10 @@ export async function archiveEvaluationRecord(id: string): Promise<void> {
 }
 
 export async function deleteEvaluationRecord(id: string): Promise<void> {
-  const path = `evaluations/${id}`;
+  const col = FIRESTORE_COLLECTIONS.evaluations;
+  const path = `${col}/${id}`;
   try {
-    await deleteDoc(doc(db, 'evaluations', id));
+    await deleteDoc(doc(db, col, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -432,9 +448,10 @@ export async function createVoiceLog(
   inputMode: 'voice' | 'text'
 ): Promise<void> {
   const id = createSafeDocId('vlog');
-  const path = `voiceLogs/${id}`;
+  const col = FIRESTORE_COLLECTIONS.voiceLogs;
+  const path = `${col}/${id}`;
   try {
-    await setDoc(doc(db, 'voiceLogs', id), {
+    await setDoc(doc(db, col, id), {
       ownerId,
       transcript: (transcript.trim() || 'أمر صوتي').slice(0, FIELD_LIMITS.transcript.max),
       assistantReply: (assistantReply.trim() || 'تمت المعالجة').slice(
@@ -564,7 +581,7 @@ export function subscribeToAnnouncements(
   onData: (items: AdminAnnouncement[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'announcements';
+  const path = FIRESTORE_COLLECTIONS.announcements;
   const q = query(collection(db, path), where('audience', '==', 'all'), limit(20));
   return onSnapshot(
     q,
@@ -614,11 +631,12 @@ export async function publishAdminAnnouncement(
   }
 
   const id = createSafeDocId('msg');
-  const path = `announcements/${id}`;
+  const col = FIRESTORE_COLLECTIONS.announcements;
+  const path = `${col}/${id}`;
   const authorName = (user.displayName || 'مسؤول وحدة الجودة').trim().slice(0, 120);
 
   try {
-    await setDoc(doc(db, 'announcements', id), {
+    await setDoc(doc(db, col, id), {
       authorUid: user.uid,
       authorName,
       title: cleanTitle,
@@ -635,9 +653,10 @@ export async function publishAdminAnnouncement(
 }
 
 export async function deleteAdminAnnouncement(id: string): Promise<void> {
-  const path = `announcements/${id}`;
+  const col = FIRESTORE_COLLECTIONS.announcements;
+  const path = `${col}/${id}`;
   try {
-    await deleteDoc(doc(db, 'announcements', id));
+    await deleteDoc(doc(db, col, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -681,7 +700,7 @@ export function subscribeToSurveyRoster(
   onData: (items: SurveyRosterMember[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'surveyRoster';
+  const path = FIRESTORE_COLLECTIONS.surveyRoster;
   const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(300));
   return onSnapshot(
     q,
@@ -719,10 +738,11 @@ export async function createSurveyRosterMember(
   input: SurveyRosterDraftInput
 ): Promise<string> {
   const id = createSafeDocId('rost');
-  const path = `surveyRoster/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyRoster;
+  const path = `${col}/${id}`;
   const clean = sanitizeRosterInput(input);
   try {
-    await setDoc(doc(db, 'surveyRoster', id), {
+    await setDoc(doc(db, col, id), {
       ownerId,
       ...clean,
       createdAt: serverTimestamp(),
@@ -738,10 +758,11 @@ export async function updateSurveyRosterMember(
   id: string,
   input: SurveyRosterDraftInput
 ): Promise<void> {
-  const path = `surveyRoster/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyRoster;
+  const path = `${col}/${id}`;
   const clean = sanitizeRosterInput(input);
   try {
-    await updateDoc(doc(db, 'surveyRoster', id), {
+    await updateDoc(doc(db, col, id), {
       ...clean,
       updatedAt: serverTimestamp(),
     });
@@ -751,9 +772,10 @@ export async function updateSurveyRosterMember(
 }
 
 export async function deleteSurveyRosterMember(id: string): Promise<void> {
-  const path = `surveyRoster/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyRoster;
+  const path = `${col}/${id}`;
   try {
-    await deleteDoc(doc(db, 'surveyRoster', id));
+    await deleteDoc(doc(db, col, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -807,7 +829,7 @@ export function subscribeToSurveyQuestions(
   onData: (items: SurveyQuestionItem[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'surveyQuestions';
+  const path = FIRESTORE_COLLECTIONS.surveyQuestions;
   const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(100));
   return onSnapshot(
     q,
@@ -847,10 +869,11 @@ export async function createSurveyQuestion(
   input: SurveyQuestionDraftInput
 ): Promise<string> {
   const id = createSafeDocId('sq');
-  const path = `surveyQuestions/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyQuestions;
+  const path = `${col}/${id}`;
   const clean = sanitizeSurveyQuestionInput(input);
   try {
-    await setDoc(doc(db, 'surveyQuestions', id), {
+    await setDoc(doc(db, col, id), {
       ownerId,
       ...clean,
       createdAt: serverTimestamp(),
@@ -866,10 +889,11 @@ export async function updateSurveyQuestion(
   id: string,
   input: SurveyQuestionDraftInput
 ): Promise<void> {
-  const path = `surveyQuestions/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyQuestions;
+  const path = `${col}/${id}`;
   const clean = sanitizeSurveyQuestionInput(input);
   try {
-    await updateDoc(doc(db, 'surveyQuestions', id), {
+    await updateDoc(doc(db, col, id), {
       ...clean,
       updatedAt: serverTimestamp(),
     });
@@ -879,9 +903,10 @@ export async function updateSurveyQuestion(
 }
 
 export async function deleteSurveyQuestion(id: string): Promise<void> {
-  const path = `surveyQuestions/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyQuestions;
+  const path = `${col}/${id}`;
   try {
-    await deleteDoc(doc(db, 'surveyQuestions', id));
+    await deleteDoc(doc(db, col, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -914,7 +939,7 @@ export function subscribeToSurveyCriteria(
   onData: (items: SurveyCriterionItem[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  const path = 'surveyCriteria';
+  const path = FIRESTORE_COLLECTIONS.surveyCriteria;
   const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(100));
   return onSnapshot(
     q,
@@ -952,10 +977,11 @@ export async function createSurveyCriterion(
   input: SurveyCriterionDraftInput
 ): Promise<string> {
   const id = createSafeDocId('crit');
-  const path = `surveyCriteria/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyCriteria;
+  const path = `${col}/${id}`;
   const clean = sanitizeSurveyCriterionInput(input);
   try {
-    await setDoc(doc(db, 'surveyCriteria', id), {
+    await setDoc(doc(db, col, id), {
       ownerId,
       ...clean,
       createdAt: serverTimestamp(),
@@ -971,10 +997,11 @@ export async function updateSurveyCriterion(
   id: string,
   input: SurveyCriterionDraftInput
 ): Promise<void> {
-  const path = `surveyCriteria/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyCriteria;
+  const path = `${col}/${id}`;
   const clean = sanitizeSurveyCriterionInput(input);
   try {
-    await updateDoc(doc(db, 'surveyCriteria', id), {
+    await updateDoc(doc(db, col, id), {
       ...clean,
       updatedAt: serverTimestamp(),
     });
@@ -984,9 +1011,10 @@ export async function updateSurveyCriterion(
 }
 
 export async function deleteSurveyCriterion(id: string): Promise<void> {
-  const path = `surveyCriteria/${id}`;
+  const col = FIRESTORE_COLLECTIONS.surveyCriteria;
+  const path = `${col}/${id}`;
   try {
-    await deleteDoc(doc(db, 'surveyCriteria', id));
+    await deleteDoc(doc(db, col, id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

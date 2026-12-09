@@ -651,6 +651,12 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
         )}
       </div>
 
+      {IS_BETA_CHANNEL && (
+        <div className="px-2 py-1 rounded-lg bg-[#B45309]/25 border border-[#FCD34D]/30 text-[10px] font-bold text-[#FDE68A] leading-relaxed">
+          بيانات البروفا مفصولة تماماً عن بيانات النسخة الأصلية
+        </div>
+      )}
+
       {isNative && needsClosedAppSetup && (
         <button
           type="button"

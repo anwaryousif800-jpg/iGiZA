@@ -470,6 +470,34 @@
     "/surveyCriteria/{criterionId}": {
       "schema": { "$ref": "#/entities/SurveyCriterionItem" },
       "description": "User-managed editable list of evaluation criteria options (Add, Edit, Delete) for survey questions."
+    },
+    "/beta_users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Isolated Beta (بروفا) private profile documents for Quality Assurance Unit evaluators."
+    },
+    "/beta_evaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/PerformanceEvaluation" },
+      "description": "Isolated Beta (بروفا) faculty and teaching assistant performance evaluation records."
+    },
+    "/beta_voiceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/VoiceInteractionLog" },
+      "description": "Isolated Beta (بروفا) history of voice and text AI assistant dictation sessions."
+    },
+    "/beta_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/AdminAnnouncement" },
+      "description": "Isolated Beta (بروفا) admin-only official broadcast notifications visible to verified signed-in Beta users."
+    },
+    "/beta_surveyRoster/{memberId}": {
+      "schema": { "$ref": "#/entities/SurveyRosterMember" },
+      "description": "Isolated Beta (بروفا) user-managed table of doctors and teaching assistants for 1-to-5 survey calls."
+    },
+    "/beta_surveyQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/SurveyQuestionItem" },
+      "description": "Isolated Beta (بروفا) user-managed table of custom questions spoken during 1-to-5 survey calls."
+    },
+    "/beta_surveyCriteria/{criterionId}": {
+      "schema": { "$ref": "#/entities/SurveyCriterionItem" },
+      "description": "Isolated Beta (بروفا) user-managed editable list of evaluation criteria options for survey questions."
     }
   }
 }
