@@ -492,6 +492,65 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GeneralSurveyTopicItem": {
+      "title": "GeneralSurveyTopicItem",
+      "description": "User-managed non-academic survey topic and spoken question (e.g., Course Material, Labs, Facilities, Student Services) for direct 1-to-5 voice survey calls.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the evaluator who owns this survey topic."
+        },
+        "topicName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Concise Arabic name of the evaluated item/topic (e.g., المقرر الدراسي، المعامل والقاعات)."
+        },
+        "questionText": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300,
+          "description": "Spoken Arabic survey question asked directly during the 1-to-5 voice call."
+        },
+        "groupName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional grouping label (e.g., العملية التعليمية، المرافق والتجهيزات)."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display and spoken order in the general survey call (0-500)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this topic is active for upcoming general survey calls."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "topicName",
+        "questionText",
+        "groupName",
+        "sortOrder",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -527,6 +586,10 @@
       "schema": { "$ref": "#/entities/EvaluationCategoryItem" },
       "description": "User-defined custom evaluation categories (e.g., staff, labs, facilities) isolated per evaluator."
     },
+    "/generalSurveyTopics/{topicId}": {
+      "schema": { "$ref": "#/entities/GeneralSurveyTopicItem" },
+      "description": "User-managed non-doctor survey topics and spoken questions for direct 1-to-5 voice evaluation calls."
+    },
     "/beta_users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Isolated Beta (بروفا) private profile documents for Quality Assurance Unit evaluators."
@@ -558,6 +621,10 @@
     "/beta_evaluationCategories/{categoryId}": {
       "schema": { "$ref": "#/entities/EvaluationCategoryItem" },
       "description": "Isolated Beta (بروفا) user-defined custom evaluation categories."
+    },
+    "/beta_generalSurveyTopics/{topicId}": {
+      "schema": { "$ref": "#/entities/GeneralSurveyTopicItem" },
+      "description": "Isolated Beta (بروفا) user-managed non-doctor survey topics and spoken questions."
     }
   }
 }

@@ -23,6 +23,8 @@ import {
   type AssistantApiResponse,
   type EvaluationCategoryItem,
   type EvaluationDraftInput,
+  type GeneralSurveyTopicDraftInput,
+  type GeneralSurveyTopicItem,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
   type SurveyCriterionItem,
@@ -34,7 +36,7 @@ import {
 } from '../types/quality';
 import { GlassIcon } from './GlassIcon';
 import { IndividualPersonReportCards } from './IndividualPersonReportCards';
-import { SurveyCallStudio } from './SurveyCallStudio';
+import { SurveyCallStudio, type SurveyCallMode } from './SurveyCallStudio';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import { parseArabicCommandLocally } from '../lib/onDeviceVoiceParser';
@@ -97,7 +99,9 @@ interface VoiceAssistantStudioProps {
   surveyRoster: SurveyRosterMember[];
   surveyQuestions: SurveyQuestionItem[];
   surveyCriteria: SurveyCriterionItem[];
+  generalSurveyTopics?: GeneralSurveyTopicItem[];
   evaluationCategories?: EvaluationCategoryItem[];
+  initialSurveyCallMode?: SurveyCallMode;
   onSaveExtractedEvaluations: (
     items: EvaluationDraftInput[],
     meta: { transcript: string; assistantReply: string; inputMode: 'voice' | 'text' }
@@ -111,6 +115,10 @@ interface VoiceAssistantStudioProps {
   onAddSurveyCriterion: (input: SurveyCriterionDraftInput) => Promise<void>;
   onUpdateSurveyCriterion: (id: string, input: SurveyCriterionDraftInput) => Promise<void>;
   onDeleteSurveyCriterion: (id: string) => Promise<void>;
+  onAddGeneralTopic?: (input: GeneralSurveyTopicDraftInput) => Promise<void>;
+  onUpdateGeneralTopic?: (id: string, input: GeneralSurveyTopicDraftInput) => Promise<void>;
+  onDeleteGeneralTopic?: (id: string) => Promise<void>;
+  onOpenGeneralTable?: () => void;
   onPrintReport?: (records: PerformanceEvaluation[], filterDesc: string) => void;
 }
 
@@ -133,7 +141,9 @@ export function VoiceAssistantStudio({
   surveyRoster,
   surveyQuestions,
   surveyCriteria,
+  generalSurveyTopics = [],
   evaluationCategories = [],
+  initialSurveyCallMode = 'academic',
   onSaveExtractedEvaluations,
   onAddRosterMember,
   onUpdateRosterMember,
@@ -144,6 +154,10 @@ export function VoiceAssistantStudio({
   onAddSurveyCriterion,
   onUpdateSurveyCriterion,
   onDeleteSurveyCriterion,
+  onAddGeneralTopic,
+  onUpdateGeneralTopic,
+  onDeleteGeneralTopic,
+  onOpenGeneralTable,
   onPrintReport,
 }: VoiceAssistantStudioProps) {
   const [isRecording, setIsRecording] = useState(false);
@@ -876,7 +890,9 @@ export function VoiceAssistantStudio({
             surveyRoster={surveyRoster}
             surveyQuestions={surveyQuestions}
             surveyCriteria={surveyCriteria}
+            generalSurveyTopics={generalSurveyTopics}
             evaluationCategories={evaluationCategories}
+            initialCallMode={initialSurveyCallMode}
             autoSpeak={autoSpeak}
             onSaveExtractedEvaluations={onSaveExtractedEvaluations}
             onAddRosterMember={onAddRosterMember}
@@ -888,6 +904,10 @@ export function VoiceAssistantStudio({
             onAddSurveyCriterion={onAddSurveyCriterion}
             onUpdateSurveyCriterion={onUpdateSurveyCriterion}
             onDeleteSurveyCriterion={onDeleteSurveyCriterion}
+            onAddGeneralTopic={onAddGeneralTopic}
+            onUpdateGeneralTopic={onUpdateGeneralTopic}
+            onDeleteGeneralTopic={onDeleteGeneralTopic}
+            onOpenGeneralTable={onOpenGeneralTable}
           />
 
           <div className="flex flex-col md:flex-row items-center gap-6 sm:gap-8 pb-6 sm:pb-7 border-b border-[#065F46]/10">

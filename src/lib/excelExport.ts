@@ -9,6 +9,7 @@ import {
 } from '../types/quality';
 import {
   computeAverageForCriterion,
+  extractGeneralTopicRatingOutOfFive,
   resolveCriterionScoreForEvaluation,
   resolveTableCriteriaColumns,
 } from './surveyCallEngine';
@@ -396,4 +397,368 @@ export function exportWordDocumentDoc(
   const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' });
   const suffix = mode === 'matrix' ? 'مصفوفة' : 'تفصيلي';
   void triggerDownload(blob, `تقرير_وحدة_الجودة_${suffix}_${today}.doc`, 'application/msword');
+}
+
+/**
+ * Tailored Excel (.xlsx) export for General (Non-Doctor) Topic evaluations
+ * Sheet 1: Detailed ledger (Topic, Group, Question/Session, Date, Rating/5, Percent %, Grade, Notes)
+ * Sheet 2: Topic × Dates Matrix with 1–5 star averages
+ */
+export function exportGeneralTopicsWorkbookXlsx(evaluations: PerformanceEvaluation[]): void {
+  const workbook = XLSX.utils.book_new();
+  const today = getTodayIsoDate();
+
+  const detailedHeaders = [
+    'م',
+    'البند / المحور المقيّم',
+    'المجموعة',
+    'السؤال / الجلسة',
+    'تاريخ التقييم',
+    'التقييم (من 5)',
+    'النسبة (%)',
+    'التقدير العام',
+    'حالة السجل',
+    'مصدر التسجيل',
+    'الملاحظات والتفاصيل',
+  ];
+
+  const detailedRows = evaluations.map((ev, idx) => {
+    const stars = extractGeneralTopicRatingOutOfFive(ev.notes, ev.performanceScore);
+    return [
+      idx + 1,
+      ev.facultyName,
+      ev.department || 'تقييمات عامة',
+      ev.courseName || '—',
+      ev.evaluationDate,
+      `${stars} / 5`,
+      ev.performanceScore,
+      ev.performanceGrade,
+      ev.status === 'archived' ? 'مؤرشف ومعتمد' : 'نشط',
+      getSourceLabel(ev.source),
+      ev.notes || '—',
+    ];
+  });
+
+  const sheet1AoA = [
+    ['معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة'],
+    [`سجل التقييمات الأخرى (غير الدكاترة) | تاريخ الإصدار: ${today}`],
+    [],
+    detailedHeaders,
+    ...detailedRows,
+  ];
+  const detailedSheet = XLSX.utils.aoa_to_sheet(sheet1AoA);
+  detailedSheet['!views'] = [{ RTL: true }];
+  detailedSheet['!cols'] = [
+    { wch: 6 },
+    { wch: 28 },
+    { wch: 22 },
+    { wch: 32 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 44 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, detailedSheet, 'سجل التقييمات الأخرى');
+
+  const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
+  const matrixHeaders = [
+    'م',
+    'البند / المحور المقيّم',
+    'المجموعة',
+    ...dates.map((d) => `يوم ${d}`),
+    'عدد التقييمات',
+    'متوسط التقييم (من 5)',
+    'متوسط النسبة (%)',
+    'التقدير العام',
+  ];
+
+  const matrixBody = matrixRows.map((row, idx) => {
+    const topicRecords = evaluations.filter(
+      (e) => e.facultyName === row.facultyName && e.department === row.department
+    );
+    const avgStars =
+      topicRecords.length > 0
+        ? Number(
+            (
+              topicRecords.reduce(
+                (s, e) => s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                0
+              ) / topicRecords.length
+            ).toFixed(1)
+          )
+        : 0;
+    return [
+      idx + 1,
+      row.facultyName,
+      row.department || 'تقييمات عامة',
+      ...dates.map((d) => {
+        const cell = row.scoresByDate[d];
+        if (!cell) return '—';
+        const dayRec = topicRecords.find((e) => e.evaluationDate === d);
+        const dayStars = dayRec
+          ? extractGeneralTopicRatingOutOfFive(dayRec.notes, cell.performanceScore)
+          : extractGeneralTopicRatingOutOfFive('', cell.performanceScore);
+        return `${dayStars}/5 (${cell.performanceScore}%)`;
+      }),
+      row.totalEvaluations,
+      `${avgStars} / 5`,
+      row.avgPerformance,
+      row.overallGrade,
+    ];
+  });
+
+  const sheet2AoA = [
+    ['معهد الجيزة العالي للعلوم الإدارية — ملخص ومصفوفة التقييمات الأخرى'],
+    [`مصفوفة مقارنة حسب البنود والأيام | تاريخ الإصدار: ${today}`],
+    [],
+    matrixHeaders,
+    ...matrixBody,
+  ];
+  const matrixSheet = XLSX.utils.aoa_to_sheet(sheet2AoA);
+  matrixSheet['!views'] = [{ RTL: true }];
+  matrixSheet['!cols'] = [
+    { wch: 6 },
+    { wch: 28 },
+    { wch: 22 },
+    ...dates.map(() => ({ wch: 18 })),
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(workbook, matrixSheet, 'ملخص حسب البند');
+
+  const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  void triggerDownload(
+    blob,
+    `جدول_التقييمات_الأخرى_معهد_الجيزة_${today}.xlsx`,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  );
+}
+
+/**
+ * Tailored CSV (UTF-8 BOM) export for General (Non-Doctor) Topic evaluations
+ */
+export function exportGeneralTopicsCsvUtf8(
+  evaluations: PerformanceEvaluation[],
+  mode: 'detailed' | 'matrix'
+): void {
+  const today = getTodayIsoDate();
+  let lines: string[] = [];
+
+  if (mode === 'matrix') {
+    const { dates, rows } = buildPerformanceMatrix(evaluations);
+    const headers = [
+      'م',
+      'البند / المحور المقيّم',
+      'المجموعة',
+      ...dates.map((d) => `تاريخ ${d}`),
+      'عدد التقييمات',
+      'متوسط من 5',
+      'متوسط النسبة (%)',
+      'التقدير العام',
+    ];
+    lines = [
+      headers.map(escapeCsvCell).join(','),
+      ...rows.map((r, idx) => {
+        const topicRecords = evaluations.filter(
+          (e) => e.facultyName === r.facultyName && e.department === r.department
+        );
+        const avgStars =
+          topicRecords.length > 0
+            ? (
+                topicRecords.reduce(
+                  (s, e) => s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                  0
+                ) / topicRecords.length
+              ).toFixed(1)
+            : '0';
+        return [
+          idx + 1,
+          r.facultyName,
+          r.department || 'تقييمات عامة',
+          ...dates.map((d) => {
+            const cell = r.scoresByDate[d];
+            if (!cell) return '-';
+            const dayRec = topicRecords.find((e) => e.evaluationDate === d);
+            const dayStars = dayRec
+              ? extractGeneralTopicRatingOutOfFive(dayRec.notes, cell.performanceScore)
+              : extractGeneralTopicRatingOutOfFive('', cell.performanceScore);
+            return `${dayStars}/5 (${cell.performanceScore}%)`;
+          }),
+          r.totalEvaluations,
+          `${avgStars}/5`,
+          `${r.avgPerformance}%`,
+          r.overallGrade,
+        ]
+          .map(escapeCsvCell)
+          .join(',');
+      }),
+    ];
+  } else {
+    const headers = [
+      'م',
+      'البند / المحور المقيّم',
+      'المجموعة',
+      'السؤال / الجلسة',
+      'التاريخ',
+      'التقييم من 5',
+      'النسبة (%)',
+      'التقدير العام',
+      'الملاحظات',
+    ];
+    lines = [
+      headers.map(escapeCsvCell).join(','),
+      ...evaluations.map((ev, idx) => {
+        const stars = extractGeneralTopicRatingOutOfFive(ev.notes, ev.performanceScore);
+        return [
+          idx + 1,
+          ev.facultyName,
+          ev.department || 'تقييمات عامة',
+          ev.courseName || '-',
+          ev.evaluationDate,
+          `${stars}/5`,
+          `${ev.performanceScore}%`,
+          ev.performanceGrade,
+          ev.notes || '-',
+        ]
+          .map(escapeCsvCell)
+          .join(',');
+      }),
+    ];
+  }
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const suffix = mode === 'matrix' ? 'ملخص' : 'تفصيلي';
+  void triggerDownload(blob, `جدول_التقييمات_الأخرى_${suffix}_${today}.csv`, 'text/csv');
+}
+
+/**
+ * Tailored Word (.doc) export for General (Non-Doctor) Topic evaluations
+ */
+export function exportGeneralTopicsWordDoc(
+  evaluations: PerformanceEvaluation[],
+  mode: 'detailed' | 'matrix',
+  filterDescription = 'التقييمات الأخرى (غير الدكاترة)'
+): void {
+  const today = getTodayIsoDate();
+  const avgPct =
+    evaluations.length > 0
+      ? Math.round(evaluations.reduce((s, e) => s + e.performanceScore, 0) / evaluations.length)
+      : 0;
+  const avgStars =
+    evaluations.length > 0
+      ? (
+          evaluations.reduce(
+            (s, e) => s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+            0
+          ) / evaluations.length
+        ).toFixed(1)
+      : '0';
+
+  let tableHtml = '';
+  if (mode === 'matrix') {
+    const { dates, rows } = buildPerformanceMatrix(evaluations);
+    const headerCells = [
+      '<th>م</th>',
+      '<th>البند / المحور</th>',
+      '<th>المجموعة</th>',
+      ...dates.map((d) => `<th>${escapeWordHtml(d)}</th>`),
+      '<th>عدد التقييمات</th>',
+      '<th>متوسط من 5</th>',
+      '<th>متوسط %</th>',
+      '<th>التقدير</th>',
+    ].join('');
+    const bodyRows = rows
+      .map((r, idx) => {
+        const topicRecords = evaluations.filter(
+          (e) => e.facultyName === r.facultyName && e.department === r.department
+        );
+        const rowStars =
+          topicRecords.length > 0
+            ? (
+                topicRecords.reduce(
+                  (s, e) => s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                  0
+                ) / topicRecords.length
+              ).toFixed(1)
+            : '0';
+        const dateCells = dates
+          .map((d) => {
+            const cell = r.scoresByDate[d];
+            if (!cell) return '<td>—</td>';
+            const dayRec = topicRecords.find((e) => e.evaluationDate === d);
+            const dayStars = dayRec
+              ? extractGeneralTopicRatingOutOfFive(dayRec.notes, cell.performanceScore)
+              : extractGeneralTopicRatingOutOfFive('', cell.performanceScore);
+            return `<td>${dayStars}/5 (${cell.performanceScore}%)</td>`;
+          })
+          .join('');
+        return `<tr><td>${idx + 1}</td><td><strong>${escapeWordHtml(r.facultyName)}</strong></td><td>${escapeWordHtml(r.department || 'تقييمات عامة')}</td>${dateCells}<td>${r.totalEvaluations}</td><td><strong>${rowStars}/5</strong></td><td><strong>${r.avgPerformance}%</strong></td><td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
+      })
+      .join('');
+    tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  } else {
+    const bodyRows = evaluations
+      .map((ev, idx) => {
+        const stars = extractGeneralTopicRatingOutOfFive(ev.notes, ev.performanceScore);
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeWordHtml(ev.facultyName)}</strong></td>
+          <td>${escapeWordHtml(ev.department || 'تقييمات عامة')}</td>
+          <td>${escapeWordHtml(ev.courseName || '—')}</td>
+          <td>${escapeWordHtml(ev.evaluationDate)}</td>
+          <td><strong>${stars} / 5</strong></td>
+          <td><strong>${ev.performanceScore}%</strong></td>
+          <td>${escapeWordHtml(ev.performanceGrade)}</td>
+          <td>${escapeWordHtml(ev.notes || '—')}</td>
+        </tr>`;
+      })
+      .join('');
+    tableHtml = `<table>
+      <thead>
+        <tr>
+          <th>م</th><th>البند / المحور</th><th>المجموعة</th><th>السؤال / الجلسة</th><th>التاريخ</th><th>من 5</th><th>النسبة %</th><th>التقدير</th><th>الملاحظات</th>
+        </tr>
+      </thead>
+      <tbody>${bodyRows}</tbody>
+    </table>`;
+  }
+
+  const wordHtml = `\uFEFF<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>تقرير التقييمات الأخرى — معهد الجيزة العالي للعلوم الإدارية</title>
+  <style>
+    body { font-family: 'Cairo', 'Arial', sans-serif; direction: rtl; color: #06281F; padding: 24px; }
+    h1 { color: #064E3B; font-size: 18pt; margin: 0 0 6px; }
+    p { font-size: 10.5pt; line-height: 1.6; margin: 3px 0; }
+    .summary { background: #ECFDF5; border: 1px solid #A7F3D0; padding: 10px 14px; margin: 12px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 9.5pt; }
+    th { background: #064E3B; color: #FFFFFF; padding: 7px 6px; border: 1px solid #064E3B; text-align: right; }
+    td { padding: 6px; border: 1px solid #CBD5E1; text-align: right; }
+  </style>
+</head>
+<body>
+  <p style="color:#9A7520;font-weight:bold;">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة</p>
+  <h1>تقرير التقييمات الأخرى (غير الدكاترة والمعيدين)</h1>
+  <div class="summary">
+    <p><strong>نطاق التقرير:</strong> ${escapeWordHtml(filterDescription)} · <strong>تاريخ الإصدار:</strong> ${today}</p>
+    <p><strong>عدد التقييمات:</strong> ${evaluations.length} · <strong>متوسط التقييم:</strong> ${avgStars} من 5 (${avgPct}%)</p>
+  </div>
+  ${tableHtml}
+</body>
+</html>`;
+
+  const blob = new Blob([wordHtml], { type: 'application/msword;charset=utf-8' });
+  const suffix = mode === 'matrix' ? 'ملخص' : 'تفصيلي';
+  void triggerDownload(blob, `تقرير_التقييمات_الأخرى_${suffix}_${today}.doc`, 'application/msword');
 }

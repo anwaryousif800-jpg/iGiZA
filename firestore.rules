@@ -227,6 +227,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidGeneralSurveyTopic(data) {
+      return data.ownerId is string &&
+        data.ownerId.size() >= 1 &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (data.ownerId == request.auth.uid || isAdmin()) &&
+        data.topicName is string &&
+        data.topicName.size() >= 2 &&
+        data.topicName.size() <= 100 &&
+        data.questionText is string &&
+        data.questionText.size() >= 3 &&
+        data.questionText.size() <= 300 &&
+        data.groupName is string &&
+        data.groupName.size() <= 80 &&
+        (data.sortOrder is int || data.sortOrder is float) &&
+        data.sortOrder >= 0 &&
+        data.sortOrder <= 500 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // PRODUCTION COLLECTIONS
     // =========================================================================
@@ -531,6 +553,48 @@ service cloud.firestore {
         (existing().ownerId == request.auth.uid || isAdmin());
     }
 
+    // Collection 9: User-Managed General (Non-Doctor) Survey Topics & Questions
+    match /generalSurveyTopics/{topicId} {
+      allow get: if isSignedIn() &&
+        isValidId(topicId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(topicId) &&
+        isValidGeneralSurveyTopic(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'topicName', 'questionText', 'groupName',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'topicName', 'questionText', 'groupName',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(topicId) &&
+        isValidGeneralSurveyTopic(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'topicName', 'questionText', 'groupName',
+              'sortOrder', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(topicId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
     // =========================================================================
     // ISOLATED BETA («بروفا») COLLECTIONS — Identical Eight-Pillar Hardening
     // =========================================================================
@@ -832,6 +896,48 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() &&
         isValidId(categoryId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Beta Collection 9: Isolated Beta General (Non-Doctor) Survey Topics & Questions
+    match /beta_generalSurveyTopics/{topicId} {
+      allow get: if isSignedIn() &&
+        isValidId(topicId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(topicId) &&
+        isValidGeneralSurveyTopic(incoming()) &&
+        incoming().keys().hasAll([
+          'ownerId', 'topicName', 'questionText', 'groupName',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'topicName', 'questionText', 'groupName',
+          'sortOrder', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(topicId) &&
+        isValidGeneralSurveyTopic(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'topicName', 'questionText', 'groupName',
+              'sortOrder', 'active', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() &&
+        isValidId(topicId) &&
         (existing().ownerId == request.auth.uid || isAdmin());
     }
   }

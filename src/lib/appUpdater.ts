@@ -32,6 +32,7 @@ export const FIRESTORE_BASE_COLLECTIONS = [
   'surveyQuestions',
   'surveyCriteria',
   'evaluationCategories',
+  'generalSurveyTopics',
 ] as const;
 
 export type FirestoreCollectionBaseName = (typeof FIRESTORE_BASE_COLLECTIONS)[number];

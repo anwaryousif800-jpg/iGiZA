@@ -19,6 +19,7 @@ import {
   Megaphone,
   Layers,
   Tag,
+  ClipboardList,
 } from 'lucide-react';
 import {
   archiveEvaluationRecord,
@@ -26,12 +27,14 @@ import {
   completeDesktopRedirectSignIn,
   createEvaluationCategory,
   createEvaluationRecord,
+  createGeneralSurveyTopic,
   createSurveyCriterion,
   createSurveyQuestion,
   createSurveyRosterMember,
   createVoiceLog,
   deleteEvaluationCategory,
   deleteEvaluationRecord,
+  deleteGeneralSurveyTopic,
   deleteSurveyCriterion,
   deleteSurveyQuestion,
   deleteSurveyRosterMember,
@@ -42,12 +45,14 @@ import {
   subscribeToAnnouncements,
   subscribeToEvaluationCategories,
   subscribeToEvaluations,
+  subscribeToGeneralSurveyTopics,
   subscribeToSurveyCriteria,
   subscribeToSurveyQuestions,
   subscribeToSurveyRoster,
   subscribeToVoiceLogs,
   updateEvaluationCategory,
   updateEvaluationRecord,
+  updateGeneralSurveyTopic,
   updateSurveyCriterion,
   updateSurveyQuestion,
   updateSurveyRosterMember,
@@ -61,6 +66,7 @@ import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
 import { resolveChannelStorageKey } from './lib/appUpdater';
 import { clearNativeDeviceUser } from './lib/localStore';
 import {
+  GENERAL_TOPIC_CATEGORY,
   getQualitativePresetForScore,
   isBuiltInAcademicCategory,
   setActiveEvaluationCategories,
@@ -68,6 +74,8 @@ import {
   type EvaluationCategoryDraftInput,
   type EvaluationCategoryItem,
   type EvaluationDraftInput,
+  type GeneralSurveyTopicDraftInput,
+  type GeneralSurveyTopicItem,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
   type SurveyCriterionItem,
@@ -81,7 +89,9 @@ import { AuthGate } from './components/AuthGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlassIcon, InstituteCrest } from './components/GlassIcon';
 import { VoiceAssistantStudio } from './components/VoiceAssistantStudio';
+import { type SurveyCallMode } from './components/SurveyCallStudio';
 import { EvaluationMatrixView } from './components/EvaluationMatrixView';
+import { GeneralTopicsTableView } from './components/GeneralTopicsTableView';
 import { EvaluationFormModal } from './components/EvaluationFormModal';
 import { EvaluationCategoriesManager } from './components/EvaluationCategoriesManager';
 import { PrintableReport } from './components/PrintableReport';
@@ -101,7 +111,15 @@ import {
   parseAndValidateBackupJson,
 } from './lib/backupRestore';
 
-type WorkspaceTab = 'voice' | 'matrix' | 'faculty' | 'assistants' | 'categories' | 'broadcast' | `cat:${string}`;
+type WorkspaceTab =
+  | 'voice'
+  | 'matrix'
+  | 'faculty'
+  | 'assistants'
+  | 'general_topics'
+  | 'categories'
+  | 'broadcast'
+  | `cat:${string}`;
 
 const DISMISSED_ANNOUNCEMENTS_KEY = resolveChannelStorageKey('giza_dismissed_announcements_v1');
 const LAST_NOTIFIED_ANNOUNCEMENT_KEY = resolveChannelStorageKey(
@@ -135,6 +153,7 @@ function QualityPortalApp() {
   const [surveyRoster, setSurveyRoster] = useState<SurveyRosterMember[]>([]);
   const [surveyQuestions, setSurveyQuestions] = useState<SurveyQuestionItem[]>([]);
   const [surveyCriteria, setSurveyCriteria] = useState<SurveyCriterionItem[]>([]);
+  const [generalSurveyTopics, setGeneralSurveyTopics] = useState<GeneralSurveyTopicItem[]>([]);
   const [evaluationCategories, setEvaluationCategories] = useState<EvaluationCategoryItem[]>([]);
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>(() =>
@@ -146,6 +165,7 @@ function QualityPortalApp() {
   const [fatalError, setFatalError] = useState<Error | null>(null);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('voice');
+  const [preferredSurveyMode, setPreferredSurveyMode] = useState<SurveyCallMode>('academic');
   const [matrixViewMode, setMatrixViewMode] = useState<'detailed' | 'matrix'>('detailed');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -192,6 +212,7 @@ function QualityPortalApp() {
         setSurveyRoster([]);
         setSurveyQuestions([]);
         setSurveyCriteria([]);
+        setGeneralSurveyTopics([]);
         setEvaluationCategories([]);
         setActiveEvaluationCategories([]);
         setAnnouncements([]);
@@ -237,6 +258,12 @@ function QualityPortalApp() {
     const unsubSurveyCriteria = subscribeToSurveyCriteria(
       user.uid,
       (items) => setSurveyCriteria(items),
+      (err) => setFatalError(err)
+    );
+
+    const unsubGeneralTopics = subscribeToGeneralSurveyTopics(
+      user.uid,
+      (items) => setGeneralSurveyTopics(items),
       (err) => setFatalError(err)
     );
 
@@ -335,6 +362,7 @@ function QualityPortalApp() {
       unsubRoster();
       unsubSurveyQuestions();
       unsubSurveyCriteria();
+      unsubGeneralTopics();
       unsubCategories();
       unsubAnnouncements();
     };
@@ -365,6 +393,11 @@ function QualityPortalApp() {
     const uniqueAssistants = new Set(
       evaluations.filter((e) => e.academicCategory === 'assistant').map((e) => e.facultyName)
     ).size;
+    const uniqueGeneralTopics = new Set(
+      evaluations
+        .filter((e) => e.academicCategory === GENERAL_TOPIC_CATEGORY)
+        .map((e) => e.facultyName)
+    ).size;
     const uniqueCustom = new Set(
       evaluations
         .filter((e) => !isBuiltInAcademicCategory(e.academicCategory))
@@ -379,6 +412,7 @@ function QualityPortalApp() {
       featuredCriterionCount: featuredStats.count,
       uniqueFaculty,
       uniqueAssistants,
+      uniqueGeneralTopics,
       uniqueCustom,
       uniqueTotal: uniqueFaculty + uniqueAssistants + uniqueCustom,
     };
@@ -471,6 +505,20 @@ function QualityPortalApp() {
     showToast('تم حذف معيار التقييم.');
   };
 
+  const handleAddGeneralTopic = async (input: GeneralSurveyTopicDraftInput) => {
+    if (!user) return;
+    await createGeneralSurveyTopic(user.uid, input);
+  };
+
+  const handleUpdateGeneralTopic = async (id: string, input: GeneralSurveyTopicDraftInput) => {
+    await updateGeneralSurveyTopic(id, input);
+  };
+
+  const handleDeleteGeneralTopic = async (id: string) => {
+    await deleteGeneralSurveyTopic(id);
+    showToast('تم حذف البند من مكالمة التقييم العام.');
+  };
+
   const handleAddEvaluationCategory = async (input: EvaluationCategoryDraftInput) => {
     if (!user) return;
     const newId = await createEvaluationCategory(user.uid, input);
@@ -497,9 +545,11 @@ function QualityPortalApp() {
       category ??
       (activeTab === 'assistants'
         ? 'assistant'
-        : activeTab.startsWith('cat:')
-          ? activeTab.slice(4)
-          : 'faculty');
+        : activeTab === 'general_topics'
+          ? GENERAL_TOPIC_CATEGORY
+          : activeTab.startsWith('cat:')
+            ? activeTab.slice(4)
+            : 'faculty');
     setDefaultModalCategory(resolvedCategory);
     setEditingRecord(null);
     setModalOpen(true);
@@ -655,6 +705,15 @@ function QualityPortalApp() {
       label: 'أعضاء الهيئة المعاونة',
       subtitle: `${kpis.uniqueAssistants} عضو مقيّم`,
       icon: Users,
+    },
+    {
+      id: 'general_topics',
+      label: 'تقييمات أخرى (غير الدكاترة)',
+      subtitle:
+        kpis.uniqueGeneralTopics > 0
+          ? `${kpis.uniqueGeneralTopics} بند مقيّم في الجدول`
+          : 'جدول المقررات والبنود العامة',
+      icon: ClipboardList,
     },
     ...customCategoryNavItems,
     {
@@ -1026,7 +1085,9 @@ function QualityPortalApp() {
                   surveyRoster={surveyRoster}
                   surveyQuestions={surveyQuestions}
                   surveyCriteria={surveyCriteria}
+                  generalSurveyTopics={generalSurveyTopics}
                   evaluationCategories={evaluationCategories}
+                  initialSurveyCallMode={preferredSurveyMode}
                   onSaveExtractedEvaluations={handleSaveExtractedEvaluations}
                   onAddRosterMember={handleAddRosterMember}
                   onUpdateRosterMember={handleUpdateRosterMember}
@@ -1037,6 +1098,10 @@ function QualityPortalApp() {
                   onAddSurveyCriterion={handleAddSurveyCriterion}
                   onUpdateSurveyCriterion={handleUpdateSurveyCriterion}
                   onDeleteSurveyCriterion={handleDeleteSurveyCriterion}
+                  onAddGeneralTopic={handleAddGeneralTopic}
+                  onUpdateGeneralTopic={handleUpdateGeneralTopic}
+                  onDeleteGeneralTopic={handleDeleteGeneralTopic}
+                  onOpenGeneralTable={() => setActiveTab('general_topics')}
                   onPrintReport={handlePrintReport}
                 />
                 <div className="perf-section">
@@ -1128,6 +1193,28 @@ function QualityPortalApp() {
                 onDeleteRecord={handleDeleteRecord}
                 onSeedSamples={handleSeedSamples}
                 onGoToVoice={() => setActiveTab('voice')}
+                onPrintReport={handlePrintReport}
+                onNotify={showToast}
+              />
+            )}
+
+            {safeActiveTab === 'general_topics' && (
+              <GeneralTopicsTableView
+                evaluations={evaluations}
+                configuredTopics={generalSurveyTopics}
+                loading={dataLoading}
+                onStartGeneralCall={() => {
+                  setPreferredSurveyMode('general');
+                  setActiveTab('voice');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onAddManual={() => openNewEvaluationModal(GENERAL_TOPIC_CATEGORY)}
+                onEditRecord={(rec) => {
+                  setEditingRecord(rec);
+                  setModalOpen(true);
+                }}
+                onArchiveRecord={handleArchiveRecord}
+                onDeleteRecord={handleDeleteRecord}
                 onPrintReport={handlePrintReport}
                 onNotify={showToast}
               />

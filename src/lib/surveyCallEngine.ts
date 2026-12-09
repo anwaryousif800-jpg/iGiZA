@@ -1,8 +1,10 @@
 import {
   computePerformanceGrade,
+  GENERAL_TOPIC_CATEGORY,
   getTodayIsoDate,
   type AcademicCategory,
   type EvaluationDraftInput,
+  type GeneralSurveyTopicItem,
   type PerformanceEvaluation,
   type SurveyCriterionItem,
   type SurveyQuestionDraftInput,
@@ -781,3 +783,79 @@ export function buildEvaluationDraftFromSurvey(
   );
   return buildEvaluationDraftFromRecordedAnswers(candidate, recorded);
 }
+
+/**
+ * Builds the warm Egyptian-Arabic spoken prompt for a general (non-doctor) survey topic
+ * such as "المقرر الدراسي", "المعامل والقاعات", "شؤون الطلاب", etc.
+ */
+export function buildGeneralTopicPrompt(
+  topic: Pick<GeneralSurveyTopicItem, 'topicName' | 'questionText'>,
+  isFirstOfCall: boolean,
+  prevAck?: string
+): string {
+  const cleanQ = topic.questionText.trim() || `ما رأيك في ${topic.topicName} من واحد لخمسة؟`;
+  const hasScaleHint = /(1|واحد).*(5|خمسه|خمسة)/.test(cleanQ);
+  const questionBody = hasScaleHint ? cleanQ : `${cleanQ} (من واحد لخمسة)`;
+
+  if (isFirstOfCall) {
+    return `أهلاً يا صديقي، منور الدنيا! يلا نبدأ مكالمة التقييم العام، هسألك وتقولي من واحد لخمسة على طول. أول حاجة معانا عن ${topic.topicName}: ${questionBody}`;
+  }
+  return `${prevAck ? `${prevAck} ` : ''}ندخل دلوقتي على ${topic.topicName}: ${questionBody}`;
+}
+
+/**
+ * Converts a single answered general (non-doctor) survey topic into a clean EvaluationDraftInput
+ * stored under the dedicated GENERAL_TOPIC_CATEGORY ('general_topic') so it populates its own standalone table.
+ */
+export function buildEvaluationDraftFromGeneralTopicRating(
+  topic: Pick<GeneralSurveyTopicItem, 'topicName' | 'questionText' | 'groupName'>,
+  rating: number,
+  sessionLabel?: string
+): EvaluationDraftInput {
+  const rounded = Math.max(1, Math.min(5, Math.round(rating * 2) / 2));
+  const pct = ratingOneToFiveToPercent(rounded);
+  const grade = computePerformanceGrade(pct);
+  const group = (topic.groupName || '').trim() || 'تقييمات عامة';
+  const cleanSession = (sessionLabel || '').trim();
+  const cleanQuestion = (topic.questionText || '').trim();
+  const notes = `مكالمة تقييم عام (1–5) — ${rounded}/5 (${describeRatingOneToFive(rounded)}): ${cleanQuestion}${
+    cleanSession ? ` · ${cleanSession}` : ''
+  }`.slice(0, 980);
+
+  return {
+    facultyName: topic.topicName.trim(),
+    academicCategory: GENERAL_TOPIC_CATEGORY,
+    academicTitle: 'بند تقييم عام',
+    department: group,
+    courseName: (cleanSession || cleanQuestion).slice(0, 120),
+    evaluationDate: getTodayIsoDate(),
+    performanceScore: pct,
+    studentSatisfaction: pct,
+    commitmentScore: pct,
+    academicQuality: pct,
+    performanceGrade: grade,
+    notes,
+    source: 'voice_ai',
+    voiceTranscript: `مكالمة تقييم عام (1–5) — ${topic.topicName.trim()}: ${rounded} من 5`,
+  };
+}
+
+/**
+ * Extracts the 1-to-5 star rating for a general topic record from its saved notes,
+ * or converts the percentage score back to a clean 1..5 half-step value.
+ */
+export function extractGeneralTopicRatingOutOfFive(
+  notes: string,
+  fallbackPercent: number
+): number {
+  const m = (notes || '').match(/([1-5](?:[.,]5)?)\s*\/\s*5/);
+  if (m) {
+    const val = Number(m[1].replace(',', '.'));
+    if (Number.isFinite(val) && val >= 1 && val <= 5) {
+      return val;
+    }
+  }
+  const approx = Math.max(1, Math.min(5, Math.round(((fallbackPercent - 35) / 12.2) * 2) / 2));
+  return approx;
+}
+

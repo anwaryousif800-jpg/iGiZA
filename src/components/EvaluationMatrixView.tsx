@@ -17,6 +17,7 @@ import {
 import {
   buildPerformanceMatrix,
   DEPARTMENTS,
+  GENERAL_TOPIC_CATEGORY,
   getCategoryLabel,
   getQualitativePresetForScore,
   getSourceLabel,
@@ -308,6 +309,7 @@ export const EvaluationMatrixView = memo(function EvaluationMatrixView({
                 { id: 'all', label: 'الكل' },
                 { id: 'faculty', label: 'هيئة التدريس' },
                 { id: 'assistant', label: 'الهيئة المعاونة' },
+                { id: GENERAL_TOPIC_CATEGORY, label: 'تقييمات أخرى' },
                 ...evaluationCategories.map((c) => ({ id: c.id, label: c.name })),
               ].map((opt) => (
                 <button

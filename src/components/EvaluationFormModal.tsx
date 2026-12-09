@@ -7,6 +7,7 @@ import {
   DEPARTMENTS,
   FACULTY_TITLES,
   FIELD_LIMITS,
+  GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
   getCategoryLabel,
   getQualitativePresetForScore,
@@ -112,7 +113,13 @@ export function EvaluationFormModal({
             ? 'معيد'
             : 'دكتور'
       );
-      setDepartment(isCustom ? CUSTOM_UNIT_SUGGESTIONS[0] : DEPARTMENTS[0]);
+      setDepartment(
+        startCat === GENERAL_TOPIC_CATEGORY
+          ? 'تقييمات عامة'
+          : isCustom
+            ? CUSTOM_UNIT_SUGGESTIONS[0]
+            : DEPARTMENTS[0]
+      );
       setCourseName('');
       setEvaluationDate(getTodayIsoDate());
       for (const col of criteriaColumns) {
@@ -184,6 +191,11 @@ export function EvaluationFormModal({
       setAcademicTitle('معيد');
       if (!DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
         setDepartment(DEPARTMENTS[0]);
+      }
+    } else if (cat === GENERAL_TOPIC_CATEGORY) {
+      setAcademicTitle('بند تقييم عام');
+      if (DEPARTMENTS.includes(department as (typeof DEPARTMENTS)[number])) {
+        setDepartment('تقييمات عامة');
       }
     } else {
       setAcademicTitle(getCategoryItemLabel(cat, evaluationCategories));
@@ -301,6 +313,7 @@ export function EvaluationFormModal({
   const allCategoryButtons: Array<{ id: AcademicCategory; label: string }> = [
     { id: 'faculty', label: 'أعضاء هيئة التدريس' },
     { id: 'assistant', label: 'أعضاء الهيئة المعاونة' },
+    { id: GENERAL_TOPIC_CATEGORY, label: 'تقييمات أخرى (غير الدكاترة)' },
     ...evaluationCategories.map((c) => ({ id: c.id, label: c.name })),
   ];
 

@@ -138,6 +138,28 @@ export interface EvaluationCategoryDraftInput {
   sortOrder?: number;
 }
 
+export const GENERAL_TOPIC_CATEGORY = 'general_topic' as const;
+
+export interface GeneralSurveyTopicItem {
+  id: string;
+  ownerId: string;
+  topicName: string;
+  questionText: string;
+  groupName: string;
+  sortOrder: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface GeneralSurveyTopicDraftInput {
+  topicName: string;
+  questionText: string;
+  groupName?: string;
+  sortOrder?: number;
+  active?: boolean;
+}
+
 export interface AssistantApiResponse {
   transcript: string;
   action: 'create_evaluations' | 'person_report' | 'answer_query' | 'clarify';
@@ -185,6 +207,8 @@ export const FIELD_LIMITS = {
   criterionLabel: { min: 2, max: 80 },
   categoryName: { min: 2, max: 80 },
   categoryItemLabel: { min: 2, max: 60 },
+  topicName: { min: 2, max: 100 },
+  topicGroup: { min: 0, max: 80 },
 } as const;
 
 export const DEPARTMENTS = [
@@ -217,6 +241,43 @@ export const DEFAULT_CUSTOM_CATEGORY_PRESETS: ReadonlyArray<{
   { name: 'شؤون الطلاب والخدمات', itemLabel: 'وحدة خدمية', hint: 'سرعة الإنجاز، حسن المعاملة، ودقة السجلات' },
   { name: 'المكتبة ومصادر التعلم', itemLabel: 'قسم / مرفق', hint: 'توافر المراجع، التنظيم، ومساعدة الباحثين' },
   { name: 'الأمن والنظافة والمرافق', itemLabel: 'مرفق / خدمة', hint: 'النظافة العامة، الصيانة، والانضباط الأمني' },
+];
+
+export const DEFAULT_GENERAL_SURVEY_TOPICS: ReadonlyArray<{
+  topicName: string;
+  questionText: string;
+  groupName: string;
+}> = [
+  {
+    topicName: 'المقرر الدراسي',
+    questionText: 'ما رأيك في المقرر الدراسي وجودة محتواه وتنظيمه من واحد لخمسة؟',
+    groupName: 'العملية التعليمية',
+  },
+  {
+    topicName: 'المعامل والقاعات الدراسية',
+    questionText: 'ما رأيك في تجهيز المعامل والقاعات الدراسية والسبورات وأجهزة العرض من واحد لخمسة؟',
+    groupName: 'المرافق والتجهيزات',
+  },
+  {
+    topicName: 'شؤون الطلاب والخدمات',
+    questionText: 'ما رأيك في خدمات شؤون الطلاب وسرعة إنهاء الإجراءات وحسن المعاملة من واحد لخمسة؟',
+    groupName: 'الخدمات الإدارية',
+  },
+  {
+    topicName: 'المكتبة ومصادر التعلم',
+    questionText: 'ما رأيك في المكتبة وتوافر الكتب والمراجع ومصادر التعلم من واحد لخمسة؟',
+    groupName: 'مصادر التعلم',
+  },
+  {
+    topicName: 'النظافة والمرافق العامة',
+    questionText: 'ما رأيك في مستوى النظافة والصيانة والمرافق العامة داخل المعهد من واحد لخمسة؟',
+    groupName: 'المرافق والتجهيزات',
+  },
+  {
+    topicName: 'جدول المحاضرات والامتحانات',
+    questionText: 'ما رأيك في تنظيم جدول المحاضرات ومواعيد الامتحانات من واحد لخمسة؟',
+    groupName: 'العملية التعليمية',
+  },
 ];
 
 export const FACULTY_TITLES = [
@@ -341,9 +402,12 @@ export function sanitizeEvaluationInput(input: EvaluationDraftInput): Required<E
     ? activeEvaluationCategoriesRegistry.find((c) => c.id === category)
     : undefined;
   const defaultNameFallback = isCustom ? 'عنصر تقييم' : 'عضو هيئة تدريس';
-  const defaultDepartmentFallback = isCustom
-    ? customCatRecord?.name || 'الإدارة العامة'
-    : 'العلوم الإدارية';
+  const defaultDepartmentFallback =
+    category === GENERAL_TOPIC_CATEGORY
+      ? 'تقييمات عامة'
+      : isCustom
+        ? customCatRecord?.name || 'الإدارة العامة'
+        : 'العلوم الإدارية';
 
   let facultyName = cleanStr(input.facultyName, FIELD_LIMITS.facultyName.max, defaultNameFallback);
   if (facultyName.length < FIELD_LIMITS.facultyName.min) {
@@ -522,6 +586,7 @@ export function getCategoryLabel(
 ): string {
   if (cat === 'faculty') return 'أعضاء هيئة التدريس';
   if (cat === 'assistant') return 'الهيئة المعاونة';
+  if (cat === GENERAL_TOPIC_CATEGORY) return 'تقييمات أخرى (غير الدكاترة)';
   const match = customCategories.find((c) => c.id === cat);
   return match?.name || 'فئة مخصصة';
 }
@@ -532,6 +597,7 @@ export function getCategoryItemLabel(
 ): string {
   if (cat === 'faculty') return 'دكتور';
   if (cat === 'assistant') return 'معيد';
+  if (cat === GENERAL_TOPIC_CATEGORY) return 'بند تقييم عام';
   const match = customCategories.find((c) => c.id === cat);
   return match?.itemLabel || match?.name || 'عنصر تقييم';
 }

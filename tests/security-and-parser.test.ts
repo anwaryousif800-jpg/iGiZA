@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { parseArabicCommandLocally } from '../src/lib/onDeviceVoiceParser';
 import {
+  GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
   getCategoryLabel,
   normalizeCategoryId,
@@ -16,9 +17,12 @@ import {
 import { findMatchingPersonReports } from '../src/lib/personReportEngine';
 import { extractEvaluationsFromDocumentTextLocally } from '../src/lib/documentParser';
 import {
+  buildEvaluationDraftFromGeneralTopicRating,
   buildEvaluationDraftFromRecordedAnswers,
   buildEvaluationDraftFromSurvey,
+  buildGeneralTopicPrompt,
   computeAverageForCriterion,
+  extractGeneralTopicRatingOutOfFive,
   extractSurveyCandidates,
   parseCriterionRatingsFromNotes,
   parseOneToFiveAnswer,
@@ -496,8 +500,9 @@ runTest('Release updater parses Beta (beta-v1.0.35) and Production (v1.0.35) tag
 });
 
 runTest('Beta channel isolates all Firestore collections and localStorage keys from Production', () => {
-  assert.equal(FIRESTORE_BASE_COLLECTIONS.length, 8);
+  assert.equal(FIRESTORE_BASE_COLLECTIONS.length, 9);
   assert.ok(FIRESTORE_BASE_COLLECTIONS.includes('evaluationCategories'));
+  assert.ok(FIRESTORE_BASE_COLLECTIONS.includes('generalSurveyTopics'));
   for (const col of FIRESTORE_BASE_COLLECTIONS) {
     assert.equal(resolveFirestoreCollectionName(col, false), col);
     assert.equal(resolveFirestoreCollectionName(col, true), `beta_${col}`);
@@ -585,6 +590,43 @@ runTest('Custom evaluation categories resolve labels, preserve IDs through sanit
   assert.equal(parsedVoice.evaluations[0].performanceScore, 95);
 
   setActiveEvaluationCategories([]);
+});
+
+runTest('General (non-doctor) survey call builds direct prompts, saves under general_topic category, and extracts 1-5 ratings', () => {
+  const topic = {
+    topicName: 'المقرر الدراسي',
+    questionText: 'ما رأيك في المقرر الدراسي وجودة محتواه؟',
+    groupName: 'العملية التعليمية',
+  };
+
+  const firstPrompt = buildGeneralTopicPrompt(topic, true);
+  assert.ok(firstPrompt.includes('المقرر الدراسي'));
+  assert.ok(firstPrompt.includes('من واحد لخمسة'));
+
+  const nextPrompt = buildGeneralTopicPrompt(
+    {
+      topicName: 'المعامل والقاعات',
+      questionText: 'ما رأيك في المعامل من واحد لخمسة؟',
+    },
+    false,
+    'يا سلام!'
+  );
+  assert.ok(nextPrompt.startsWith('يا سلام!'));
+  assert.ok(nextPrompt.includes('المعامل والقاعات'));
+
+  const draft = buildEvaluationDraftFromGeneralTopicRating(topic, 4.5, 'الفرقة الثالثة');
+  assert.equal(draft.academicCategory, GENERAL_TOPIC_CATEGORY);
+  assert.equal(draft.facultyName, 'المقرر الدراسي');
+  assert.equal(draft.department, 'العملية التعليمية');
+  assert.equal(draft.courseName, 'الفرقة الثالثة');
+  assert.equal(draft.performanceScore, ratingOneToFiveToPercent(4.5));
+  assert.equal(draft.performanceGrade, 'ممتاز');
+  assert.match(draft.notes, /4\.5\/5/);
+
+  assert.equal(extractGeneralTopicRatingOutOfFive(draft.notes, draft.performanceScore), 4.5);
+  assert.equal(extractGeneralTopicRatingOutOfFive('ملاحظة بدون نجوم', 96), 5);
+  assert.equal(getCategoryLabel(GENERAL_TOPIC_CATEGORY), 'تقييمات أخرى (غير الدكاترة)');
+  assert.equal(getCategoryItemLabel(GENERAL_TOPIC_CATEGORY), 'بند تقييم عام');
 });
 
 if (!process.exitCode) {

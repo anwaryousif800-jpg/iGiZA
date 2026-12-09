@@ -40,6 +40,8 @@ import {
   type EvaluationCategoryDraftInput,
   type EvaluationCategoryItem,
   type EvaluationDraftInput,
+  type GeneralSurveyTopicDraftInput,
+  type GeneralSurveyTopicItem,
   type PerformanceEvaluation,
   type SurveyCriterionDraftInput,
   type SurveyCriterionItem,
@@ -67,6 +69,7 @@ export const FIRESTORE_COLLECTIONS = {
   surveyQuestions: resolveFirestoreCollectionName('surveyQuestions'),
   surveyCriteria: resolveFirestoreCollectionName('surveyCriteria'),
   evaluationCategories: resolveFirestoreCollectionName('evaluationCategories'),
+  generalSurveyTopics: resolveFirestoreCollectionName('generalSurveyTopics'),
 } as const;
 
 // Startup Firestore connection validation (required by Firebase Integration guidelines)
@@ -1140,6 +1143,121 @@ export async function deleteEvaluationCategory(id: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Editable General (Non-Doctor) Survey Topics & Questions Table
+// ---------------------------------------------------------------------------
+
+function sanitizeGeneralSurveyTopicInput(input: GeneralSurveyTopicDraftInput) {
+  let topicName = String(input.topicName ?? '').trim().slice(0, FIELD_LIMITS.topicName.max);
+  if (topicName.length < FIELD_LIMITS.topicName.min) {
+    topicName = 'بند تقييم عام';
+  }
+
+  let questionText = String(input.questionText ?? '').trim().slice(0, FIELD_LIMITS.questionText.max);
+  if (questionText.length < FIELD_LIMITS.questionText.min) {
+    questionText = `ما رأيك في ${topicName} من واحد لخمسة؟`;
+  }
+
+  const groupName = String(input.groupName ?? '').trim().slice(0, FIELD_LIMITS.topicGroup.max);
+  const rawOrder = Number(input.sortOrder ?? 10);
+  const sortOrder = Number.isFinite(rawOrder) ? Math.max(0, Math.min(500, Math.round(rawOrder))) : 10;
+  const active = input.active !== false;
+
+  return {
+    topicName,
+    questionText,
+    groupName,
+    sortOrder,
+    active,
+  };
+}
+
+export function subscribeToGeneralSurveyTopics(
+  ownerId: string,
+  onData: (items: GeneralSurveyTopicItem[]) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  const path = FIRESTORE_COLLECTIONS.generalSurveyTopics;
+  const q = query(collection(db, path), where('ownerId', '==', ownerId), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: GeneralSurveyTopicItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? ''),
+          topicName: String(data.topicName ?? ''),
+          questionText: String(data.questionText ?? ''),
+          groupName: String(data.groupName ?? ''),
+          sortOrder: Number(data.sortOrder ?? 0),
+          active: data.active !== false,
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => a.sortOrder - b.sortOrder || a.topicName.localeCompare(b.topicName, 'ar'));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function createGeneralSurveyTopic(
+  ownerId: string,
+  input: GeneralSurveyTopicDraftInput
+): Promise<string> {
+  const id = createSafeDocId('gtopic');
+  const col = FIRESTORE_COLLECTIONS.generalSurveyTopics;
+  const path = `${col}/${id}`;
+  const clean = sanitizeGeneralSurveyTopicInput(input);
+  try {
+    await setDoc(doc(db, col, id), {
+      ownerId,
+      ...clean,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGeneralSurveyTopic(
+  id: string,
+  input: GeneralSurveyTopicDraftInput
+): Promise<void> {
+  const col = FIRESTORE_COLLECTIONS.generalSurveyTopics;
+  const path = `${col}/${id}`;
+  const clean = sanitizeGeneralSurveyTopicInput(input);
+  try {
+    await updateDoc(doc(db, col, id), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGeneralSurveyTopic(id: string): Promise<void> {
+  const col = FIRESTORE_COLLECTIONS.generalSurveyTopics;
+  const path = `${col}/${id}`;
+  try {
+    await deleteDoc(doc(db, col, id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 
 
