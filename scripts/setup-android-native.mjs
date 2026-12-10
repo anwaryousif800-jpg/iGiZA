@@ -1311,9 +1311,9 @@ public class GizaPushListenerService extends Service {
                 // 1. Check Admin Announcements in Firestore every 15 seconds (fast closed-app alerts!)
                 UpdateCheckWorker.checkFirestoreAdminAnnouncementsSafe(getApplicationContext());
 
-                // 2. Check GitHub Releases for new APK updates every 3 minutes
+                // 2. Check updates feed every 15 minutes (uses unlimited static CDN mirrors first)
                 long now = System.currentTimeMillis();
-                if (now - lastGithubCheckMs >= 180_000L) {
+                if (now - lastGithubCheckMs >= 900_000L) {
                     lastGithubCheckMs = now;
                     UpdateCheckWorker.checkGithubAppUpdateSafe(getApplicationContext());
                 }
@@ -1537,6 +1537,8 @@ public class UpdateCheckWorker extends Worker {
     private static final String KEY_LAST_NOTIFIED_TAG = "last_notified_tag";
     private static final String KEY_SEEN_ANNOUNCEMENTS = "seen_announcement_ids_v1";
     private static final String KEY_CACHED_ID_TOKEN = "cached_firebase_id_token_v1";
+    private static final String KEY_GITHUB_API_ETAG = "github_releases_etag_v1";
+    private static final String KEY_GITHUB_API_BODY = "github_releases_body_v1";
     private static final String GITHUB_REPO = "${GITHUB_REPO}";
     private static final boolean IS_BETA_CHANNEL = ${IS_BETA ? 'true' : 'false'};
     private static final String FIREBASE_PROJECT_ID = "${FIREBASE_PROJECT_ID}";
@@ -1643,7 +1645,7 @@ public class UpdateCheckWorker extends Worker {
     }
 
     private static void checkGithubAppUpdate(@NonNull Context context) throws Exception {
-        JSONObject release = fetchLatestRelease();
+        JSONObject release = fetchLatestRelease(context);
         if (release == null) return;
 
         String tag = release.optString("tag_name", release.optString("name", "")).trim();
@@ -1802,34 +1804,57 @@ public class UpdateCheckWorker extends Worker {
         return release.optBoolean("prerelease", false) || tag.startsWith("beta-");
     }
 
-    private static JSONObject fetchLatestRelease() throws Exception {
-        if (IS_BETA_CHANNEL) {
-            String listJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=15");
-            if (listJson != null) {
-                JSONArray arr = new JSONArray(listJson);
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject item = arr.getJSONObject(i);
-                    if (!item.optBoolean("draft", false) && isBetaRelease(item)) {
-                        return item;
-                    }
-                }
-            }
+    private static boolean isTrustedGithubUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        String lower = url.trim().toLowerCase();
+        return lower.startsWith(("https://github.com/" + GITHUB_REPO + "/").toLowerCase());
+    }
+
+    private static JSONObject fetchLatestFromStaticManifest(String manifestUrl) {
+        try {
+            String raw = httpGet(manifestUrl, "application/json");
+            if (raw == null || raw.trim().isEmpty()) return null;
+            JSONObject root = new JSONObject(raw);
+            JSONObject channelObj = root.optJSONObject(IS_BETA_CHANNEL ? "beta" : "production");
+            if (channelObj == null) return null;
+            JSONObject latest = channelObj.optJSONObject("latest");
+            if (latest == null) return null;
+            String tag = latest.optString("tag", "").trim();
+            if (tag.isEmpty()) return null;
+
+            JSONObject normalized = new JSONObject();
+            normalized.put("tag_name", tag);
+            normalized.put("apkDownloadUrl", latest.optString("apkDownloadUrl", ""));
+            normalized.put("html_url", latest.optString("releasePageUrl", ""));
+            return normalized;
+        } catch (Exception ignored) {
             return null;
         }
+    }
 
-        String latestJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest");
-        if (latestJson != null) {
-            JSONObject latestObj = new JSONObject(latestJson);
-            if (!latestObj.optBoolean("draft", false) && !isBetaRelease(latestObj)) {
-                return latestObj;
+    private static JSONObject fetchLatestRelease(@NonNull Context context) throws Exception {
+        // Tier 1 & Tier 2: Zero-rate-limit global static CDN manifests
+        String[] manifestUrls = new String[] {
+            "https://raw.githubusercontent.com/" + GITHUB_REPO + "/updates-feed/updates-manifest.json",
+            "https://cdn.jsdelivr.net/gh/" + GITHUB_REPO + "@updates-feed/updates-manifest.json"
+        };
+        for (String url : manifestUrls) {
+            JSONObject fromManifest = fetchLatestFromStaticManifest(url);
+            if (fromManifest != null) {
+                return fromManifest;
             }
         }
-        String listJson = httpGet("https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=15");
+
+        // Tier 3: GitHub Releases API fallback with conditional ETag (304 costs 0 rate-limit quota)
+        String listJson = httpGetWithEtag(
+            context,
+            "https://api.github.com/repos/" + GITHUB_REPO + "/releases?per_page=15"
+        );
         if (listJson != null) {
             JSONArray arr = new JSONArray(listJson);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject item = arr.getJSONObject(i);
-                if (!item.optBoolean("draft", false) && !isBetaRelease(item)) {
+                if (!item.optBoolean("draft", false) && isBetaRelease(item) == IS_BETA_CHANNEL) {
                     return item;
                 }
             }
@@ -1837,13 +1862,13 @@ public class UpdateCheckWorker extends Worker {
         return null;
     }
 
-    private static String httpGet(String urlStr) {
+    private static String httpGet(String urlStr, String acceptHeader) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("Accept", acceptHeader);
             conn.setRequestProperty("User-Agent", "GizaQualityApp-Android");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
@@ -1857,6 +1882,54 @@ public class UpdateCheckWorker extends Worker {
             }
             reader.close();
             return sb.toString();
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String httpGetWithEtag(@NonNull Context context, String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String cachedEtag = prefs.getString(KEY_GITHUB_API_ETAG, "");
+            String cachedBody = prefs.getString(KEY_GITHUB_API_BODY, "");
+
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "GizaQualityApp-Android");
+            if (!cachedEtag.isEmpty()) {
+                conn.setRequestProperty("If-None-Match", cachedEtag);
+            }
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+
+            int code = conn.getResponseCode();
+            if (code == 304 && !cachedBody.isEmpty()) {
+                return cachedBody;
+            }
+            if (code != 200) {
+                return cachedBody.isEmpty() ? null : cachedBody;
+            }
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            reader.close();
+            String body = sb.toString();
+            String newEtag = conn.getHeaderField("ETag");
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_GITHUB_API_BODY, body);
+            if (newEtag != null && !newEtag.trim().isEmpty()) {
+                editor.putString(KEY_GITHUB_API_ETAG, newEtag.trim());
+            }
+            editor.apply();
+            return body;
         } catch (Exception ignored) {
             return null;
         } finally {
@@ -1900,6 +1973,10 @@ public class UpdateCheckWorker extends Worker {
     }
 
     private static String extractApkDownloadUrl(JSONObject release) {
+        String directApk = release.optString("apkDownloadUrl", "").trim();
+        if (isTrustedGithubUrl(directApk)) {
+            return directApk;
+        }
         JSONArray assets = release.optJSONArray("assets");
         String fallbackApk = "";
         if (assets != null) {
@@ -1909,7 +1986,7 @@ public class UpdateCheckWorker extends Worker {
                 String name = asset.optString("name", "").toLowerCase();
                 if (name.endsWith(".apk")) {
                     String url = asset.optString("browser_download_url", "");
-                    if (url.isEmpty()) continue;
+                    if (!isTrustedGithubUrl(url)) continue;
                     boolean isBetaAsset = name.contains("beta");
                     if (IS_BETA_CHANNEL == isBetaAsset) {
                         return url;
@@ -1921,7 +1998,8 @@ public class UpdateCheckWorker extends Worker {
             }
         }
         if (!fallbackApk.isEmpty()) return fallbackApk;
-        return release.optString("html_url", "");
+        String htmlUrl = release.optString("html_url", "").trim();
+        return isTrustedGithubUrl(htmlUrl) ? htmlUrl : "";
     }
 
     private static long parseBuildCodeFromTag(String version) {

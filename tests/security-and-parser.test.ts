@@ -36,7 +36,9 @@ import {
 import {
   compareSemver,
   FIRESTORE_BASE_COLLECTIONS,
+  isTrustedGithubRepoUrl,
   normalizeVersionFromTag,
+  parseUpdatesManifestForChannel,
   parseVersionCodeFromTag,
   resolveChannelStorageKey,
   resolveFirestoreCollectionName,
@@ -702,6 +704,87 @@ runTest('Notification preferences sanitize invalid values, protect custom audio 
   const nativePayload = JSON.parse(buildNativeNotificationStylePayload(validNativeRing));
   assert.equal(nativePayload.nativeRingtoneUri, 'content://media/internal/audio/media/42');
   assert.equal(nativePayload.phoneCustomLayout, true);
+});
+
+runTest('Static updates manifest parser isolates Beta/Production channels and strips untrusted download URLs', () => {
+  const repo = 'anwaryousif800-jpg/IGIZA';
+  const manifest = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-10T12:00:00.000Z',
+    repo,
+    production: {
+      latest: {
+        tag: 'v1.0.37',
+        version: '1.0.37',
+        versionCode: 37,
+        publishedAt: '2026-12-10T11:00:00Z',
+        releaseNotes: 'تحديث رسمي مستقر',
+        apkDownloadUrl: `https://github.com/${repo}/releases/download/v1.0.37/giza-quality-v1.0.37.apk`,
+        exeDownloadUrl: 'https://evil.example.com/fake.exe',
+        liveBundleUrl: `https://github.com/${repo}/releases/download/v1.0.37/giza-web-bundle-v1.0.37.zip`,
+        releasePageUrl: `https://github.com/${repo}/releases/tag/v1.0.37`,
+      },
+      history: [],
+    },
+    beta: {
+      latest: {
+        tag: 'beta-v1.0.38',
+        version: '1.0.38',
+        versionCode: 38,
+        publishedAt: '2026-12-10T12:00:00Z',
+        releaseNotes: 'نسخة بروفا جديدة',
+        apkDownloadUrl: `https://github.com/${repo}/releases/download/beta-v1.0.38/giza-quality-beta-v1.0.38.apk`,
+        exeDownloadUrl: `https://github.com/${repo}/releases/download/beta-v1.0.38/giza-quality-beta-setup-v1.0.38.exe`,
+        liveBundleUrl: `https://github.com/${repo}/releases/download/beta-v1.0.38/giza-web-bundle-beta-v1.0.38.zip`,
+        releasePageUrl: `https://github.com/${repo}/releases/tag/beta-v1.0.38`,
+      },
+      history: [
+        {
+          tag: 'beta-v1.0.38',
+          version: '1.0.38',
+          versionCode: 38,
+          publishedAt: '2026-12-10T12:00:00Z',
+          releaseNotes: '',
+          apkDownloadUrl: `https://github.com/${repo}/releases/download/beta-v1.0.38/giza-quality-beta-v1.0.38.apk`,
+          exeDownloadUrl: '',
+          liveBundleUrl: '',
+          releasePageUrl: `https://github.com/${repo}/releases/tag/beta-v1.0.38`,
+        },
+        {
+          tag: 'beta-v1.0.36',
+          version: '1.0.36',
+          versionCode: 36,
+          publishedAt: '2026-12-09T12:00:00Z',
+          releaseNotes: '',
+          apkDownloadUrl: `https://github.com/${repo}/releases/download/beta-v1.0.36/giza-quality-beta-v1.0.36.apk`,
+          exeDownloadUrl: '',
+          liveBundleUrl: '',
+          releasePageUrl: `https://github.com/${repo}/releases/tag/beta-v1.0.36`,
+        },
+      ],
+    },
+  };
+
+  assert.equal(isTrustedGithubRepoUrl(`https://github.com/${repo}/releases/tag/v1.0.37`, repo), true);
+  assert.equal(isTrustedGithubRepoUrl('https://evil.example.com/app.apk', repo), false);
+  assert.equal(isTrustedGithubRepoUrl('https://github.com/other/repo/releases/tag/v1', repo), false);
+
+  const prod = parseUpdatesManifestForChannel(manifest, repo, 'production');
+  assert.ok(prod?.latest);
+  assert.equal(prod.latest.version, '1.0.37');
+  assert.equal(prod.latest.versionCode, 37);
+  assert.ok(prod.latest.apkDownloadUrl.includes('giza-quality-v1.0.37.apk'));
+  // Untrusted host must be stripped to empty string
+  assert.equal(prod.latest.exeDownloadUrl, '');
+
+  const beta = parseUpdatesManifestForChannel(manifest, repo, 'beta');
+  assert.ok(beta?.latest);
+  assert.equal(beta.latest.tag, 'beta-v1.0.38');
+  assert.equal(beta.history.length, 2);
+
+  // Malformed payloads must safely return null so failover continues
+  assert.equal(parseUpdatesManifestForChannel(null, repo, 'beta'), null);
+  assert.equal(parseUpdatesManifestForChannel('not-json', repo, 'beta'), null);
 });
 
 if (!process.exitCode) {

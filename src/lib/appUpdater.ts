@@ -161,6 +161,38 @@ export function clearPausedAutoUpdate(): void {
   }
 }
 
+export interface UpdatesManifestReleaseItem extends ChannelReleaseHistoryItem {
+  releaseNotes: string;
+}
+
+export interface UpdatesManifestChannel {
+  latest: UpdatesManifestReleaseItem | null;
+  history: UpdatesManifestReleaseItem[];
+}
+
+export interface UpdatesManifest {
+  schemaVersion: number;
+  generatedAt: string;
+  repo: string;
+  production: UpdatesManifestChannel;
+  beta: UpdatesManifestChannel;
+}
+
+export interface UpdateCheckOptions {
+  forceRefresh?: boolean;
+}
+
+const MANIFEST_CACHE_BASE_KEY = 'giza_updates_manifest_cache_v1';
+const AUTO_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const FETCH_TIMEOUT_MS = 8500;
+
+interface CachedManifestEnvelope {
+  repo: string;
+  fetchedAt: number;
+  etag?: string;
+  manifest: UpdatesManifest;
+}
+
 type GhReleaseAsset = {
   name?: string;
   browser_download_url?: string;
@@ -177,13 +209,18 @@ type GhRelease = {
   assets?: GhReleaseAsset[];
 };
 
+const inFlightManifestFetches = new Map<
+  string,
+  Promise<{ manifest: UpdatesManifest | null; error?: string }>
+>();
+
 function isBetaReleaseRecord(release: GhRelease): boolean {
   const tag = (release.tag_name || release.name || '').trim().toLowerCase();
   return Boolean(release.prerelease) || tag.startsWith('beta-');
 }
 
-function isTrustedGithubRepoUrl(rawUrl: string, repo: string): boolean {
-  if (!rawUrl) return false;
+export function isTrustedGithubRepoUrl(rawUrl: string, repo: string): boolean {
+  if (!rawUrl || !repo) return false;
   try {
     const parsed = new URL(rawUrl);
     return (
@@ -196,259 +233,472 @@ function isTrustedGithubRepoUrl(rawUrl: string, repo: string): boolean {
   }
 }
 
-export async function listChannelReleases(
-  repo = DEFAULT_GITHUB_REPO,
-  channel: AppReleaseChannel = CURRENT_APP_CHANNEL,
-  limit = 8
-): Promise<{ releases: ChannelReleaseHistoryItem[]; error?: string }> {
-  if (!repo) return { releases: [] };
-  const targetBeta = channel === 'beta';
+function sanitizeManifestReleaseItem(
+  raw: unknown,
+  repo: string
+): UpdatesManifestReleaseItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const tag = typeof item.tag === 'string' ? item.tag.trim() : '';
+  if (!tag) return null;
 
-  try {
-    const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=25`, {
-      headers: { Accept: 'application/vnd.github+json' },
-      cache: 'no-store',
+  const version =
+    typeof item.version === 'string' && item.version.trim()
+      ? normalizeVersionFromTag(item.version)
+      : normalizeVersionFromTag(tag);
+  const parsedCode = Number(item.versionCode);
+  const versionCode =
+    Number.isFinite(parsedCode) && parsedCode > 0
+      ? Math.floor(parsedCode)
+      : parseVersionCodeFromTag(tag);
+
+  const rawApk = typeof item.apkDownloadUrl === 'string' ? item.apkDownloadUrl.trim() : '';
+  const rawExe = typeof item.exeDownloadUrl === 'string' ? item.exeDownloadUrl.trim() : '';
+  const rawBundle = typeof item.liveBundleUrl === 'string' ? item.liveBundleUrl.trim() : '';
+  const rawPage = typeof item.releasePageUrl === 'string' ? item.releasePageUrl.trim() : '';
+
+  return {
+    tag,
+    version,
+    versionCode,
+    publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt.trim() : '',
+    releaseNotes: typeof item.releaseNotes === 'string' ? item.releaseNotes.trim().slice(0, 1800) : '',
+    apkDownloadUrl: isTrustedGithubRepoUrl(rawApk, repo) ? rawApk : '',
+    exeDownloadUrl: isTrustedGithubRepoUrl(rawExe, repo) ? rawExe : '',
+    liveBundleUrl: isTrustedGithubRepoUrl(rawBundle, repo) ? rawBundle : '',
+    releasePageUrl: isTrustedGithubRepoUrl(rawPage, repo) ? rawPage : '',
+  };
+}
+
+export function parseUpdatesManifestForChannel(
+  rawManifest: unknown,
+  repo: string,
+  channel: AppReleaseChannel
+): UpdatesManifestChannel | null {
+  if (!rawManifest || typeof rawManifest !== 'object') return null;
+  const root = rawManifest as Record<string, unknown>;
+  const channelNode = root[channel];
+  if (!channelNode || typeof channelNode !== 'object') return null;
+  const node = channelNode as Record<string, unknown>;
+
+  const rawHistory = Array.isArray(node.history) ? node.history : [];
+  const history = rawHistory
+    .map((entry) => sanitizeManifestReleaseItem(entry, repo))
+    .filter((entry): entry is UpdatesManifestReleaseItem => entry !== null);
+
+  const sanitizedLatest = sanitizeManifestReleaseItem(node.latest, repo);
+  const latest = sanitizedLatest ?? history[0] ?? null;
+
+  return { latest, history };
+}
+
+function sanitizeFullManifest(rawManifest: unknown, repo: string): UpdatesManifest | null {
+  const production = parseUpdatesManifestForChannel(rawManifest, repo, 'production');
+  const beta = parseUpdatesManifestForChannel(rawManifest, repo, 'beta');
+  if (!production && !beta) return null;
+  const root = rawManifest as Record<string, unknown>;
+  return {
+    schemaVersion: Number(root.schemaVersion) || 1,
+    generatedAt: typeof root.generatedAt === 'string' ? root.generatedAt : new Date().toISOString(),
+    repo,
+    production: production ?? { latest: null, history: [] },
+    beta: beta ?? { latest: null, history: [] },
+  };
+}
+
+function mapGhReleaseToManifestItem(
+  rel: GhRelease,
+  targetBeta: boolean,
+  repo: string
+): UpdatesManifestReleaseItem | null {
+  const tag = (rel.tag_name || rel.name || '').trim();
+  if (!tag) return null;
+  const version = normalizeVersionFromTag(tag);
+  const versionCode = parseVersionCodeFromTag(tag);
+  const assets = rel.assets ?? [];
+
+  const apkAsset =
+    assets.find((a) => {
+      const name = (a.name || '').toLowerCase();
+      return name.endsWith('.apk') && (targetBeta ? name.includes('beta') : !name.includes('beta'));
+    }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
+
+  const exeAsset =
+    assets.find((a) => {
+      const name = (a.name || '').toLowerCase();
+      return (
+        name.endsWith('.exe') &&
+        name.includes('setup') &&
+        (targetBeta ? name.includes('beta') : !name.includes('beta'))
+      );
+    }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'));
+
+  const bundleAsset =
+    assets.find((a) => {
+      const name = (a.name || '').toLowerCase();
+      return (
+        name.endsWith('.zip') &&
+        name.includes('web-bundle') &&
+        (targetBeta ? name.includes('beta') : !name.includes('beta'))
+      );
+    }) ||
+    assets.find((a) => {
+      const name = (a.name || '').toLowerCase();
+      return name.endsWith('.zip') && name.includes('web-bundle');
     });
-    if (!res.ok) {
+
+  const apkUrl = apkAsset?.browser_download_url || '';
+  const exeUrl = exeAsset?.browser_download_url || '';
+  const bundleUrl = bundleAsset?.browser_download_url || '';
+  const pageUrl = rel.html_url || '';
+
+  return {
+    tag,
+    version,
+    versionCode,
+    publishedAt: rel.published_at || '',
+    releaseNotes: (rel.body || '').trim().slice(0, 1800),
+    apkDownloadUrl: isTrustedGithubRepoUrl(apkUrl, repo) ? apkUrl : '',
+    exeDownloadUrl: isTrustedGithubRepoUrl(exeUrl, repo) ? exeUrl : '',
+    liveBundleUrl: isTrustedGithubRepoUrl(bundleUrl, repo) ? bundleUrl : '',
+    releasePageUrl: isTrustedGithubRepoUrl(pageUrl, repo) ? pageUrl : '',
+  };
+}
+
+function buildManifestFromGhReleases(list: GhRelease[], repo: string): UpdatesManifest {
+  const published = list.filter((r) => r && !r.draft);
+  const prodHistory = published
+    .filter((r) => !isBetaReleaseRecord(r))
+    .map((r) => mapGhReleaseToManifestItem(r, false, repo))
+    .filter((item): item is UpdatesManifestReleaseItem => item !== null)
+    .slice(0, 10);
+
+  const betaHistory = published
+    .filter((r) => isBetaReleaseRecord(r))
+    .map((r) => mapGhReleaseToManifestItem(r, true, repo))
+    .filter((item): item is UpdatesManifestReleaseItem => item !== null)
+    .slice(0, 10);
+
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    repo,
+    production: {
+      latest: prodHistory[0] ?? null,
+      history: prodHistory,
+    },
+    beta: {
+      latest: betaHistory[0] ?? null,
+      history: betaHistory,
+    },
+  };
+}
+
+function readCachedManifest(repo: string, channel: AppReleaseChannel): CachedManifestEnvelope | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const key = resolveChannelStorageKey(MANIFEST_CACHE_BASE_KEY, channel === 'beta');
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedManifestEnvelope;
+    if (!parsed || parsed.repo !== repo || !parsed.manifest) return null;
+    const clean = sanitizeFullManifest(parsed.manifest, repo);
+    if (!clean) return null;
+    return {
+      repo,
+      fetchedAt: Number(parsed.fetchedAt) || 0,
+      etag: typeof parsed.etag === 'string' ? parsed.etag : undefined,
+      manifest: clean,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedManifest(
+  repo: string,
+  channel: AppReleaseChannel,
+  manifest: UpdatesManifest,
+  etag?: string
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const key = resolveChannelStorageKey(MANIFEST_CACHE_BASE_KEY, channel === 'beta');
+    const envelope: CachedManifestEnvelope = {
+      repo,
+      fetchedAt: Date.now(),
+      etag,
+      manifest,
+    };
+    window.localStorage.setItem(key, JSON.stringify(envelope));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = FETCH_TIMEOUT_MS,
+  retries = 1
+): Promise<Response> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const response = await fetch(url, {
+        ...init,
+        signal: controller?.signal,
+      });
+      if (timer) clearTimeout(timer);
+      if (response.status >= 500 && attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastError = err;
+      if (attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    }
+  }
+  throw lastError ?? new Error('Network request failed');
+}
+
+async function fetchUpdatesManifest(
+  repo: string,
+  channel: AppReleaseChannel,
+  forceRefresh = false
+): Promise<{ manifest: UpdatesManifest | null; error?: string }> {
+  const cached = readCachedManifest(repo, channel);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < AUTO_CACHE_TTL_MS) {
+    return { manifest: cached.manifest };
+  }
+
+  const dedupeKey = `${repo}:${channel}:${forceRefresh ? 'force' : 'auto'}`;
+  const existingPromise = inFlightManifestFetches.get(dedupeKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const task = (async (): Promise<{ manifest: UpdatesManifest | null; error?: string }> => {
+    const cacheBust = forceRefresh ? `?t=${Math.floor(Date.now() / 30_000)}` : '';
+    const cdnUrls = [
+      `https://raw.githubusercontent.com/${repo}/updates-feed/updates-manifest.json${cacheBust}`,
+      `https://cdn.jsdelivr.net/gh/${repo}@updates-feed/updates-manifest.json`,
+    ];
+
+    // Tier 1 & Tier 2: Zero-rate-limit global static CDN manifests
+    for (const url of cdnUrls) {
+      try {
+        const res = await fetchWithTimeout(
+          url,
+          {
+            headers: { Accept: 'application/json' },
+            cache: forceRefresh ? 'no-store' : 'default',
+          },
+          FETCH_TIMEOUT_MS,
+          1
+        );
+        if (res.ok) {
+          const json = (await res.json()) as unknown;
+          const sanitized = sanitizeFullManifest(json, repo);
+          if (sanitized) {
+            writeCachedManifest(repo, channel, sanitized, cached?.etag);
+            return { manifest: sanitized };
+          }
+        }
+      } catch {
+        // Silently fail over to the next mirror
+      }
+    }
+
+    // Tier 3: GitHub Releases API fallback with ETag (304 Not Modified uses 0 rate-limit quota!)
+    let sawRateLimit = false;
+    let sawNotFound = false;
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+      };
+      if (cached?.etag) {
+        headers['If-None-Match'] = cached.etag;
+      }
+
+      const apiRes = await fetchWithTimeout(
+        `https://api.github.com/repos/${repo}/releases?per_page=25`,
+        {
+          headers,
+          cache: 'no-store',
+        },
+        FETCH_TIMEOUT_MS,
+        1
+      );
+
+      if (apiRes.status === 304 && cached) {
+        writeCachedManifest(repo, channel, cached.manifest, cached.etag);
+        return { manifest: cached.manifest };
+      }
+
+      if (apiRes.ok) {
+        const list = (await apiRes.json()) as GhRelease[];
+        if (Array.isArray(list)) {
+          const built = buildManifestFromGhReleases(list, repo);
+          const newEtag = apiRes.headers.get('etag') || undefined;
+          writeCachedManifest(repo, channel, built, newEtag);
+          return { manifest: built };
+        }
+      } else if (apiRes.status === 403 || apiRes.status === 429) {
+        sawRateLimit = true;
+      } else if (apiRes.status === 404) {
+        sawNotFound = true;
+      }
+    } catch {
+      // Network failure — fall through to stale cache resilience
+    }
+
+    // Tier 4: Resilient stale-cache fallback so temporary network blips or rate limits never break UX
+    if (cached) {
+      return { manifest: cached.manifest };
+    }
+
+    const isOffline =
+      typeof navigator !== 'undefined' && 'onLine' in navigator && navigator.onLine === false;
+
+    if (isOffline) {
       return {
-        releases: [],
-        error: 'تعذر تحميل سجل الإصدارات السابقة حالياً.',
+        manifest: null,
+        error: 'لا يوجد اتصال بالإنترنت حالياً. تأكد من تشغيل الشبكة ثم أعد المحاولة.',
       };
     }
 
-    const list = (await res.json()) as GhRelease[];
-    const filtered = list
-      .filter((r) => !r.draft && isBetaReleaseRecord(r) === targetBeta)
-      .slice(0, Math.max(1, limit));
-
-    const mapped: ChannelReleaseHistoryItem[] = [];
-    for (const rel of filtered) {
-      const tag = (rel.tag_name || rel.name || '').trim();
-      if (!tag) continue;
-      const version = normalizeVersionFromTag(tag);
-      const versionCode = parseVersionCodeFromTag(tag);
-      const assets = rel.assets ?? [];
-
-      const apkAsset =
-        assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return name.endsWith('.apk') && (targetBeta ? name.includes('beta') : !name.includes('beta'));
-        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
-
-      const exeAsset =
-        assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return (
-            name.endsWith('.exe') &&
-            name.includes('setup') &&
-            (targetBeta ? name.includes('beta') : !name.includes('beta'))
-          );
-        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'));
-
-      const bundleAsset =
-        assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return (
-            name.endsWith('.zip') &&
-            name.includes('web-bundle') &&
-            (targetBeta ? name.includes('beta') : !name.includes('beta'))
-          );
-        }) ||
-        assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return name.endsWith('.zip') && name.includes('web-bundle');
-        });
-
-      const apkUrl = apkAsset?.browser_download_url || '';
-      const exeUrl = exeAsset?.browser_download_url || '';
-      const bundleUrl = bundleAsset?.browser_download_url || '';
-      const pageUrl = rel.html_url || '';
-
-      mapped.push({
-        tag,
-        version,
-        versionCode,
-        publishedAt: rel.published_at || '',
-        apkDownloadUrl: isTrustedGithubRepoUrl(apkUrl, repo) ? apkUrl : '',
-        exeDownloadUrl: isTrustedGithubRepoUrl(exeUrl, repo) ? exeUrl : '',
-        liveBundleUrl: isTrustedGithubRepoUrl(bundleUrl, repo) ? bundleUrl : '',
-        releasePageUrl: isTrustedGithubRepoUrl(pageUrl, repo) ? pageUrl : '',
-      });
+    if (sawNotFound) {
+      return {
+        manifest: null,
+        error:
+          channel === 'beta'
+            ? 'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع التطبيق قراءة تحديثات البروفا تلقائياً.'
+            : 'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
+      };
     }
 
-    return { releases: mapped };
-  } catch {
+    if (sawRateLimit) {
+      return {
+        manifest: null,
+        error: 'خادم التحديثات مشغول مؤقتاً (تجاوز حد الطلبات). يرجى المحاولة بعد دقائق قليلة.',
+      };
+    }
+
+    return {
+      manifest: null,
+      error: 'تعذر الاتصال بخادم التحديثات حالياً. تأكد من استقرار الإنترنت وحاول مجدداً.',
+    };
+  })();
+
+  inFlightManifestFetches.set(dedupeKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightManifestFetches.delete(dedupeKey);
+  }
+}
+
+export async function listChannelReleases(
+  repo = DEFAULT_GITHUB_REPO,
+  channel: AppReleaseChannel = CURRENT_APP_CHANNEL,
+  limit = 8,
+  options?: UpdateCheckOptions
+): Promise<{ releases: ChannelReleaseHistoryItem[]; error?: string }> {
+  if (!repo) return { releases: [] };
+
+  const { manifest, error } = await fetchUpdatesManifest(
+    repo,
+    channel,
+    Boolean(options?.forceRefresh)
+  );
+  if (!manifest) {
     return {
       releases: [],
-      error: 'تعذر الاتصال بخادم GitHub لجلب الإصدارات السابقة.',
+      error: error || 'تعذر تحميل سجل الإصدارات السابقة حالياً.',
     };
   }
+
+  const channelData = parseUpdatesManifestForChannel(manifest, repo, channel);
+  if (!channelData) {
+    return { releases: [] };
+  }
+
+  const sliced = channelData.history.slice(0, Math.max(1, limit)).map((item) => ({
+    tag: item.tag,
+    version: item.version,
+    versionCode: item.versionCode,
+    publishedAt: item.publishedAt,
+    apkDownloadUrl: item.apkDownloadUrl,
+    exeDownloadUrl: item.exeDownloadUrl,
+    liveBundleUrl: item.liveBundleUrl,
+    releasePageUrl: item.releasePageUrl,
+  }));
+
+  return { releases: sliced };
 }
 
 export async function checkForAppUpdate(
   repo = DEFAULT_GITHUB_REPO,
-  channel: AppReleaseChannel = CURRENT_APP_CHANNEL
+  channel: AppReleaseChannel = CURRENT_APP_CHANNEL,
+  options?: UpdateCheckOptions
 ): Promise<{ update: AppUpdateInfo | null; error?: string }> {
   if (!repo) {
     return { update: null };
   }
 
   const targetBeta = channel === 'beta';
+  const { manifest, error } = await fetchUpdatesManifest(
+    repo,
+    channel,
+    Boolean(options?.forceRefresh)
+  );
+  if (!manifest) {
+    return { update: null, error };
+  }
 
-  try {
-    let release: GhRelease | null = null;
-
-    if (targetBeta) {
-      const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
-        headers: { Accept: 'application/vnd.github+json' },
-        cache: 'no-store',
-      });
-      if (listRes.ok) {
-        const list = (await listRes.json()) as GhRelease[];
-        release = list.find((r) => !r.draft && isBetaReleaseRecord(r)) ?? null;
-      } else if (listRes.status === 404) {
-        return {
-          update: null,
-          error:
-            'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع التطبيق قراءة تحديثات البروفا تلقائياً.',
-        };
-      } else {
-        return {
-          update: null,
-          error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
-        };
-      }
-    } else {
-      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-        cache: 'no-store',
-      });
-
-      if (res.ok) {
-        const candidate = (await res.json()) as GhRelease;
-        if (!candidate.draft && !isBetaReleaseRecord(candidate)) {
-          release = candidate;
-        }
-      } else if (res.status !== 404) {
-        return {
-          update: null,
-          error: 'تعذر الاتصال بخادم التحديثات حالياً. حاول لاحقاً.',
-        };
-      }
-
-      if (!release) {
-        const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=15`, {
-          headers: { Accept: 'application/vnd.github+json' },
-          cache: 'no-store',
-        });
-        if (listRes.ok) {
-          const list = (await listRes.json()) as GhRelease[];
-          release = list.find((r) => !r.draft && !isBetaReleaseRecord(r)) ?? null;
-        } else if (listRes.status === 404) {
-          return {
-            update: null,
-            error:
-              'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
-          };
-        }
-      }
-    }
-
-    if (!release) {
-      return {
-        update: null,
-        error: targetBeta
-          ? 'لم يتم نشر أي إصدار بروفا (Beta) في قسم Releases على GitHub بعد.'
-          : 'لم يتم نشر أي إصدار رسمي في قسم Releases على GitHub بعد.',
-      };
-    }
-
-    const tag = (release.tag_name || release.name || '').trim();
-    if (!tag) return { update: null };
-
-    const latestVersion = normalizeVersionFromTag(tag);
-    const latestVersionCode = parseVersionCodeFromTag(tag);
-    const assets = release.assets ?? [];
-    const desktopMode = isDesktopApp();
-
-    const targetAsset = desktopMode
-      ? assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return (
-            name.endsWith('.exe') &&
-            name.includes('setup') &&
-            (targetBeta ? name.includes('beta') : !name.includes('beta'))
-          );
-        }) ||
-        assets.find((a) => (a.name || '').toLowerCase().endsWith('.exe'))
-      : assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return (
-            name.endsWith('.apk') &&
-            (targetBeta ? name.includes('beta') : !name.includes('beta'))
-          );
-        }) || assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
-
-    const liveBundleAsset = desktopMode
-      ? assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return (
-            name.endsWith('.zip') &&
-            name.includes('web-bundle') &&
-            (targetBeta ? name.includes('beta') : !name.includes('beta'))
-          );
-        }) ||
-        assets.find((a) => {
-          const name = (a.name || '').toLowerCase();
-          return name.endsWith('.zip') && name.includes('web-bundle');
-        })
-      : undefined;
-
-    const isTrustedGithubReleaseUrl = (rawUrl: string): boolean => {
-      if (!rawUrl) return false;
-      try {
-        const parsed = new URL(rawUrl);
-        return (
-          parsed.protocol === 'https:' &&
-          parsed.hostname === 'github.com' &&
-          parsed.pathname.toLowerCase().startsWith(`/${repo.toLowerCase()}/`)
-        );
-      } catch {
-        return false;
-      }
-    };
-
-    const rawDownloadUrl = targetAsset?.browser_download_url || release.html_url || '';
-    const rawLiveBundleUrl = liveBundleAsset?.browser_download_url || '';
-    const rawReleasePageUrl = release.html_url || '';
-    const downloadUrl = isTrustedGithubReleaseUrl(rawDownloadUrl) ? rawDownloadUrl : '';
-    const liveBundleUrl = isTrustedGithubReleaseUrl(rawLiveBundleUrl) ? rawLiveBundleUrl : '';
-    const releasePageUrl = isTrustedGithubReleaseUrl(rawReleasePageUrl) ? rawReleasePageUrl : '';
-
-    const hasNewerCode =
-      CURRENT_APP_VERSION_CODE > 0 && latestVersionCode > CURRENT_APP_VERSION_CODE;
-    const hasNewerSemver = compareSemver(latestVersion, CURRENT_APP_VERSION) > 0;
-    const hasUpdate = Boolean(downloadUrl || liveBundleUrl) && (hasNewerCode || hasNewerSemver);
-
-    return {
-      update: {
-        channel,
-        currentVersion: CURRENT_APP_VERSION,
-        currentVersionCode: CURRENT_APP_VERSION_CODE,
-        latestVersion,
-        latestVersionCode,
-        releaseNotes: (release.body || '').trim(),
-        downloadUrl,
-        liveBundleUrl,
-        releasePageUrl,
-        publishedAt: release.published_at || '',
-        hasUpdate,
-      },
-    };
-  } catch {
+  const channelData = parseUpdatesManifestForChannel(manifest, repo, channel);
+  const latest = channelData?.latest ?? null;
+  if (!latest) {
     return {
       update: null,
-      error: 'تعذر التحقق من التحديثات حالياً. تأكد من الاتصال بالإنترنت.',
+      error: targetBeta
+        ? 'لم يتم نشر أي إصدار بروفا (Beta) في قسم Releases على GitHub بعد.'
+        : 'لم يتم نشر أي إصدار رسمي في قسم Releases على GitHub بعد.',
     };
   }
+
+  const desktopMode = isDesktopApp();
+  const downloadUrl = desktopMode
+    ? latest.exeDownloadUrl || latest.releasePageUrl
+    : latest.apkDownloadUrl || latest.releasePageUrl;
+  const liveBundleUrl = desktopMode ? latest.liveBundleUrl : '';
+  const releasePageUrl = latest.releasePageUrl;
+
+  const hasNewerCode =
+    CURRENT_APP_VERSION_CODE > 0 && latest.versionCode > CURRENT_APP_VERSION_CODE;
+  const hasNewerSemver = compareSemver(latest.version, CURRENT_APP_VERSION) > 0;
+  const hasUpdate = Boolean(downloadUrl || liveBundleUrl) && (hasNewerCode || hasNewerSemver);
+
+  return {
+    update: {
+      channel,
+      currentVersion: CURRENT_APP_VERSION,
+      currentVersionCode: CURRENT_APP_VERSION_CODE,
+      latestVersion: latest.version,
+      latestVersionCode: latest.versionCode,
+      releaseNotes: latest.releaseNotes,
+      downloadUrl,
+      liveBundleUrl,
+      releasePageUrl,
+      publishedAt: latest.publishedAt,
+      hasUpdate,
+    },
+  };
 }

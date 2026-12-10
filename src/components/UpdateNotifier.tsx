@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Download,
@@ -45,6 +45,8 @@ import { GlassIcon } from './GlassIcon';
 
 const isWebOrPwaRuntime = () => !isNativeMobileApp() && !isDesktopApp();
 const BETA_AUTO_LIVE_KEY = 'giza_beta_auto_live_applied_version_v1';
+const MIN_AUTO_CHECK_GAP_MS = 10 * 60 * 1000; // 10 minutes between automatic checks
+const AUTO_POLL_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes periodic check while open
 
 export function HeaderVersionBox() {
   const isNative = isNativeMobileApp();
@@ -107,6 +109,7 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
   const [pwaSwReady, setPwaSwReady] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [visible, setVisible] = useState(false);
+  const lastAutoCheckAtRef = useRef(0);
 
   const webOrPwa = isWebOrPwaRuntime();
   const isElectron = isDesktopApp();
@@ -178,6 +181,11 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
   );
 
   const runCheck = useCallback(async () => {
+    const now = Date.now();
+    if (now - lastAutoCheckAtRef.current < MIN_AUTO_CHECK_GAP_MS) {
+      return;
+    }
+    lastAutoCheckAtRef.current = now;
     if (webOrPwa) {
       await checkForPwaSwUpdate();
     }
@@ -240,8 +248,8 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('focus', handleFocus);
 
-    // 3. Periodic background check every 3 minutes while open
-    const interval = window.setInterval(() => void runCheck(), 180_000);
+    // 3. Periodic background check every 15 minutes while open (uses unlimited CDN + cache)
+    const interval = window.setInterval(() => void runCheck(), AUTO_POLL_INTERVAL_MS);
 
     return () => {
       unsubscribeSw();
@@ -488,7 +496,9 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
       if (webOrPwa) {
         await checkForPwaSwUpdate();
       }
-      const { update, error } = await checkForAppUpdate();
+      const { update, error } = await checkForAppUpdate(undefined, undefined, {
+        forceRefresh: true,
+      });
       if (error) {
         onNotify(error);
       } else if (update && update.hasUpdate) {
@@ -549,7 +559,9 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
         const meta = await getDesktopRuntimeMeta();
         setDesktopMeta(meta);
       }
-      const { releases, error } = await listChannelReleases(undefined, 'beta', 8);
+      const { releases, error } = await listChannelReleases(undefined, 'beta', 8, {
+        forceRefresh: true,
+      });
       if (error) {
         onNotify(error);
       } else {

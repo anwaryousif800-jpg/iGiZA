@@ -373,6 +373,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Publish zero-rate-limit updates-manifest.json to updates-feed branch
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/generate-updates-manifest.mjs /tmp/updates-manifest.json
+          rm -rf /tmp/updates-feed-repo
+          mkdir -p /tmp/updates-feed-repo
+          cp /tmp/updates-manifest.json /tmp/updates-feed-repo/updates-manifest.json
+          git -C /tmp/updates-feed-repo init -b updates-feed
+          git -C /tmp/updates-feed-repo config user.name "github-actions[bot]"
+          git -C /tmp/updates-feed-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/updates-feed-repo add updates-manifest.json
+          git -C /tmp/updates-feed-repo commit -m "chore: update releases manifest (${{ needs.resolve-rollback.outputs.tag_name }})"
+          git -C /tmp/updates-feed-repo push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:updates-feed
+
       - name: Send instant FCM push notification to Beta Android devices
         continue-on-error: true
         env:
