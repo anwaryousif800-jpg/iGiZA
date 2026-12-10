@@ -86,10 +86,12 @@ export async function saveExportFile(
  * and Windows / Desktop / Web browsers (isolated hidden print iframe).
  */
 export function printHtmlDocument(html: string, jobName: string): boolean {
+  const safeHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+
   const nativeBridge = getNativeToolsBridge();
   if (nativeBridge && typeof nativeBridge.printHtmlAsPdf === 'function') {
     try {
-      nativeBridge.printHtmlAsPdf(html, jobName);
+      nativeBridge.printHtmlAsPdf(safeHtml, jobName);
       return true;
     } catch {
       // Fall through to iframe print fallback
@@ -102,6 +104,7 @@ export function printHtmlDocument(html: string, jobName: string): boolean {
 
     const iframe = document.createElement('iframe');
     iframe.id = 'giza-print-iframe';
+    iframe.setAttribute('sandbox', 'allow-modals allow-same-origin');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
     iframe.style.bottom = '0';
@@ -128,7 +131,7 @@ export function printHtmlDocument(html: string, jobName: string): boolean {
 
       iframe.onload = () => window.setTimeout(runPrint, 180);
       frameDoc.open();
-      frameDoc.write(html);
+      frameDoc.write(safeHtml);
       frameDoc.close();
       // Fallback timer if onload already fired synchronously
       window.setTimeout(runPrint, 450);

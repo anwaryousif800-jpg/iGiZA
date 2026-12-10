@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import {
   computePerformanceGrade,
   getCategoryLabel,
@@ -7,6 +6,7 @@ import {
   type PerformanceGrade,
 } from '../types/quality';
 import { saveExportFile } from './deviceActions';
+import { buildSafeXlsxBlob } from './safeXlsxWriter';
 
 export interface IndividualPersonReport {
   facultyKey: string;
@@ -397,9 +397,6 @@ export function isPersonSearchIntent(
 }
 
 export function exportIndividualPersonExcel(report: IndividualPersonReport): void {
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views: [{ RTL: true }] };
-
   const summaryRows = [
     ['التقرير التفصيلي الفردي — وحدة ضمان الجودة (معهد الجيزة العالي للعلوم الإدارية)', ''],
     ['الاسم الكامل', report.facultyName],
@@ -417,10 +414,6 @@ export function exportIndividualPersonExcel(report: IndividualPersonReport): voi
     ['جوانب تحتاج تحسين', report.improvementAreas.join(' | ') || 'لا توجد ملاحظات سلبية'],
     ['توصية وحدة الجودة', report.recommendation],
   ];
-
-  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-  wsSummary['!cols'] = [{ wch: 28 }, { wch: 62 }];
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'ملخص العضو');
 
   const historyHeader = [
     'التاريخ',
@@ -444,26 +437,28 @@ export function exportIndividualPersonExcel(report: IndividualPersonReport): voi
     r.performanceGrade,
     r.notes || '—',
   ]);
-  const wsHistory = XLSX.utils.aoa_to_sheet([historyHeader, ...historyRows]);
-  wsHistory['!cols'] = [
-    { wch: 14 },
-    { wch: 22 },
-    { wch: 22 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 44 },
-  ];
-  XLSX.utils.book_append_sheet(wb, wsHistory, 'سجل التقييمات');
 
   const safeFileName = report.facultyName.replace(/[^\u0600-\u06FFa-zA-Z0-9_-]+/g, '_');
-  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([wbout], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  void saveExportFile(blob, `تقرير_${safeFileName}_${report.latestDate}.xlsx`);
+  void buildSafeXlsxBlob([
+    {
+      name: 'ملخص العضو',
+      rows: summaryRows,
+      rtl: true,
+      colWidths: [28, 62],
+    },
+    {
+      name: 'سجل التقييمات',
+      rows: [historyHeader, ...historyRows],
+      rtl: true,
+      colWidths: [14, 22, 22, 16, 14, 12, 16, 14, 44],
+    },
+  ]).then((blob) =>
+    saveExportFile(
+      blob,
+      `تقرير_${safeFileName}_${report.latestDate}.xlsx`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+  );
 }
 
 function escapeHtml(text: string): string {

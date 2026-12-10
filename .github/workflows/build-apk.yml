@@ -20,9 +20,7 @@ on:
       - main
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   resolve-channel:
@@ -41,9 +39,10 @@ jobs:
     steps:
       - name: Determine release channel (Beta on push, Production via manual promotion)
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
         run: |
-          EVENT_NAME="${{ github.event_name }}"
-          INPUT_CHANNEL="${{ github.event.inputs.channel }}"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHANNEL" = "production" ]; then
             CHANNEL="production"
             IS_BETA="false"
@@ -381,6 +380,8 @@ jobs:
     needs: [resolve-channel, build-android-apk, build-windows-exe]
     if: always() && (needs.build-android-apk.result == 'success' || needs.build-windows-exe.result == 'success')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -459,6 +460,10 @@ jobs:
     if: needs.resolve-channel.outputs.channel == 'production'
     runs-on: ubuntu-latest
     continue-on-error: true
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -20,6 +20,9 @@ on:
           - normal
           - urgent
 
+permissions:
+  contents: read
+
 jobs:
   send-fcm-broadcast:
     runs-on: ubuntu-latest

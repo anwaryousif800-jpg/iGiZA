@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import JSZip from 'jszip';
 import { parseArabicCommandLocally } from '../src/lib/onDeviceVoiceParser';
+import {
+  buildSafeXlsxUint8Array,
+  neutralizeSpreadsheetFormula,
+} from '../src/lib/safeXlsxWriter';
 import {
   GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
@@ -827,6 +834,108 @@ runTest('Static updates manifest parser isolates Beta/Production channels and st
   assert.equal(parseUpdatesManifestForChannel('not-json', repo, 'beta'), null);
 });
 
-if (!process.exitCode) {
-  console.log(`\nAll ${passed} automated security, parser, and backup/restore tests passed.`);
+runTest('Android native generator contains zero illegal Java string escape sequences', () => {
+  const scriptPath = path.resolve(process.cwd(), 'scripts/setup-android-native.mjs');
+  const source = fs.readFileSync(scriptPath, 'utf8');
+
+  // Extract every template literal passed to writeFileSync for a .java file by evaluating
+  // string literal escape sequences inside all Java code blocks in setup-android-native.mjs.
+  // In Java source code, valid string escapes after a single backslash are strictly: b t n f r " ' \ 0-7 u
+  const javaBlockRe = /const\s+\w+Java\s*=\s*`([\s\S]*?)`;/g;
+  let blockCount = 0;
+  let match: RegExpExecArray | null;
+  while ((match = javaBlockRe.exec(source)) !== null) {
+    blockCount += 1;
+    // Simulate JS template literal unescaping for backslashes: \\ -> \
+    const rawTemplate = match[1];
+    const evaluated = rawTemplate.replace(/\\(.)/gs, (_m, ch: string) => {
+      if (ch === '\\') return '\\';
+      if (ch === '`') return '`';
+      if (ch === '$') return '$';
+      if (ch === 'n') return '\n';
+      if (ch === 'r') return '\r';
+      if (ch === 't') return '\t';
+      return ch;
+    });
+
+    // Scan double-quoted Java string literals line-by-line
+    const lines = evaluated.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      // Skip single-line comments
+      const trimmed = line.trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+
+      let inString = false;
+      for (let c = 0; c < line.length; c += 1) {
+        const ch = line[c];
+        if (!inString) {
+          if (ch === '/' && line[c + 1] === '/') break;
+          if (ch === '"') inString = true;
+        } else if (ch === '\\') {
+          const next = line[c + 1];
+          assert.ok(
+            next !== undefined && /[btnfr"'\\0-7u]/.test(next),
+            `Illegal Java escape "\\${next ?? ''}" in generated Java line: ${line.trim()}`
+          );
+          c += 1;
+        } else if (ch === '"') {
+          inString = false;
+        }
+      }
+    }
+  }
+  assert.ok(blockCount >= 3, `Expected at least 3 generated Java class blocks, found ${blockCount}`);
+});
+
+runTest('Spreadsheet formula neutralization blocks injection payloads while preserving normal text', () => {
+  assert.equal(neutralizeSpreadsheetFormula('=CMD|\' /C calc\'!A0'), '\'=CMD|\' /C calc\'!A0');
+  assert.equal(neutralizeSpreadsheetFormula('+SUM(A1:A5)'), '\'+SUM(A1:A5)');
+  assert.equal(neutralizeSpreadsheetFormula('@SUM(1+1)*cmd'), '\'@SUM(1+1)*cmd');
+  assert.equal(neutralizeSpreadsheetFormula('-2+3+cmd|\' /C calc\'!A0'), '\'-2+3+cmd|\' /C calc\'!A0');
+  assert.equal(neutralizeSpreadsheetFormula('\t=1+1'), '\'\t=1+1');
+  // Benign placeholders and normal Arabic text stay clean
+  assert.equal(neutralizeSpreadsheetFormula('-'), '-');
+  assert.equal(neutralizeSpreadsheetFormula('—'), '—');
+  assert.equal(neutralizeSpreadsheetFormula('-5'), '-5');
+  assert.equal(neutralizeSpreadsheetFormula('د. أحمد محمود'), 'د. أحمد محمود');
+});
+
+async function runAsyncTests() {
+  try {
+    const bytes = await buildSafeXlsxUint8Array([
+      {
+        name: 'سجل التقييم / الاختبار',
+        rtl: true,
+        colWidths: [10, 28, 16],
+        rows: [
+          ['م', 'الاسم', 'الدرجة'],
+          [1, '=HYPERLINK("https://evil.example","اضغط")', 95],
+          [2, 'د. سارة & <اختبار>', 88],
+        ],
+      },
+    ]);
+    assert.ok(bytes.length > 200);
+    const zip = await JSZip.loadAsync(bytes);
+    const workbookXml = await zip.file('xl/workbook.xml')?.async('string');
+    const sheetXml = await zip.file('xl/worksheets/sheet1.xml')?.async('string');
+    assert.ok(workbookXml && workbookXml.includes('سجل التقييم الاختبار'));
+    assert.ok(sheetXml && sheetXml.includes('rightToLeft="1"'));
+    // Formula cell must be prefixed with apostrophe (escaped as &apos;) and XML special chars escaped
+    assert.ok(sheetXml.includes('&apos;=HYPERLINK('));
+    assert.ok(sheetXml.includes('د. سارة &amp; &lt;اختبار&gt;'));
+    passed += 1;
+    console.log('PASS  Safe JSZip XLSX writer builds valid RTL workbook with formula & XML protection');
+  } catch (err) {
+    console.error('FAIL  Safe JSZip XLSX writer builds valid RTL workbook with formula & XML protection');
+    console.error(err);
+    process.exitCode = 1;
+  }
+
+  if (!process.exitCode) {
+    console.log(`\nAll ${passed} automated security, parser, and backup/restore tests passed.`);
+  }
 }
+
+void runAsyncTests();
+

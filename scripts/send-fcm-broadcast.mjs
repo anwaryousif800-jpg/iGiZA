@@ -19,13 +19,24 @@ function base64UrlEncode(input) {
     .replace(/\//g, '_');
 }
 
+const TRUSTED_GOOGLE_TOKEN_URIS = new Set([
+  'https://oauth2.googleapis.com/token',
+  'https://accounts.google.com/o/oauth2/token',
+]);
+
 async function getGoogleAccessToken(serviceAccount) {
+  const tokenUri =
+    typeof serviceAccount.token_uri === 'string' &&
+    TRUSTED_GOOGLE_TOKEN_URIS.has(serviceAccount.token_uri.trim())
+      ? serviceAccount.token_uri.trim()
+      : 'https://oauth2.googleapis.com/token';
+
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iss: serviceAccount.client_email,
     scope: 'https://www.googleapis.com/auth/firebase.messaging',
-    aud: serviceAccount.token_uri || 'https://oauth2.googleapis.com/token',
+    aud: tokenUri,
     iat: now,
     exp: now + 3600,
   };
@@ -40,7 +51,7 @@ async function getGoogleAccessToken(serviceAccount) {
     .replace(/\+/g, '-')
     .replace(/\//g, '_');
 
-  const tokenRes = await fetch(serviceAccount.token_uri || 'https://oauth2.googleapis.com/token', {
+  const tokenRes = await fetch(tokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({

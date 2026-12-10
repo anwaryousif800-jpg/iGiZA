@@ -18,7 +18,7 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   resolve-rollback:
@@ -325,6 +325,8 @@ jobs:
     needs: [resolve-rollback, build-rollback-android-apk, build-rollback-windows-exe]
     if: always() && (needs.build-rollback-android-apk.result == 'success' || needs.build-rollback-windows-exe.result == 'success')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository

@@ -2853,7 +2853,7 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 String cleanName = (displayName != null ? displayName.trim() : "giza_tone")
-                    .replaceAll("[^a-zA-Z0-9_\\-]", "_");
+                    .replaceAll("[^a-zA-Z0-9_-]", "_");
                 if (cleanName.isEmpty()) cleanName = "giza_custom_tone";
                 String fileName = "giza_" + cleanName + "_" + (System.currentTimeMillis() % 100000) + ext;
 
@@ -2929,6 +2929,11 @@ public class MainActivity extends BridgeActivity {
                 if (base64Data == null || base64Data.isEmpty()) {
                     result.put("ok", false);
                     result.put("error", "Empty file payload");
+                    return result.toString();
+                }
+                if (base64Data.length() > 16_000_000) {
+                    result.put("ok", false);
+                    result.put("error", "File payload exceeds maximum allowed size");
                     return result.toString();
                 }
 
@@ -3025,7 +3030,8 @@ public class MainActivity extends BridgeActivity {
                 try {
                     WebView printView = new WebView(MainActivity.this);
                     printView.getSettings().setJavaScriptEnabled(false);
-                    printView.getSettings().setAllowFileAccess(true);
+                    printView.getSettings().setAllowFileAccess(false);
+                    printView.getSettings().setAllowContentAccess(false);
                     printView.setWebViewClient(new WebViewClient() {
                         @Override
                         public void onPageFinished(WebView view, String url) {
@@ -3041,7 +3047,7 @@ public class MainActivity extends BridgeActivity {
                         }
                     });
                     printWebViewRef = printView;
-                    printView.loadDataWithBaseURL("file:///android_asset/public/", htmlContent, "text/html", "UTF-8", null);
+                    printView.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null);
                 } catch (Exception e) {
                     Log.e(TAG, "printHtmlAsPdf error: " + e.getMessage());
                 }

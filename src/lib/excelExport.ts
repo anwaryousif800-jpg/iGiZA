@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import {
   buildPerformanceMatrix,
   getCategoryLabel,
@@ -14,6 +13,7 @@ import {
   resolveTableCriteriaColumns,
 } from './surveyCallEngine';
 import { saveExportFile } from './deviceActions';
+import { buildSafeXlsxBlob, neutralizeSpreadsheetFormula } from './safeXlsxWriter';
 
 async function triggerDownload(blob: Blob, filename: string, mime?: string): Promise<boolean> {
   const res = await saveExportFile(blob, filename, mime);
@@ -21,11 +21,11 @@ async function triggerDownload(blob: Blob, filename: string, mime?: string): Pro
 }
 
 function escapeCsvCell(value: string | number): string {
-  const str = String(value ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const raw = typeof value === 'number' ? String(value) : neutralizeSpreadsheetFormula(String(value ?? ''));
+  if (/[",\n\r]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
   }
-  return str;
+  return raw;
 }
 
 /**
@@ -37,7 +37,6 @@ export function exportExcelWorkbookXlsx(
   evaluations: PerformanceEvaluation[],
   surveyCriteria: SurveyCriterionItem[] = []
 ): void {
-  const workbook = XLSX.utils.book_new();
   const today = getTodayIsoDate();
   const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
   const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
@@ -84,24 +83,6 @@ export function exportExcelWorkbookXlsx(
     ...detailedRows,
   ];
 
-  const detailedSheet = XLSX.utils.aoa_to_sheet(sheet1AoA);
-  detailedSheet['!views'] = [{ RTL: true }];
-  detailedSheet['!cols'] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 20 },
-    { wch: 16 },
-    { wch: 24 },
-    { wch: 24 },
-    { wch: 14 },
-    ...criteriaCols.map(() => ({ wch: 18 })),
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 44 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, detailedSheet, 'سجل التقييم التفصيلي');
-
   // Sheet 2: Performance Matrix (Faculty Name × Dates)
   const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
   const matrixHeaders = [
@@ -142,29 +123,35 @@ export function exportExcelWorkbookXlsx(
     ...matrixBody,
   ];
 
-  const matrixSheet = XLSX.utils.aoa_to_sheet(sheet2AoA);
-  matrixSheet['!views'] = [{ RTL: true }];
-  matrixSheet['!cols'] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 20 },
-    { wch: 24 },
-    ...dates.map(() => ({ wch: studentsCol ? 26 : 16 })),
-    { wch: 16 },
-    ...(studentsCol ? [{ wch: 20 }] : []),
-    { wch: 14 },
-    { wch: 14 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, matrixSheet, 'مصفوفة الأداء بالأيام');
-
-  const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([wbout], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  void triggerDownload(
-    blob,
-    `تقرير_وحدة_الجودة_معهد_الجيزة_${today}.xlsx`,
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  void buildSafeXlsxBlob([
+    {
+      name: 'سجل التقييم التفصيلي',
+      rows: sheet1AoA,
+      rtl: true,
+      colWidths: [6, 28, 20, 16, 24, 24, 14, ...criteriaCols.map(() => 18), 14, 14, 14, 44],
+    },
+    {
+      name: 'مصفوفة الأداء بالأيام',
+      rows: sheet2AoA,
+      rtl: true,
+      colWidths: [
+        6,
+        28,
+        20,
+        24,
+        ...dates.map(() => (studentsCol ? 26 : 16)),
+        16,
+        ...(studentsCol ? [20] : []),
+        14,
+        14,
+      ],
+    },
+  ]).then((blob) =>
+    triggerDownload(
+      blob,
+      `تقرير_وحدة_الجودة_معهد_الجيزة_${today}.xlsx`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
   );
 }
 
@@ -405,7 +392,6 @@ export function exportWordDocumentDoc(
  * Sheet 2: Topic × Dates Matrix with 1–5 star averages
  */
 export function exportGeneralTopicsWorkbookXlsx(evaluations: PerformanceEvaluation[]): void {
-  const workbook = XLSX.utils.book_new();
   const today = getTodayIsoDate();
 
   const detailedHeaders = [
@@ -446,22 +432,6 @@ export function exportGeneralTopicsWorkbookXlsx(evaluations: PerformanceEvaluati
     detailedHeaders,
     ...detailedRows,
   ];
-  const detailedSheet = XLSX.utils.aoa_to_sheet(sheet1AoA);
-  detailedSheet['!views'] = [{ RTL: true }];
-  detailedSheet['!cols'] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 22 },
-    { wch: 32 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 12 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 44 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, detailedSheet, 'سجل التقييمات الأخرى');
 
   const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
   const matrixHeaders = [
@@ -517,28 +487,26 @@ export function exportGeneralTopicsWorkbookXlsx(evaluations: PerformanceEvaluati
     matrixHeaders,
     ...matrixBody,
   ];
-  const matrixSheet = XLSX.utils.aoa_to_sheet(sheet2AoA);
-  matrixSheet['!views'] = [{ RTL: true }];
-  matrixSheet['!cols'] = [
-    { wch: 6 },
-    { wch: 28 },
-    { wch: 22 },
-    ...dates.map(() => ({ wch: 18 })),
-    { wch: 14 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 14 },
-  ];
-  XLSX.utils.book_append_sheet(workbook, matrixSheet, 'ملخص حسب البند');
 
-  const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([wbout], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  void triggerDownload(
-    blob,
-    `جدول_التقييمات_الأخرى_معهد_الجيزة_${today}.xlsx`,
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  void buildSafeXlsxBlob([
+    {
+      name: 'سجل التقييمات الأخرى',
+      rows: sheet1AoA,
+      rtl: true,
+      colWidths: [6, 28, 22, 32, 14, 14, 12, 14, 14, 14, 44],
+    },
+    {
+      name: 'ملخص حسب البند',
+      rows: sheet2AoA,
+      rtl: true,
+      colWidths: [6, 28, 22, ...dates.map(() => 18), 14, 18, 16, 14],
+    },
+  ]).then((blob) =>
+    triggerDownload(
+      blob,
+      `جدول_التقييمات_الأخرى_معهد_الجيزة_${today}.xlsx`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
   );
 }
 

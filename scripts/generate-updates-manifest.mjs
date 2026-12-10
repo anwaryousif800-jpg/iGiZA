@@ -11,7 +11,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const repo = (process.env.GITHUB_REPOSITORY || 'anwaryousif800-jpg/IGIZA').trim();
+const rawRepo = (process.env.GITHUB_REPOSITORY || 'anwaryousif800-jpg/IGIZA').trim();
+if (!/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(rawRepo)) {
+  throw new Error(`Invalid GITHUB_REPOSITORY format: ${rawRepo}`);
+}
+const repo = rawRepo;
 const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
 const outputPath = process.argv[2] || 'updates-manifest.json';
 

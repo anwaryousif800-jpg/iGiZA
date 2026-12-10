@@ -109,13 +109,22 @@ async function sendAdminBroadcastFcmPush(
     return { pushSent: false, reason: 'invalid_service_account' };
   }
 
+  const TRUSTED_GOOGLE_TOKEN_URIS = new Set([
+    'https://oauth2.googleapis.com/token',
+    'https://accounts.google.com/o/oauth2/token',
+  ]);
+  const resolvedTokenUri =
+    sa.token_uri && TRUSTED_GOOGLE_TOKEN_URIS.has(sa.token_uri.trim())
+      ? sa.token_uri.trim()
+      : 'https://oauth2.googleapis.com/token';
+
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64UrlEncode(
     JSON.stringify({
       iss: sa.client_email,
       scope: 'https://www.googleapis.com/auth/firebase.messaging',
-      aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+      aud: resolvedTokenUri,
       iat: now,
       exp: now + 3600,
     })
@@ -130,7 +139,7 @@ async function sendAdminBroadcastFcmPush(
     .replace(/\+/g, '-')
     .replace(/\//g, '_');
 
-  const tokenRes = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+  const tokenRes = await fetch(resolvedTokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -801,8 +810,10 @@ async function startServer() {
     res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)');
 
-    // Structured API Observability Logging (Checklist #13)
+    // Structured API Observability Logging & No-Store Protection for sensitive API responses
     if (req.path.startsWith('/api')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
       const startedAt = Date.now();
       res.on('finish', () => {
         logEvent(res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info', {
