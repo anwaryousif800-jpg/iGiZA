@@ -41,6 +41,13 @@ import {
   resolveChannelStorageKey,
   resolveFirestoreCollectionName,
 } from '../src/lib/appUpdater';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  NOTIFICATION_PREFS_STORAGE_KEY,
+  NOTIFICATION_STYLE_PRESETS,
+  getRingtoneLabel,
+  sanitizeNotificationPreferences,
+} from '../src/lib/notificationPreferences';
 
 let passed = 0;
 
@@ -627,6 +634,45 @@ runTest('General (non-doctor) survey call builds direct prompts, saves under gen
   assert.equal(extractGeneralTopicRatingOutOfFive('ملاحظة بدون نجوم', 96), 5);
   assert.equal(getCategoryLabel(GENERAL_TOPIC_CATEGORY), 'تقييمات أخرى (غير الدكاترة)');
   assert.equal(getCategoryItemLabel(GENERAL_TOPIC_CATEGORY), 'بند تقييم عام');
+});
+
+runTest('Notification preferences sanitize invalid values, protect custom audio data, and support presets', () => {
+  const cleaned = sanitizeNotificationPreferences({
+    theme: 'invalid_theme' as unknown as typeof DEFAULT_NOTIFICATION_PREFERENCES.theme,
+    cardStyle: 'glass_spotlight',
+    position: 'top-center',
+    animation: 'bounce',
+    size: 'large',
+    durationSec: 99,
+    volume: -25,
+    ringtone: 'custom_audio',
+    customAudioDataUrl: 'javascript:alert(1)',
+    customAudioName: 'malicious',
+  });
+
+  assert.equal(cleaned.theme, DEFAULT_NOTIFICATION_PREFERENCES.theme);
+  assert.equal(cleaned.cardStyle, 'glass_spotlight');
+  assert.equal(cleaned.position, 'top-center');
+  assert.equal(cleaned.animation, 'bounce');
+  assert.equal(cleaned.size, 'large');
+  assert.equal(cleaned.durationSec, 12);
+  assert.equal(cleaned.volume, 0);
+  // Unsafe non-audio URL must be stripped and ringtone must fall back to built-in chime
+  assert.equal(cleaned.customAudioDataUrl, '');
+  assert.equal(cleaned.ringtone, DEFAULT_NOTIFICATION_PREFERENCES.ringtone);
+
+  const validCustom = sanitizeNotificationPreferences({
+    ringtone: 'custom_audio',
+    customAudioDataUrl: 'data:audio/mpeg;base64,SUQzAwAAAAAA',
+    customAudioName: 'نغمة المكتب',
+  });
+  assert.equal(validCustom.ringtone, 'custom_audio');
+  assert.equal(getRingtoneLabel(validCustom), 'نغمتك: نغمة المكتب');
+  assert.ok(NOTIFICATION_STYLE_PRESETS.length >= 5);
+  assert.equal(
+    NOTIFICATION_PREFS_STORAGE_KEY,
+    resolveChannelStorageKey('giza_notification_prefs_v1')
+  );
 });
 
 if (!process.exitCode) {

@@ -20,7 +20,50 @@ import {
   type AdminAnnouncement,
 } from '../lib/firebase';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
+import type { NotificationPreferences, NotificationThemeId } from '../lib/notificationPreferences';
 import { GlassIcon } from './GlassIcon';
+
+const BANNER_THEME_STYLE: Record<
+  NotificationThemeId,
+  { wrap: string; icon: string; badge: string; close: string }
+> = {
+  emerald_royal: {
+    wrap: 'bg-[#FFFDF5] border-[#C8A24A]/50 text-[#064E3B]',
+    icon: 'bg-[#FEF3C7] border-[#C8A24A]/40 text-[#9A7520]',
+    badge: 'bg-[#064E3B] text-[#F3DC9B]',
+    close: 'text-[#547166] hover:bg-[#065F46]/10',
+  },
+  gold_luxury: {
+    wrap: 'bg-gradient-to-l from-[#FDF4D7] to-[#F7E5AE] border-[#C8A24A]/65 text-[#042F24]',
+    icon: 'bg-[#064E3B] border-[#042F24]/25 text-[#F3DC9B]',
+    badge: 'bg-[#064E3B] text-[#F3DC9B]',
+    close: 'text-[#042F24]/75 hover:bg-[#042F24]/10',
+  },
+  frosted_light: {
+    wrap: 'bg-white border-[#065F46]/20 text-[#064E3B]',
+    icon: 'bg-[#ECFDF5] border-[#065F46]/20 text-[#065F46]',
+    badge: 'bg-[#ECFDF5] text-[#065F46]',
+    close: 'text-[#547166] hover:bg-[#065F46]/10',
+  },
+  midnight_dark: {
+    wrap: 'bg-[#0F172A] border-[#34D399]/40 text-white',
+    icon: 'bg-[#34D399]/18 border-[#34D399]/35 text-[#6EE7B7]',
+    badge: 'bg-[#34D399]/20 text-[#6EE7B7]',
+    close: 'text-slate-300 hover:bg-white/10',
+  },
+  ocean_sapphire: {
+    wrap: 'bg-[#EFF6FF] border-[#2563EB]/30 text-[#1E3A8A]',
+    icon: 'bg-[#DBEAFE] border-[#3B82F6]/30 text-[#1D4ED8]',
+    badge: 'bg-[#1E3A8A] text-[#DBEAFE]',
+    close: 'text-[#1E3A8A]/75 hover:bg-[#1D4ED8]/10',
+  },
+  crimson_alert: {
+    wrap: 'bg-[#FEF2F2] border-[#DC2626]/35 text-[#7F1D1D]',
+    icon: 'bg-[#FEE2E2] border-[#DC2626]/30 text-[#B91C1C]',
+    badge: 'bg-[#991B1B] text-[#FEF3C7]',
+    close: 'text-[#991B1B] hover:bg-[#FEE2E2]',
+  },
+};
 
 function formatAnnouncementTime(createdAt: unknown): string {
   const sec = (createdAt as { seconds?: number } | undefined)?.seconds;
@@ -40,6 +83,7 @@ interface AnnouncementsBannerProps {
   dismissedIds: string[];
   onDismiss: (id: string) => void;
   onOpenAll: () => void;
+  notificationPrefs?: NotificationPreferences;
 }
 
 export function AnnouncementsBanner({
@@ -47,7 +91,12 @@ export function AnnouncementsBanner({
   dismissedIds,
   onDismiss,
   onOpenAll,
+  notificationPrefs,
 }: AnnouncementsBannerProps) {
+  if (notificationPrefs && !notificationPrefs.showTopBanner) {
+    return null;
+  }
+
   const visible = announcements.filter(
     (item) => item.active && !dismissedIds.includes(item.id)
   );
@@ -55,6 +104,9 @@ export function AnnouncementsBanner({
 
   const latest = visible[0];
   const isUrgent = latest.priority === 'urgent';
+  const themeStyle =
+    BANNER_THEME_STYLE[notificationPrefs?.theme ?? 'emerald_royal'] ??
+    BANNER_THEME_STYLE.emerald_royal;
 
   return (
     <section
@@ -63,7 +115,7 @@ export function AnnouncementsBanner({
       className={`rounded-[22px] p-4 sm:p-5 border shadow-[0_14px_30px_-14px_rgba(4,47,36,0.22)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
         isUrgent
           ? 'bg-[#FEF2F2] border-[#DC2626]/35 text-[#7F1D1D]'
-          : 'bg-[#FFFDF5] border-[#C8A24A]/50 text-[#064E3B]'
+          : themeStyle.wrap
       }`}
     >
       <div className="flex items-start gap-3.5 min-w-0">
@@ -71,7 +123,7 @@ export function AnnouncementsBanner({
           className={`w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center border ${
             isUrgent
               ? 'bg-[#FEE2E2] border-[#DC2626]/30 text-[#B91C1C]'
-              : 'bg-[#FEF3C7] border-[#C8A24A]/40 text-[#9A7520]'
+              : themeStyle.icon
           }`}
         >
           {isUrgent ? <AlertTriangle className="w-5 h-5" /> : <Megaphone className="w-5 h-5" />}
@@ -80,17 +132,17 @@ export function AnnouncementsBanner({
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                isUrgent
-                  ? 'bg-[#DC2626] text-white'
-                  : 'bg-[#064E3B] text-[#F3DC9B]'
+                isUrgent ? 'bg-[#DC2626] text-white' : themeStyle.badge
               }`}
             >
               {isUrgent ? 'إشعار عاجل من الإدارة' : 'رسالة من إدارة وحدة الجودة'}
             </span>
-            <span className="text-[11px] font-semibold opacity-75 inline-flex items-center gap-1">
-              <Clock className="w-3 h-3" />
-              {formatAnnouncementTime(latest.createdAt)}
-            </span>
+            {(notificationPrefs?.showTimestamp ?? true) && (
+              <span className="text-[11px] font-semibold opacity-75 inline-flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                {formatAnnouncementTime(latest.createdAt)}
+              </span>
+            )}
           </div>
           <h3 className="text-sm sm:text-base font-extrabold mt-1.5 leading-snug">
             {latest.title}
@@ -116,9 +168,7 @@ export function AnnouncementsBanner({
           onClick={() => onDismiss(latest.id)}
           aria-label="إخفاء الإشعار"
           className={`p-2 rounded-xl transition-colors cursor-pointer ${
-            isUrgent
-              ? 'text-[#991B1B] hover:bg-[#FEE2E2]'
-              : 'text-[#547166] hover:bg-[#065F46]/10'
+            isUrgent ? 'text-[#991B1B] hover:bg-[#FEE2E2]' : themeStyle.close
           }`}
         >
           <X className="w-4 h-4" />

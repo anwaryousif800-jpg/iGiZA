@@ -11,11 +11,11 @@ import {
   ClipboardCheck,
   Menu,
   X,
-  CheckCircle2,
   Printer,
   Download,
   Upload,
   Bell,
+  BellRing,
   Megaphone,
   Layers,
   Tag,
@@ -110,6 +110,20 @@ import {
   downloadEvaluationsBackupJson,
   parseAndValidateBackupJson,
 } from './lib/backupRestore';
+import { speakArabicOnDevice } from './lib/deviceActions';
+import {
+  getRingtoneLabel,
+  loadNotificationPreferences,
+  playNotificationRingtone,
+  saveNotificationPreferences,
+  triggerNotificationVibration,
+  type NotificationPreferences,
+} from './lib/notificationPreferences';
+import {
+  CustomNotificationOverlay,
+  type LiveNotificationPayload,
+} from './components/CustomNotificationOverlay';
+import { NotificationStudioView } from './components/NotificationStudioView';
 
 type WorkspaceTab =
   | 'voice'
@@ -118,6 +132,7 @@ type WorkspaceTab =
   | 'assistants'
   | 'general_topics'
   | 'categories'
+  | 'notifications'
   | 'broadcast'
   | `cat:${string}`;
 
@@ -173,7 +188,15 @@ function QualityPortalApp() {
   const [editingRecord, setEditingRecord] = useState<PerformanceEvaluation | null>(null);
   const [defaultModalCategory, setDefaultModalCategory] = useState<AcademicCategory>('faculty');
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>(() =>
+    loadNotificationPreferences()
+  );
+  const notificationPrefsRef = useRef<NotificationPreferences>(notificationPrefs);
+  notificationPrefsRef.current = notificationPrefs;
+
+  const [liveNotification, setLiveNotification] = useState<LiveNotificationPayload | null>(null);
+  const notificationTimerRef = useRef<number | null>(null);
+
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
   const [printState, setPrintState] = useState<{
@@ -186,11 +209,88 @@ function QualityPortalApp() {
     throw fatalError;
   }
 
+  const formatCurrentClock = () => {
+    try {
+      return new Intl.DateTimeFormat('ar-EG', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date());
+    } catch {
+      return 'الآن';
+    }
+  };
+
+  const triggerLiveNotification = (payload: {
+    title?: string;
+    message: string;
+    kind: 'toast' | 'admin' | 'urgent';
+    forceSound?: boolean;
+  }) => {
+    const prefs = notificationPrefsRef.current;
+    const id = `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    if (notificationTimerRef.current !== null) {
+      window.clearTimeout(notificationTimerRef.current);
+      notificationTimerRef.current = null;
+    }
+
+    setLiveNotification({
+      id,
+      title: payload.title,
+      message: payload.message,
+      kind: payload.kind,
+      timestamp: formatCurrentClock(),
+    });
+
+    const isAdminOrUrgent = payload.kind === 'admin' || payload.kind === 'urgent';
+    const shouldPlaySound =
+      payload.forceSound || (isAdminOrUrgent ? prefs.soundOnAdminAlerts : prefs.soundOnToasts);
+
+    if (shouldPlaySound) {
+      playNotificationRingtone(prefs.ringtone, prefs.volume, prefs.customAudioDataUrl);
+      triggerNotificationVibration(prefs.vibrateEnabled, payload.kind === 'urgent');
+    }
+
+    if (isAdminOrUrgent && prefs.speakAdminAlerts) {
+      const spoken = payload.title ? `${payload.title}. ${payload.message}` : payload.message;
+      speakArabicOnDevice(spoken);
+    }
+
+    const durationMs = Math.max(2000, Math.min(12_000, prefs.durationSec * 1000));
+    notificationTimerRef.current = window.setTimeout(() => {
+      setLiveNotification((current) => (current?.id === id ? null : current));
+      notificationTimerRef.current = null;
+    }, durationMs);
+  };
+
   const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((current) => (current === msg ? null : current));
-    }, 4200);
+    triggerLiveNotification({
+      message: msg,
+      kind: 'toast',
+    });
+  };
+
+  const handleUpdateNotificationPrefs = (next: NotificationPreferences) => {
+    const saved = saveNotificationPreferences(next);
+    notificationPrefsRef.current = saved;
+    setNotificationPrefs(saved);
+  };
+
+  const handleTriggerTestNotification = (kind: 'toast' | 'urgent') => {
+    if (kind === 'urgent') {
+      triggerLiveNotification({
+        title: 'تنبيه إداري عاجل (تجربة مباشرة)',
+        message: 'هكذا سيظهر ويرن الإشعار العاجل عند وصول رسالة مهمة من إدارة وحدة الجودة.',
+        kind: 'urgent',
+        forceSound: true,
+      });
+    } else {
+      triggerLiveNotification({
+        title: 'تم حفظ التخصيص بنجاح',
+        message: 'هكذا ستظهر إشعارات البرنامج الجديدة بالشكل والنغمة التي اخترتها.',
+        kind: 'toast',
+        forceSound: true,
+      });
+    }
   };
 
   useEffect(() => {
@@ -302,6 +402,12 @@ function QualityPortalApp() {
             } catch {
               // ignore storage errors
             }
+
+            triggerLiveNotification({
+              title: latest.title,
+              message: latest.body,
+              kind: latest.priority === 'urgent' ? 'urgent' : 'admin',
+            });
 
             const nativeBridge = (window as GizaNativeBridgeWindow).GizaNativeNotifications;
             if (nativeBridge && typeof nativeBridge.notifyAdminMessage === 'function') {
@@ -630,6 +736,11 @@ function QualityPortalApp() {
     return (
       <>
         <UpdateNotifier floating onNotify={showToast} />
+        <CustomNotificationOverlay
+          notification={liveNotification}
+          prefs={notificationPrefs}
+          onDismiss={() => setLiveNotification(null)}
+        />
         <AuthGate />
       </>
     );
@@ -724,6 +835,12 @@ function QualityPortalApp() {
           ? `${evaluationCategories.length} فئة إضافية مفعّلة`
           : 'أضف فئات غير التدريس',
       icon: Layers,
+    },
+    {
+      id: 'notifications',
+      label: 'تخصيص الإشعارات والنغمات',
+      subtitle: getRingtoneLabel(notificationPrefs),
+      icon: BellRing,
     },
     ...(isAdmin
       ? [
@@ -968,13 +1085,12 @@ function QualityPortalApp() {
             </div>
           </header>
 
-          {/* Toast Feedback Banner */}
-          {toast && (
-            <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#064E3B] text-white text-xs font-bold shadow-[0_14px_28px_-10px_rgba(4,47,36,0.45)] border border-[#F1D78C]/55">
-              <CheckCircle2 className="w-4 h-4 text-[#F3DC9B] shrink-0" />
-              <span className="leading-relaxed">{toast}</span>
-            </div>
-          )}
+          {/* Live Customized Notification Overlay */}
+          <CustomNotificationOverlay
+            notification={liveNotification}
+            prefs={notificationPrefs}
+            onDismiss={() => setLiveNotification(null)}
+          />
 
           {/* Main Airy Content Container */}
           <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-5 sm:space-y-7">
@@ -987,6 +1103,7 @@ function QualityPortalApp() {
               dismissedIds={dismissedAnnouncementIds}
               onDismiss={dismissAnnouncement}
               onOpenAll={() => setAnnouncementsModalOpen(true)}
+              notificationPrefs={notificationPrefs}
             />
 
             {/* 4-Column Translucent Glass Executive KPI Summary Strip (2x2 balanced on phones) */}
@@ -1253,6 +1370,14 @@ function QualityPortalApp() {
                 onGoToVoice={() => setActiveTab('voice')}
                 onPrintReport={handlePrintReport}
                 onNotify={showToast}
+              />
+            )}
+
+            {safeActiveTab === 'notifications' && (
+              <NotificationStudioView
+                prefs={notificationPrefs}
+                onUpdatePrefs={handleUpdateNotificationPrefs}
+                onTriggerTestNotification={handleTriggerTestNotification}
               />
             )}
 
