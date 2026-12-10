@@ -45,6 +45,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   NOTIFICATION_PREFS_STORAGE_KEY,
   NOTIFICATION_STYLE_PRESETS,
+  buildNativeNotificationStylePayload,
   getRingtoneLabel,
   sanitizeNotificationPreferences,
 } from '../src/lib/notificationPreferences';
@@ -673,6 +674,34 @@ runTest('Notification preferences sanitize invalid values, protect custom audio 
     NOTIFICATION_PREFS_STORAGE_KEY,
     resolveChannelStorageKey('giza_notification_prefs_v1')
   );
+
+  // Native Android phone notification fields & unsafe URI stripping
+  const unsafeNativeUri = sanitizeNotificationPreferences({
+    ringtone: 'native_phone_ringtone',
+    nativeRingtoneUri: 'file:///etc/passwd',
+    nativeRingtoneName: 'bad',
+    phoneLockScreenMode: 'private',
+    phoneVibrationPattern: 'strong',
+    phoneBadgeText: '   إدارة الجودة   ',
+    serviceStatusText: 'متصل لاستقبال التنبيهات',
+  });
+  assert.equal(unsafeNativeUri.nativeRingtoneUri, '');
+  assert.equal(unsafeNativeUri.ringtone, DEFAULT_NOTIFICATION_PREFERENCES.ringtone);
+  assert.equal(unsafeNativeUri.phoneLockScreenMode, 'private');
+  assert.equal(unsafeNativeUri.phoneVibrationPattern, 'strong');
+  assert.equal(unsafeNativeUri.phoneBadgeText, 'إدارة الجودة');
+  assert.equal(unsafeNativeUri.serviceStatusText, 'متصل لاستقبال التنبيهات');
+
+  const validNativeRing = sanitizeNotificationPreferences({
+    ringtone: 'native_phone_ringtone',
+    nativeRingtoneUri: 'content://media/internal/audio/media/42',
+    nativeRingtoneName: 'Spaceline',
+  });
+  assert.equal(validNativeRing.ringtone, 'native_phone_ringtone');
+  assert.equal(getRingtoneLabel(validNativeRing), 'نغمة الهاتف: Spaceline');
+  const nativePayload = JSON.parse(buildNativeNotificationStylePayload(validNativeRing));
+  assert.equal(nativePayload.nativeRingtoneUri, 'content://media/internal/audio/media/42');
+  assert.equal(nativePayload.phoneCustomLayout, true);
 });
 
 if (!process.exitCode) {

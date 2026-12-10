@@ -36,8 +36,13 @@ export type NotificationRingtoneId =
   | 'radar_pulse'
   | 'marimba_pop'
   | 'urgent_alert'
+  | 'system_default'
+  | 'native_phone_ringtone'
   | 'custom_audio'
   | 'silent';
+
+export type PhoneLockScreenMode = 'public' | 'private';
+export type PhoneVibrationPattern = 'normal' | 'strong' | 'gentle' | 'off';
 
 export interface NotificationPreferences {
   theme: NotificationThemeId;
@@ -58,6 +63,15 @@ export interface NotificationPreferences {
   speakAdminAlerts: boolean;
   customAudioDataUrl: string;
   customAudioName: string;
+  // Native Android System Phone Notification Controls
+  phoneCustomLayout: boolean;
+  phoneShowLogo: boolean;
+  phoneLockScreenMode: PhoneLockScreenMode;
+  phoneVibrationPattern: PhoneVibrationPattern;
+  phoneBadgeText: string;
+  serviceStatusText: string;
+  nativeRingtoneUri: string;
+  nativeRingtoneName: string;
 }
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
@@ -79,6 +93,14 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   speakAdminAlerts: false,
   customAudioDataUrl: '',
   customAudioName: '',
+  phoneCustomLayout: true,
+  phoneShowLogo: true,
+  phoneLockScreenMode: 'public',
+  phoneVibrationPattern: 'normal',
+  phoneBadgeText: 'وحدة ضمان الجودة',
+  serviceStatusText: 'استقبال الإشعارات الفورية مفعّل',
+  nativeRingtoneUri: '',
+  nativeRingtoneName: '',
 };
 
 export interface NotificationThemeMeta {
@@ -141,14 +163,15 @@ export interface NotificationRingtoneMeta {
 }
 
 export const BUILTIN_RINGTONES: readonly NotificationRingtoneMeta[] = [
-  { id: 'emerald_chime', label: 'نغمة الزمرد الهادئة', description: 'رنة دافئة بنغمتين متناغمتين' },
-  { id: 'royal_harp', label: 'قيثارة ملكية', description: 'سلم موسيقي صاعد ناعم وأنيق' },
-  { id: 'crystal_drop', label: 'قطرة كريستال', description: 'رنة زجاجية صافية وسريعة' },
-  { id: 'classic_bell', label: 'جرس رسمي', description: 'جرس إداري مزدوج واضح' },
-  { id: 'radar_pulse', label: 'نبض ذكي', description: 'نبضتين عصريتين خفيفتين' },
-  { id: 'marimba_pop', label: 'نغمة خشبية مرحة', description: 'إيقاع ماريمبا لطيف وخفيف' },
-  { id: 'urgent_alert', label: 'تنبيه عاجل قوي', description: '3 نغمات سريعة للفت الانتباه' },
-  { id: 'silent', label: 'صامت (بدون صوت)', description: 'إظهار الإشعار بصرياً فقط' },
+  { id: 'emerald_chime', label: 'نغمة الزمرد الهادئة', description: 'رنة دافئة بنغمتين متناغمتين (مدمجة في الهاتف)' },
+  { id: 'royal_harp', label: 'قيثارة ملكية', description: 'سلم موسيقي صاعد ناعم وأنيق (مدمجة في الهاتف)' },
+  { id: 'crystal_drop', label: 'قطرة كريستال', description: 'رنة زجاجية صافية وسريعة (مدمجة في الهاتف)' },
+  { id: 'classic_bell', label: 'جرس رسمي', description: 'جرس إداري مزدوج واضح (مدمجة في الهاتف)' },
+  { id: 'radar_pulse', label: 'نبض ذكي', description: 'نبضتان عصريتان خفيفتان (مدمجة في الهاتف)' },
+  { id: 'marimba_pop', label: 'نغمة خشبية مرحة', description: 'إيقاع ماريمبا لطيف وخفيف (مدمجة في الهاتف)' },
+  { id: 'urgent_alert', label: 'تنبيه عاجل قوي', description: 'نغمات سريعة للفت الانتباه فوراً (مدمجة في الهاتف)' },
+  { id: 'system_default', label: 'نغمة الهاتف الافتراضية', description: 'استخدام نغمة الإشعارات الافتراضية لجهازك' },
+  { id: 'silent', label: 'صامت (بدون صوت)', description: 'إظهار الإشعار على الهاتف بصرياً فقط' },
 ];
 
 export interface NotificationPresetMeta {
@@ -261,8 +284,11 @@ const VALID_ANIMATIONS = new Set<string>(['slide', 'pop', 'fade', 'bounce']);
 const VALID_SIZES = new Set<string>(['compact', 'normal', 'large']);
 const VALID_RINGTONES = new Set<string>([
   ...BUILTIN_RINGTONES.map((r) => r.id),
+  'native_phone_ringtone',
   'custom_audio',
 ]);
+const VALID_LOCKSCREEN_MODES = new Set<string>(['public', 'private']);
+const VALID_VIBRATION_PATTERNS = new Set<string>(['normal', 'strong', 'gentle', 'off']);
 
 export const NOTIFICATION_PREFS_STORAGE_KEY = resolveChannelStorageKey(
   'giza_notification_prefs_v1'
@@ -310,6 +336,17 @@ export function sanitizeNotificationPreferences(
       ? input.customAudioName.trim().slice(0, 80)
       : '';
 
+  const nativeRingtoneUri =
+    typeof input.nativeRingtoneUri === 'string' &&
+    /^(content|android\.resource):\/\//i.test(input.nativeRingtoneUri.trim()) &&
+    input.nativeRingtoneUri.trim().length <= 500
+      ? input.nativeRingtoneUri.trim()
+      : '';
+  const nativeRingtoneName =
+    nativeRingtoneUri && typeof input.nativeRingtoneName === 'string'
+      ? input.nativeRingtoneName.trim().slice(0, 80)
+      : '';
+
   let ringtone =
     typeof input.ringtone === 'string' && VALID_RINGTONES.has(input.ringtone)
       ? (input.ringtone as NotificationRingtoneId)
@@ -317,6 +354,31 @@ export function sanitizeNotificationPreferences(
   if (ringtone === 'custom_audio' && !customAudioDataUrl) {
     ringtone = DEFAULT_NOTIFICATION_PREFERENCES.ringtone;
   }
+  if (ringtone === 'native_phone_ringtone' && !nativeRingtoneUri) {
+    ringtone = DEFAULT_NOTIFICATION_PREFERENCES.ringtone;
+  }
+
+  const phoneLockScreenMode =
+    typeof input.phoneLockScreenMode === 'string' &&
+    VALID_LOCKSCREEN_MODES.has(input.phoneLockScreenMode)
+      ? (input.phoneLockScreenMode as PhoneLockScreenMode)
+      : DEFAULT_NOTIFICATION_PREFERENCES.phoneLockScreenMode;
+
+  const phoneVibrationPattern =
+    typeof input.phoneVibrationPattern === 'string' &&
+    VALID_VIBRATION_PATTERNS.has(input.phoneVibrationPattern)
+      ? (input.phoneVibrationPattern as PhoneVibrationPattern)
+      : DEFAULT_NOTIFICATION_PREFERENCES.phoneVibrationPattern;
+
+  const phoneBadgeText =
+    typeof input.phoneBadgeText === 'string' && input.phoneBadgeText.trim().length > 0
+      ? input.phoneBadgeText.trim().slice(0, 42)
+      : DEFAULT_NOTIFICATION_PREFERENCES.phoneBadgeText;
+
+  const serviceStatusText =
+    typeof input.serviceStatusText === 'string' && input.serviceStatusText.trim().length > 0
+      ? input.serviceStatusText.trim().slice(0, 64)
+      : DEFAULT_NOTIFICATION_PREFERENCES.serviceStatusText;
 
   const durationSec = Math.max(
     2,
@@ -367,6 +429,20 @@ export function sanitizeNotificationPreferences(
         : DEFAULT_NOTIFICATION_PREFERENCES.speakAdminAlerts,
     customAudioDataUrl,
     customAudioName,
+    phoneCustomLayout:
+      typeof input.phoneCustomLayout === 'boolean'
+        ? input.phoneCustomLayout
+        : DEFAULT_NOTIFICATION_PREFERENCES.phoneCustomLayout,
+    phoneShowLogo:
+      typeof input.phoneShowLogo === 'boolean'
+        ? input.phoneShowLogo
+        : DEFAULT_NOTIFICATION_PREFERENCES.phoneShowLogo,
+    phoneLockScreenMode,
+    phoneVibrationPattern,
+    phoneBadgeText,
+    serviceStatusText,
+    nativeRingtoneUri,
+    nativeRingtoneName,
   };
 }
 
@@ -402,11 +478,118 @@ export function saveNotificationPreferences(prefs: NotificationPreferences): Not
   return clean;
 }
 
-export function getRingtoneLabel(prefs: Pick<NotificationPreferences, 'ringtone' | 'customAudioName'>): string {
+export function getRingtoneLabel(
+  prefs: Pick<NotificationPreferences, 'ringtone' | 'customAudioName' | 'nativeRingtoneName'>
+): string {
+  if (prefs.ringtone === 'native_phone_ringtone') {
+    return prefs.nativeRingtoneName ? `نغمة الهاتف: ${prefs.nativeRingtoneName}` : 'نغمة من الهاتف';
+  }
   if (prefs.ringtone === 'custom_audio') {
     return prefs.customAudioName ? `نغمتك: ${prefs.customAudioName}` : 'نغمة مخصصة';
   }
   return BUILTIN_RINGTONES.find((r) => r.id === prefs.ringtone)?.label ?? 'نغمة الزمرد الهادئة';
+}
+
+// ============================================================================
+// Android Native Phone Notification Bridge Sync (Samsung One UI / Android 8-16)
+// ============================================================================
+
+interface GizaNativeNotifBridge {
+  syncNotificationStyle?: (prefsJson: string) => void;
+  sendTestNativeNotification?: (title: string, body: string, urgent: boolean) => void;
+  openNativeRingtonePicker?: () => void;
+  openNativeNotificationSettings?: () => void;
+}
+
+function getNativeNotifBridge(): GizaNativeNotifBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { GizaNativeNotifications?: GizaNativeNotifBridge })
+    .GizaNativeNotifications;
+  return bridge ?? null;
+}
+
+export function hasNativePhoneNotificationCustomizer(): boolean {
+  const bridge = getNativeNotifBridge();
+  return Boolean(bridge && typeof bridge.syncNotificationStyle === 'function');
+}
+
+export function buildNativeNotificationStylePayload(prefs: NotificationPreferences): string {
+  const clean = sanitizeNotificationPreferences(prefs);
+  return JSON.stringify({
+    theme: clean.theme,
+    cardStyle: clean.cardStyle,
+    size: clean.size,
+    showTimestamp: clean.showTimestamp,
+    ringtone: clean.ringtone,
+    vibrateEnabled: clean.vibrateEnabled,
+    phoneCustomLayout: clean.phoneCustomLayout,
+    phoneShowLogo: clean.phoneShowLogo,
+    phoneLockScreenMode: clean.phoneLockScreenMode,
+    phoneVibrationPattern: clean.phoneVibrationPattern,
+    phoneBadgeText: clean.phoneBadgeText,
+    serviceStatusText: clean.serviceStatusText,
+    nativeRingtoneUri: clean.nativeRingtoneUri,
+    nativeRingtoneName: clean.nativeRingtoneName,
+  });
+}
+
+export function syncNotificationPrefsToNative(prefs: NotificationPreferences): boolean {
+  const bridge = getNativeNotifBridge();
+  if (!bridge || typeof bridge.syncNotificationStyle !== 'function') {
+    return false;
+  }
+  try {
+    bridge.syncNotificationStyle(buildNativeNotificationStylePayload(prefs));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sendNativePhoneTestNotification(
+  prefs: NotificationPreferences,
+  opts: { title: string; body: string; urgent: boolean }
+): boolean {
+  const bridge = getNativeNotifBridge();
+  if (!bridge) return false;
+  try {
+    if (typeof bridge.syncNotificationStyle === 'function') {
+      bridge.syncNotificationStyle(buildNativeNotificationStylePayload(prefs));
+    }
+    if (typeof bridge.sendTestNativeNotification === 'function') {
+      bridge.sendTestNativeNotification(opts.title, opts.body, opts.urgent);
+      return true;
+    }
+  } catch {
+    // ignore native error
+  }
+  return false;
+}
+
+export function openNativePhoneRingtonePicker(): boolean {
+  const bridge = getNativeNotifBridge();
+  if (!bridge || typeof bridge.openNativeRingtonePicker !== 'function') {
+    return false;
+  }
+  try {
+    bridge.openNativeRingtonePicker();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function openNativePhoneNotificationSettings(): boolean {
+  const bridge = getNativeNotifBridge();
+  if (!bridge || typeof bridge.openNativeNotificationSettings !== 'function') {
+    return false;
+  }
+  try {
+    bridge.openNativeNotificationSettings();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ============================================================================
@@ -466,6 +649,15 @@ export function playNotificationRingtone(
 ): void {
   const vol = Math.max(0, Math.min(1, volumePercent / 100));
   if (ringtone === 'silent' || vol <= 0.01) return;
+  if (ringtone === 'system_default' || ringtone === 'native_phone_ringtone') {
+    // Play a subtle confirmation chime in WebView preview; the real phone ringtone plays natively on Android
+    const previewCtx = getAudioContext();
+    if (previewCtx) {
+      scheduleTone(previewCtx, 659.25, 0, 0.16, vol * 0.2, 'sine');
+      scheduleTone(previewCtx, 880, 0.1, 0.22, vol * 0.22, 'sine');
+    }
+    return;
+  }
 
   if (ringtone === 'custom_audio' && customAudioDataUrl) {
     try {

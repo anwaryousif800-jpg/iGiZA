@@ -304,8 +304,853 @@ function updateStylesXml() {
   }
 }
 
+function writeNativeWavRingtones() {
+  const rawDir = path.join('android', 'app', 'src', 'main', 'res', 'raw');
+  fs.mkdirSync(rawDir, { recursive: true });
+
+  const sampleRate = 22050;
+
+  function synthesizeWav(durationSec, notes) {
+    const numSamples = Math.max(1, Math.floor(sampleRate * durationSec));
+    const mix = new Float64Array(numSamples);
+
+    for (const note of notes) {
+      const startSample = Math.max(0, Math.floor(note.start * sampleRate));
+      const lenSamples = Math.max(1, Math.floor(note.dur * sampleRate));
+      const endSample = Math.min(numSamples, startSample + lenSamples);
+      const attackSamples = Math.max(1, Math.floor(0.015 * sampleRate));
+      const freqStart = note.freq;
+      const freqEnd = note.freqEnd ?? note.freq;
+      const wave = note.wave || 'sine';
+      const amp = note.amp ?? 0.35;
+
+      let phase = 0;
+      for (let i = startSample; i < endSample; i++) {
+        const local = i - startSample;
+        const t = local / lenSamples;
+        const freq = freqStart * Math.pow(freqEnd / freqStart, t);
+        phase += (2 * Math.PI * freq) / sampleRate;
+
+        let sampleVal = 0;
+        if (wave === 'triangle') {
+          sampleVal = (2 / Math.PI) * Math.asin(Math.sin(phase));
+        } else if (wave === 'square') {
+          sampleVal = Math.sin(phase) >= 0 ? 0.72 : -0.72;
+        } else {
+          sampleVal = Math.sin(phase);
+        }
+
+        const envAttack = local < attackSamples ? local / attackSamples : 1.0;
+        const envDecay = Math.pow(1 - t, 1.85);
+        mix[i] += sampleVal * amp * envAttack * envDecay;
+      }
+    }
+
+    const dataByteLength = numSamples * 2;
+    const buf = Buffer.alloc(44 + dataByteLength);
+    buf.write('RIFF', 0);
+    buf.writeUInt32LE(36 + dataByteLength, 4);
+    buf.write('WAVE', 8);
+    buf.write('fmt ', 12);
+    buf.writeUInt32LE(16, 16); // PCM chunk size
+    buf.writeUInt16LE(1, 20); // PCM format
+    buf.writeUInt16LE(1, 22); // Mono
+    buf.writeUInt32LE(sampleRate, 24);
+    buf.writeUInt32LE(sampleRate * 2, 28);
+    buf.writeUInt16LE(2, 32);
+    buf.writeUInt16LE(16, 34);
+    buf.write('data', 36);
+    buf.writeUInt32LE(dataByteLength, 40);
+
+    for (let i = 0; i < numSamples; i++) {
+      const clamped = Math.max(-0.95, Math.min(0.95, mix[i]));
+      buf.writeInt16LE(Math.round(clamped * 32767), 44 + i * 2);
+    }
+    return buf;
+  }
+
+  const tones = {
+    giza_tone_emerald_chime: synthesizeWav(0.62, [
+      { freq: 523.25, start: 0.0, dur: 0.28, amp: 0.48, wave: 'sine' },
+      { freq: 783.99, start: 0.14, dur: 0.44, amp: 0.52, wave: 'sine' },
+      { freq: 1046.5, start: 0.14, dur: 0.36, amp: 0.2, wave: 'triangle' },
+    ]),
+    giza_tone_royal_harp: synthesizeWav(0.78, [
+      { freq: 659.25, start: 0.0, dur: 0.26, amp: 0.4, wave: 'triangle' },
+      { freq: 830.61, start: 0.09, dur: 0.28, amp: 0.42, wave: 'triangle' },
+      { freq: 987.77, start: 0.18, dur: 0.3, amp: 0.46, wave: 'sine' },
+      { freq: 1318.51, start: 0.28, dur: 0.46, amp: 0.52, wave: 'sine' },
+    ]),
+    giza_tone_crystal_drop: synthesizeWav(0.5, [
+      { freq: 1174.66, freqEnd: 1567.98, start: 0.0, dur: 0.2, amp: 0.48, wave: 'sine' },
+      { freq: 1760.0, start: 0.12, dur: 0.34, amp: 0.42, wave: 'sine' },
+    ]),
+    giza_tone_classic_bell: synthesizeWav(0.68, [
+      { freq: 880.0, start: 0.0, dur: 0.24, amp: 0.5, wave: 'sine' },
+      { freq: 1760.0, start: 0.0, dur: 0.16, amp: 0.18, wave: 'triangle' },
+      { freq: 880.0, start: 0.24, dur: 0.38, amp: 0.5, wave: 'sine' },
+      { freq: 1760.0, start: 0.24, dur: 0.24, amp: 0.18, wave: 'triangle' },
+    ]),
+    giza_tone_radar_pulse: synthesizeWav(0.5, [
+      { freq: 440.0, freqEnd: 660.0, start: 0.0, dur: 0.16, amp: 0.48, wave: 'sine' },
+      { freq: 554.37, freqEnd: 880.0, start: 0.18, dur: 0.26, amp: 0.52, wave: 'sine' },
+    ]),
+    giza_tone_marimba_pop: synthesizeWav(0.56, [
+      { freq: 587.33, start: 0.0, dur: 0.16, amp: 0.5, wave: 'triangle' },
+      { freq: 739.99, start: 0.1, dur: 0.18, amp: 0.48, wave: 'triangle' },
+      { freq: 880.0, start: 0.2, dur: 0.3, amp: 0.52, wave: 'triangle' },
+    ]),
+    giza_tone_urgent_alert: synthesizeWav(0.82, [
+      { freq: 987.77, start: 0.0, dur: 0.15, amp: 0.46, wave: 'square' },
+      { freq: 1318.51, start: 0.17, dur: 0.15, amp: 0.46, wave: 'square' },
+      { freq: 987.77, start: 0.34, dur: 0.15, amp: 0.46, wave: 'square' },
+      { freq: 1318.51, start: 0.51, dur: 0.26, amp: 0.54, wave: 'triangle' },
+    ]),
+  };
+
+  for (const [name, wavBuffer] of Object.entries(tones)) {
+    fs.writeFileSync(path.join(rawDir, `${name}.wav`), wavBuffer);
+  }
+  console.log(`Generated ${Object.keys(tones).length} offline native Android WAV ringtones in res/raw/.`);
+}
+
+function writeNativeNotificationLayoutsAndDrawables() {
+  const drawableDir = path.join('android', 'app', 'src', 'main', 'res', 'drawable');
+  const layoutDir = path.join('android', 'app', 'src', 'main', 'res', 'layout');
+  fs.mkdirSync(drawableDir, { recursive: true });
+  fs.mkdirSync(layoutDir, { recursive: true });
+
+  const makeCardDrawable = (startColor, endColor, strokeColor, strokeDp = 1, radiusDp = 18) => `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:type="linear"
+        android:angle="180"
+        android:startColor="${startColor}"
+        android:endColor="${endColor}" />
+    <corners android:radius="${radiusDp}dp" />
+    <stroke android:width="${strokeDp}dp" android:color="${strokeColor}" />
+</shape>
+`;
+
+  const makeSolidPillDrawable = (fillColor, radiusDp = 999) => `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="${fillColor}" />
+    <corners android:radius="${radiusDp}dp" />
+</shape>
+`;
+
+  const drawables = {
+    'bg_giza_notif_emerald_royal.xml': makeCardDrawable('#064E3B', '#04664A', '#F1D78C', 1, 18),
+    'bg_giza_notif_emerald_royal_pill.xml': makeCardDrawable('#064E3B', '#04664A', '#F1D78C', 1, 28),
+    'bg_giza_notif_emerald_royal_spot.xml': makeCardDrawable('#064E3B', '#04664A', '#F3DC9B', 3, 20),
+
+    'bg_giza_notif_gold_luxury.xml': makeCardDrawable('#F7E5AE', '#D4AF4A', '#064E3B', 1, 18),
+    'bg_giza_notif_gold_luxury_pill.xml': makeCardDrawable('#F7E5AE', '#D4AF4A', '#064E3B', 1, 28),
+    'bg_giza_notif_gold_luxury_spot.xml': makeCardDrawable('#F7E5AE', '#D4AF4A', '#064E3B', 3, 20),
+
+    'bg_giza_notif_frosted_light.xml': makeCardDrawable('#FFFFFF', '#F3FAF6', '#065F46', 1, 18),
+    'bg_giza_notif_frosted_light_pill.xml': makeCardDrawable('#FFFFFF', '#F3FAF6', '#065F46', 1, 28),
+    'bg_giza_notif_frosted_light_spot.xml': makeCardDrawable('#FFFFFF', '#F3FAF6', '#D4AF4A', 3, 20),
+
+    'bg_giza_notif_midnight_dark.xml': makeCardDrawable('#0F172A', '#1E293B', '#34D399', 1, 18),
+    'bg_giza_notif_midnight_dark_pill.xml': makeCardDrawable('#0F172A', '#1E293B', '#34D399', 1, 28),
+    'bg_giza_notif_midnight_dark_spot.xml': makeCardDrawable('#0F172A', '#1E293B', '#34D399', 3, 20),
+
+    'bg_giza_notif_ocean_sapphire.xml': makeCardDrawable('#1E3A8A', '#1D4ED8', '#93C5FD', 1, 18),
+    'bg_giza_notif_ocean_sapphire_pill.xml': makeCardDrawable('#1E3A8A', '#1D4ED8', '#93C5FD', 1, 28),
+    'bg_giza_notif_ocean_sapphire_spot.xml': makeCardDrawable('#1E3A8A', '#1D4ED8', '#93C5FD', 3, 20),
+
+    'bg_giza_notif_crimson_alert.xml': makeCardDrawable('#991B1B', '#B91C1C', '#FDE68A', 1, 18),
+    'bg_giza_notif_crimson_alert_pill.xml': makeCardDrawable('#991B1B', '#B91C1C', '#FDE68A', 1, 28),
+    'bg_giza_notif_crimson_alert_spot.xml': makeCardDrawable('#991B1B', '#B91C1C', '#FDE68A', 3, 20),
+
+    'bg_giza_badge_gold.xml': makeSolidPillDrawable('#29FFFFFF', 12),
+    'bg_giza_badge_emerald.xml': makeSolidPillDrawable('#064E3B', 12),
+    'bg_giza_badge_light.xml': makeSolidPillDrawable('#ECFDF5', 12),
+    'bg_giza_badge_urgent.xml': makeSolidPillDrawable('#DC2626', 12),
+  };
+
+  for (const [fileName, xml] of Object.entries(drawables)) {
+    fs.writeFileSync(path.join(drawableDir, fileName), xml, 'utf8');
+  }
+
+  // Collapsed RemoteViews layout (strictly standard Android RemoteViews widgets, RTL-first)
+  const collapsedXml = `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notif_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layoutDirection="rtl"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/bg_giza_notif_emerald_royal"
+    android:paddingStart="10dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
+
+    <TextView
+        android:id="@+id/notif_ribbon"
+        android:layout_width="5dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="8dp"
+        android:background="#F3DC9B"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/notif_logo"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginEnd="10dp"
+        android:src="@mipmap/ic_launcher"
+        android:contentDescription="@string/app_name" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/notif_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_giza_badge_gold"
+                android:paddingStart="7dp"
+                android:paddingEnd="7dp"
+                android:paddingTop="1dp"
+                android:paddingBottom="1dp"
+                android:text="وحدة ضمان الجودة"
+                android:textColor="#F3DC9B"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/notif_time"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:text=""
+                android:textColor="#D9F3DC9B"
+                android:textSize="10sp"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/notif_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/notif_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:textColor="#F2FFFFFF"
+            android:textSize="12sp"
+            android:maxLines="2"
+            android:ellipsize="end" />
+    </LinearLayout>
+</LinearLayout>
+`;
+
+  // Expanded RemoteViews layout (shows full multi-line body + richer spacing)
+  const expandedXml = `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notif_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layoutDirection="rtl"
+    android:orientation="horizontal"
+    android:gravity="top"
+    android:background="@drawable/bg_giza_notif_emerald_royal"
+    android:paddingStart="12dp"
+    android:paddingEnd="14dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
+
+    <TextView
+        android:id="@+id/notif_ribbon"
+        android:layout_width="6dp"
+        android:layout_height="match_parent"
+        android:layout_marginEnd="10dp"
+        android:background="#F3DC9B"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/notif_logo"
+        android:layout_width="46dp"
+        android:layout_height="46dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginTop="2dp"
+        android:src="@mipmap/ic_launcher"
+        android:contentDescription="@string/app_name" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/notif_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_giza_badge_gold"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:text="وحدة ضمان الجودة"
+                android:textColor="#F3DC9B"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/notif_time"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:text=""
+                android:textColor="#D9F3DC9B"
+                android:textSize="10sp"
+                android:maxLines="1" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/notif_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:maxLines="2"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/notif_body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:lineSpacingExtra="2dp"
+            android:textColor="#F5FFFFFF"
+            android:textSize="12.5sp"
+            android:maxLines="8"
+            android:ellipsize="end" />
+    </LinearLayout>
+</LinearLayout>
+`;
+
+  fs.writeFileSync(path.join(layoutDir, 'giza_notif_collapsed.xml'), collapsedXml, 'utf8');
+  fs.writeFileSync(path.join(layoutDir, 'giza_notif_expanded.xml'), expandedXml, 'utf8');
+  console.log('Generated custom native Android notification drawables & RemoteViews XML layouts.');
+}
+
 function writeNativeNotificationClasses() {
   fs.mkdirSync(PACKAGE_DIR, { recursive: true });
+
+  // 0. GizaNotificationStyleHelper.java — Applies User's Custom Phone Notification Theme, Layout, Ringtone & Vibration!
+  const styleHelperJava = `package ${PACKAGE_NAME};
+
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.View;
+import android.widget.RemoteViews;
+
+import androidx.annotation.NonNull;
+import androidx.core.app.NotificationCompat;
+
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class GizaNotificationStyleHelper {
+    private static final String TAG = "GizaNotifStyle";
+    private static final String KEY_STYLE_JSON = "custom_notif_style_json_v1";
+    private static final String CHANNEL_PREFIX = "giza_ch_";
+
+    public static void saveStyleJson(@NonNull Context context, @NonNull String json) {
+        try {
+            JSONObject obj = new JSONObject(json);
+            SharedPreferences prefs = context.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(KEY_STYLE_JSON, obj.toString()).apply();
+            resolveChannelIdForCurrentPrefs(context);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed saving custom notification style JSON: " + e.getMessage());
+        }
+    }
+
+    public static void saveNativeRingtone(@NonNull Context context, @NonNull String uri, @NonNull String name) {
+        try {
+            JSONObject obj = loadStyleJson(context);
+            obj.put("ringtone", "native_phone_ringtone");
+            obj.put("nativeRingtoneUri", uri);
+            obj.put("nativeRingtoneName", name);
+            SharedPreferences prefs = context.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().putString(KEY_STYLE_JSON, obj.toString()).apply();
+            resolveChannelIdForCurrentPrefs(context);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed saving native ringtone: " + e.getMessage());
+        }
+    }
+
+    @NonNull
+    public static JSONObject loadStyleJson(@NonNull Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(UpdateCheckWorker.PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = prefs.getString(KEY_STYLE_JSON, "");
+            if (raw != null && !raw.isEmpty()) {
+                return new JSONObject(raw);
+            }
+        } catch (Exception ignored) {
+        }
+        return new JSONObject();
+    }
+
+    @NonNull
+    public static String getServiceStatusText(@NonNull Context context) {
+        JSONObject style = loadStyleJson(context);
+        String txt = style.optString("serviceStatusText", "").trim();
+        return txt.isEmpty() ? "استقبال الإشعارات الفورية مفعّل" : txt;
+    }
+
+    public static int getThemeAccentColor(@NonNull String theme) {
+        switch (theme) {
+            case "gold_luxury":
+                return Color.parseColor("#C8A24A");
+            case "frosted_light":
+                return Color.parseColor("#065F46");
+            case "midnight_dark":
+                return Color.parseColor("#0F172A");
+            case "ocean_sapphire":
+                return Color.parseColor("#1D4ED8");
+            case "crimson_alert":
+                return Color.parseColor("#991B1B");
+            case "emerald_royal":
+            default:
+                return Color.parseColor("#064E3B");
+        }
+    }
+
+    private static long[] resolveVibrationPattern(@NonNull JSONObject style) {
+        boolean vibrateEnabled = style.optBoolean("vibrateEnabled", true);
+        String pattern = style.optString("phoneVibrationPattern", "normal");
+        if (!vibrateEnabled || "off".equals(pattern)) {
+            return null;
+        }
+        switch (pattern) {
+            case "strong":
+                return new long[]{0, 420, 150, 420, 150, 420};
+            case "gentle":
+                return new long[]{0, 140};
+            case "normal":
+            default:
+                return new long[]{0, 260, 140, 260};
+        }
+    }
+
+    private static Uri resolveSoundUri(@NonNull Context context, @NonNull JSONObject style) {
+        String ringtone = style.optString("ringtone", "emerald_chime");
+        if ("silent".equals(ringtone)) {
+            return null;
+        }
+        if ("system_default".equals(ringtone)) {
+            return Settings.System.DEFAULT_NOTIFICATION_URI;
+        }
+        if ("native_phone_ringtone".equals(ringtone)) {
+            String customUri = style.optString("nativeRingtoneUri", "").trim();
+            if (customUri.startsWith("content://") || customUri.startsWith("android.resource://")) {
+                return Uri.parse(customUri);
+            }
+            return Settings.System.DEFAULT_NOTIFICATION_URI;
+        }
+
+        int rawResId = R.raw.giza_tone_emerald_chime;
+        switch (ringtone) {
+            case "royal_harp":
+                rawResId = R.raw.giza_tone_royal_harp;
+                break;
+            case "crystal_drop":
+                rawResId = R.raw.giza_tone_crystal_drop;
+                break;
+            case "classic_bell":
+                rawResId = R.raw.giza_tone_classic_bell;
+                break;
+            case "radar_pulse":
+                rawResId = R.raw.giza_tone_radar_pulse;
+                break;
+            case "marimba_pop":
+                rawResId = R.raw.giza_tone_marimba_pop;
+                break;
+            case "urgent_alert":
+                rawResId = R.raw.giza_tone_urgent_alert;
+                break;
+            case "emerald_chime":
+            default:
+                rawResId = R.raw.giza_tone_emerald_chime;
+                break;
+        }
+        return Uri.parse("android.resource://" + context.getPackageName() + "/" + rawResId);
+    }
+
+    private static String getRingtoneDisplayLabel(@NonNull JSONObject style) {
+        String ringtone = style.optString("ringtone", "emerald_chime");
+        switch (ringtone) {
+            case "royal_harp": return "قيثارة ملكية";
+            case "crystal_drop": return "قطرة كريستال";
+            case "classic_bell": return "جرس رسمي";
+            case "radar_pulse": return "نبض ذكي";
+            case "marimba_pop": return "نغمة خشبية";
+            case "urgent_alert": return "تنبيه عاجل";
+            case "system_default": return "نغمة الهاتف";
+            case "silent": return "صامت";
+            case "native_phone_ringtone": {
+                String n = style.optString("nativeRingtoneName", "").trim();
+                return n.isEmpty() ? "نغمة الهاتف المخصصة" : n;
+            }
+            case "emerald_chime":
+            default:
+                return "نغمة الزمرد";
+        }
+    }
+
+    @NonNull
+    public static String resolveChannelIdForCurrentPrefs(@NonNull Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return UpdateCheckWorker.CHANNEL_ID;
+        }
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) {
+            return UpdateCheckWorker.CHANNEL_ID;
+        }
+
+        JSONObject style = loadStyleJson(context);
+        String ringtone = style.optString("ringtone", "emerald_chime");
+        String vibKey = style.optBoolean("vibrateEnabled", true)
+            ? style.optString("phoneVibrationPattern", "normal")
+            : "off";
+        String lockMode = style.optString("phoneLockScreenMode", "public");
+
+        String toneSuffix = ringtone.replaceAll("[^a-z0-9_]", "");
+        if ("native_phone_ringtone".equals(ringtone)) {
+            String uriStr = style.optString("nativeRingtoneUri", "");
+            toneSuffix = "native_" + Integer.toHexString(Math.abs(uriStr.hashCode()));
+        } else if (toneSuffix.isEmpty() || "custom_audio".equals(toneSuffix)) {
+            toneSuffix = "emerald_chime";
+        }
+
+        String channelId = CHANNEL_PREFIX + toneSuffix + "_" + vibKey + "_" + lockMode + "_v1";
+        if (manager.getNotificationChannel(channelId) != null) {
+            return channelId;
+        }
+
+        boolean isSilent = "silent".equals(ringtone);
+        int importance = isSilent ? NotificationManager.IMPORTANCE_DEFAULT : NotificationManager.IMPORTANCE_HIGH;
+        String channelName = "إشعارات وحدة الجودة · " + getRingtoneDisplayLabel(style);
+        NotificationChannel channel = new NotificationChannel(channelId, channelName, importance);
+        channel.setDescription("قناة إشعارات مخصصة حسب اختياراتك داخل التطبيق (الشكل والنغمة والاهتزاز).");
+        channel.setShowBadge(true);
+        channel.enableLights(true);
+        channel.setLightColor(getThemeAccentColor(style.optString("theme", "emerald_royal")));
+        channel.setLockscreenVisibility(
+            "private".equals(lockMode)
+                ? NotificationCompat.VISIBILITY_PRIVATE
+                : NotificationCompat.VISIBILITY_PUBLIC
+        );
+
+        long[] vibPattern = resolveVibrationPattern(style);
+        if (vibPattern != null) {
+            channel.enableVibration(true);
+            channel.setVibrationPattern(vibPattern);
+        } else {
+            channel.enableVibration(false);
+        }
+
+        Uri soundUri = resolveSoundUri(context, style);
+        if (soundUri != null) {
+            AudioAttributes audioAttrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+            channel.setSound(soundUri, audioAttrs);
+        } else {
+            channel.setSound(null, null);
+        }
+
+        manager.createNotificationChannel(channel);
+        cleanupOldDynamicChannels(manager, channelId);
+        return channelId;
+    }
+
+    private static void cleanupOldDynamicChannels(@NonNull NotificationManager manager, @NonNull String keepId) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        try {
+            List<NotificationChannel> channels = manager.getNotificationChannels();
+            if (channels == null) return;
+            int dynamicCount = 0;
+            for (NotificationChannel ch : channels) {
+                if (ch.getId() != null && ch.getId().startsWith(CHANNEL_PREFIX)) {
+                    dynamicCount++;
+                }
+            }
+            if (dynamicCount > 8) {
+                for (NotificationChannel ch : channels) {
+                    String id = ch.getId();
+                    if (id != null && id.startsWith(CHANNEL_PREFIX) && !id.equals(keepId)) {
+                        manager.deleteNotificationChannel(id);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static int resolveCardBackgroundRes(@NonNull String theme, @NonNull String cardStyle) {
+        boolean isPill = "floating_pill".equals(cardStyle);
+        boolean isSpot = "glass_spotlight".equals(cardStyle);
+        switch (theme) {
+            case "gold_luxury":
+                return isPill ? R.drawable.bg_giza_notif_gold_luxury_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_gold_luxury_spot : R.drawable.bg_giza_notif_gold_luxury);
+            case "frosted_light":
+                return isPill ? R.drawable.bg_giza_notif_frosted_light_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_frosted_light_spot : R.drawable.bg_giza_notif_frosted_light);
+            case "midnight_dark":
+                return isPill ? R.drawable.bg_giza_notif_midnight_dark_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_midnight_dark_spot : R.drawable.bg_giza_notif_midnight_dark);
+            case "ocean_sapphire":
+                return isPill ? R.drawable.bg_giza_notif_ocean_sapphire_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_ocean_sapphire_spot : R.drawable.bg_giza_notif_ocean_sapphire);
+            case "crimson_alert":
+                return isPill ? R.drawable.bg_giza_notif_crimson_alert_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_crimson_alert_spot : R.drawable.bg_giza_notif_crimson_alert);
+            case "emerald_royal":
+            default:
+                return isPill ? R.drawable.bg_giza_notif_emerald_royal_pill
+                    : (isSpot ? R.drawable.bg_giza_notif_emerald_royal_spot : R.drawable.bg_giza_notif_emerald_royal);
+        }
+    }
+
+    private static void bindCustomRemoteViews(
+        @NonNull RemoteViews rv,
+        @NonNull JSONObject style,
+        @NonNull String title,
+        @NonNull String body,
+        boolean urgent,
+        boolean expanded
+    ) {
+        String theme = style.optString("theme", "emerald_royal");
+        String cardStyle = style.optString("cardStyle", "modern_card");
+        String size = style.optString("size", "normal");
+        boolean showTimestamp = style.optBoolean("showTimestamp", true);
+        boolean showLogo = style.optBoolean("phoneShowLogo", true);
+        String badgeText = style.optString("phoneBadgeText", "وحدة ضمان الجودة").trim();
+        if (badgeText.isEmpty()) badgeText = "وحدة ضمان الجودة";
+        if (urgent) badgeText = "تنبيه عاجل · " + badgeText;
+
+        int bgRes = resolveCardBackgroundRes(theme, cardStyle);
+        rv.setInt(R.id.notif_root, "setBackgroundResource", bgRes);
+
+        int titleColor;
+        int bodyColor;
+        int timeColor;
+        int badgeTextColor;
+        int badgeBgRes;
+        int ribbonColor;
+
+        switch (theme) {
+            case "gold_luxury":
+                titleColor = Color.parseColor("#042F24");
+                bodyColor = Color.parseColor("#06281F");
+                timeColor = Color.parseColor("#064E3B");
+                badgeTextColor = Color.parseColor("#F3DC9B");
+                badgeBgRes = urgent ? R.drawable.bg_giza_badge_urgent : R.drawable.bg_giza_badge_emerald;
+                ribbonColor = Color.parseColor("#064E3B");
+                break;
+            case "frosted_light":
+                titleColor = Color.parseColor("#064E3B");
+                bodyColor = Color.parseColor("#2B4A3F");
+                timeColor = Color.parseColor("#547166");
+                badgeTextColor = urgent ? Color.WHITE : Color.parseColor("#065F46");
+                badgeBgRes = urgent ? R.drawable.bg_giza_badge_urgent : R.drawable.bg_giza_badge_light;
+                ribbonColor = Color.parseColor("#065F46");
+                break;
+            case "midnight_dark":
+                titleColor = Color.parseColor("#6EE7B7");
+                bodyColor = Color.parseColor("#F1F5F9");
+                timeColor = Color.parseColor("#94A3B8");
+                badgeTextColor = urgent ? Color.WHITE : Color.parseColor("#6EE7B7");
+                badgeBgRes = urgent ? R.drawable.bg_giza_badge_urgent : R.drawable.bg_giza_badge_gold;
+                ribbonColor = Color.parseColor("#34D399");
+                break;
+            case "ocean_sapphire":
+                titleColor = Color.parseColor("#DBEAFE");
+                bodyColor = Color.parseColor("#FFFFFF");
+                timeColor = Color.parseColor("#BFDBFE");
+                badgeTextColor = urgent ? Color.WHITE : Color.parseColor("#DBEAFE");
+                badgeBgRes = urgent ? R.drawable.bg_giza_badge_urgent : R.drawable.bg_giza_badge_gold;
+                ribbonColor = Color.parseColor("#93C5FD");
+                break;
+            case "crimson_alert":
+                titleColor = Color.parseColor("#FEF3C7");
+                bodyColor = Color.parseColor("#FFFFFF");
+                timeColor = Color.parseColor("#FECACA");
+                badgeTextColor = Color.parseColor("#FEF3C7");
+                badgeBgRes = R.drawable.bg_giza_badge_gold;
+                ribbonColor = Color.parseColor("#FDE68A");
+                break;
+            case "emerald_royal":
+            default:
+                titleColor = Color.parseColor("#F8E7B1");
+                bodyColor = Color.parseColor("#FFFFFF");
+                timeColor = Color.parseColor("#F3DC9B");
+                badgeTextColor = urgent ? Color.WHITE : Color.parseColor("#F3DC9B");
+                badgeBgRes = urgent ? R.drawable.bg_giza_badge_urgent : R.drawable.bg_giza_badge_gold;
+                ribbonColor = Color.parseColor("#F3DC9B");
+                break;
+        }
+
+        rv.setTextViewText(R.id.notif_badge, badgeText);
+        rv.setTextColor(R.id.notif_badge, badgeTextColor);
+        rv.setInt(R.id.notif_badge, "setBackgroundResource", badgeBgRes);
+
+        rv.setTextViewText(R.id.notif_title, title);
+        rv.setTextColor(R.id.notif_title, titleColor);
+
+        rv.setTextViewText(R.id.notif_body, body);
+        rv.setTextColor(R.id.notif_body, bodyColor);
+
+        if (showTimestamp) {
+            String timeStr = new SimpleDateFormat("hh:mm a", new Locale("ar", "EG")).format(new Date());
+            rv.setTextViewText(R.id.notif_time, timeStr);
+            rv.setTextColor(R.id.notif_time, timeColor);
+            rv.setViewVisibility(R.id.notif_time, View.VISIBLE);
+        } else {
+            rv.setViewVisibility(R.id.notif_time, View.GONE);
+        }
+
+        rv.setViewVisibility(R.id.notif_logo, showLogo ? View.VISIBLE : View.GONE);
+
+        if ("bordered_ribbon".equals(cardStyle)) {
+            rv.setInt(R.id.notif_ribbon, "setBackgroundColor", ribbonColor);
+            rv.setViewVisibility(R.id.notif_ribbon, View.VISIBLE);
+        } else {
+            rv.setViewVisibility(R.id.notif_ribbon, View.GONE);
+        }
+
+        float titleSp = expanded ? 14.5f : 13.5f;
+        float bodySp = expanded ? 13.0f : 12.0f;
+        if ("compact".equals(size)) {
+            titleSp -= 1.5f;
+            bodySp -= 1.5f;
+        } else if ("large".equals(size)) {
+            titleSp += 2.0f;
+            bodySp += 1.5f;
+        }
+        rv.setTextViewTextSize(R.id.notif_title, TypedValue.COMPLEX_UNIT_SP, titleSp);
+        rv.setTextViewTextSize(R.id.notif_body, TypedValue.COMPLEX_UNIT_SP, bodySp);
+    }
+
+    public static void applyStyledNotification(
+        @NonNull Context context,
+        @NonNull NotificationCompat.Builder builder,
+        @NonNull String title,
+        @NonNull String body,
+        boolean urgent
+    ) {
+        JSONObject style = loadStyleJson(context);
+        String theme = style.optString("theme", "emerald_royal");
+        boolean useCustomLayout = style.optBoolean("phoneCustomLayout", true);
+        boolean showTimestamp = style.optBoolean("showTimestamp", true);
+        boolean showLogo = style.optBoolean("phoneShowLogo", true);
+        String lockMode = style.optString("phoneLockScreenMode", "public");
+
+        int accentColor = urgent ? Color.parseColor("#DC2626") : getThemeAccentColor(theme);
+        builder.setColor(accentColor);
+        builder.setShowWhen(showTimestamp);
+        builder.setVisibility(
+            "private".equals(lockMode)
+                ? NotificationCompat.VISIBILITY_PRIVATE
+                : NotificationCompat.VISIBILITY_PUBLIC
+        );
+
+        // Pre-Android 8 sound & vibration fallback
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Uri soundUri = resolveSoundUri(context, style);
+            builder.setSound(soundUri);
+            long[] vib = resolveVibrationPattern(style);
+            if (vib != null) {
+                builder.setVibrate(vib);
+            }
+        }
+
+        if (useCustomLayout) {
+            try {
+                RemoteViews collapsed = new RemoteViews(context.getPackageName(), R.layout.giza_notif_collapsed);
+                RemoteViews expanded = new RemoteViews(context.getPackageName(), R.layout.giza_notif_expanded);
+                bindCustomRemoteViews(collapsed, style, title, body, urgent, false);
+                bindCustomRemoteViews(expanded, style, title, body, urgent, true);
+                builder.setCustomContentView(collapsed);
+                builder.setCustomBigContentView(expanded);
+                builder.setCustomHeadsUpContentView(collapsed);
+                return;
+            } catch (Exception e) {
+                Log.w(TAG, "Custom RemoteViews fallback to standard style: " + e.getMessage());
+            }
+        }
+
+        builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
+        if (showLogo) {
+            try {
+                Bitmap largeIcon = BitmapFactory.decodeResource(context.getResources(), R.mipmap.ic_launcher);
+                if (largeIcon != null) {
+                    builder.setLargeIcon(largeIcon);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+}
+`;
 
   // 1. GizaPushListenerService.java — Always-On Closed-App Listener (Survives Samsung "Close All" / Swipe Away!)
   const pushListenerServiceJava = `package ${PACKAGE_NAME};
@@ -424,10 +1269,15 @@ public class GizaPushListenerService extends Service {
                 pendingFlags
             );
 
+            String customServiceText = GizaNotificationStyleHelper.getServiceStatusText(this);
+            String themeId = GizaNotificationStyleHelper.loadStyleJson(this).optString("theme", "emerald_royal");
+            int accentColor = GizaNotificationStyleHelper.getThemeAccentColor(themeId);
+
             Notification notification = new NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setColor(accentColor)
                 .setContentTitle("${APP_DISPLAY_NAME}")
-                .setContentText("استقبال الإشعارات الفورية مفعّل")
+                .setContentText(customServiceText)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -1119,6 +1969,7 @@ public class UpdateCheckWorker extends Worker {
         }
 
         ensureNotificationChannel(context);
+        String activeChannelId = GizaNotificationStyleHelper.resolveChannelIdForCurrentPrefs(context);
 
         Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
         downloadIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1134,19 +1985,17 @@ public class UpdateCheckWorker extends Worker {
             pendingFlags
         );
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, activeChannelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(downloadPendingIntent)
             .addAction(0, "تحميل التحديث الآن", downloadPendingIntent);
 
+        GizaNotificationStyleHelper.applyStyledNotification(context, builder, title, body, false);
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build());
     }
 
@@ -1165,6 +2014,7 @@ public class UpdateCheckWorker extends Worker {
         }
 
         ensureNotificationChannel(context);
+        String activeChannelId = GizaNotificationStyleHelper.resolveChannelIdForCurrentPrefs(context);
 
         Intent openAppIntent = new Intent(context, MainActivity.class);
         openAppIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -1183,18 +2033,16 @@ public class UpdateCheckWorker extends Worker {
 
         String displayTitle = urgent ? ("تنبيه عاجل: " + title) : title;
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, activeChannelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(displayTitle)
             .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(urgent ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_MESSAGE)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent);
 
+        GizaNotificationStyleHelper.applyStyledNotification(context, builder, displayTitle, body, urgent);
         NotificationManagerCompat.from(context).notify(notifId, builder.build());
     }
 }
@@ -1391,12 +2239,15 @@ public class BootUpdateReceiver extends BroadcastReceiver {
   const mainActivityJava = `package ${PACKAGE_NAME};
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.AlarmManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -1439,6 +2290,7 @@ import java.util.Locale;
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "GizaMainActivity";
     private static final int REQ_POST_NOTIFICATIONS = 4012;
+    private static final int REQ_PICK_RINGTONE = 4025;
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
     private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
     private volatile boolean fcmSubscribed = false;
@@ -1555,6 +2407,92 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
 
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(intent);
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void syncNotificationStyle(String prefsJson) {
+            if (prefsJson == null || prefsJson.trim().isEmpty()) return;
+            GizaNotificationStyleHelper.saveStyleJson(MainActivity.this, prefsJson);
+            // Refresh persistent foreground service notification immediately so custom status/color reflects right away
+            GizaPushListenerService.startSafely(MainActivity.this, true);
+        }
+
+        @JavascriptInterface
+        public void sendTestNativeNotification(String title, String body, boolean urgent) {
+            final String safeTitle = (title != null && !title.trim().isEmpty())
+                ? title.trim()
+                : "تجربة إشعار وحدة ضمان الجودة";
+            final String safeBody = (body != null && !body.trim().isEmpty())
+                ? body.trim()
+                : "هكذا ستظهر إشعارات التطبيق على شريط الهاتف وشاشة القفل بالتصميم والنغمة المختارة.";
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                        MainActivity.this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQ_POST_NOTIFICATIONS
+                    );
+                    return;
+                }
+                UpdateCheckWorker.postAdminBroadcastNotification(
+                    MainActivity.this,
+                    "test_" + System.currentTimeMillis(),
+                    safeTitle,
+                    safeBody,
+                    urgent
+                );
+            });
+        }
+
+        @JavascriptInterface
+        public void openNativeRingtonePicker() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+                    intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION);
+                    intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "اختر نغمة إشعارات وحدة الجودة");
+                    intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true);
+                    intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+                    String currentUri = GizaNotificationStyleHelper.loadStyleJson(MainActivity.this)
+                        .optString("nativeRingtoneUri", "");
+                    if (!currentUri.isEmpty()) {
+                        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(currentUri));
+                    } else {
+                        intent.putExtra(
+                            RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                            Settings.System.DEFAULT_NOTIFICATION_URI
+                        );
+                    }
+                    startActivityForResult(intent, REQ_PICK_RINGTONE);
+                } catch (Exception e) {
+                    Log.w(TAG, "Ringtone picker unavailable: " + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNativeNotificationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        String channelId = GizaNotificationStyleHelper.resolveChannelIdForCurrentPrefs(MainActivity.this);
+                        Intent intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+                        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                        intent.putExtra(Settings.EXTRA_CHANNEL_ID, channelId);
+                        startActivity(intent);
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
                 try {
                     Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                     intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
@@ -1892,6 +2830,48 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_RINGTONE && resultCode == Activity.RESULT_OK && data != null) {
+            try {
+                Uri pickedUri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                JSONObject detail = new JSONObject();
+                if (pickedUri == null) {
+                    detail.put("silent", true);
+                    detail.put("uri", "");
+                    detail.put("title", "صامت");
+                } else {
+                    String uriStr = pickedUri.toString();
+                    String title = "نغمة من الهاتف";
+                    try {
+                        Ringtone ringtone = RingtoneManager.getRingtone(this, pickedUri);
+                        if (ringtone != null) {
+                            String rtTitle = ringtone.getTitle(this);
+                            if (rtTitle != null && !rtTitle.trim().isEmpty()) {
+                                title = rtTitle.trim();
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    GizaNotificationStyleHelper.saveNativeRingtone(this, uriStr, title);
+                    detail.put("silent", false);
+                    detail.put("uri", uriStr);
+                    detail.put("title", title);
+                }
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    final String js = "window.dispatchEvent(new CustomEvent('giza-native-ringtone-picked', { detail: "
+                        + detail.toString() + " }));";
+                    this.bridge.getWebView().post(() ->
+                        this.bridge.getWebView().evaluateJavascript(js, null)
+                    );
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed handling picked ringtone: " + e.getMessage());
+            }
+        }
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_POST_NOTIFICATIONS) {
@@ -1923,17 +2903,20 @@ public class MainActivity extends BridgeActivity {
 }
 `;
 
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaNotificationStyleHelper.java'), styleHelperJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaPushListenerService.java'), pushListenerServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaFirebaseMessagingService.java'), fcmServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateCheckWorker.java'), workerJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated GizaPushListenerService (survives Close All) + FCM + Firestore closed-app notification classes.');
+  console.log('Generated GizaNotificationStyleHelper + GizaPushListenerService + FCM + Firestore closed-app notification classes.');
 }
 
 updateAndroidManifest();
 updateGradleFiles();
 updateStringsAndColorsXml();
 updateStylesXml();
+writeNativeWavRingtones();
+writeNativeNotificationLayoutsAndDrawables();
 writeNativeNotificationClasses();

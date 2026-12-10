@@ -116,6 +116,7 @@ import {
   loadNotificationPreferences,
   playNotificationRingtone,
   saveNotificationPreferences,
+  syncNotificationPrefsToNative,
   triggerNotificationVibration,
   type NotificationPreferences,
 } from './lib/notificationPreferences';
@@ -273,7 +274,45 @@ function QualityPortalApp() {
     const saved = saveNotificationPreferences(next);
     notificationPrefsRef.current = saved;
     setNotificationPrefs(saved);
+    syncNotificationPrefsToNative(saved);
   };
+
+  useEffect(() => {
+    // Sync user's customized phone notification style & ringtone to Android native bridge on launch
+    syncNotificationPrefsToNative(notificationPrefsRef.current);
+
+    const onNativeRingtonePicked = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ silent?: boolean; uri?: string; title?: string }>
+      ).detail;
+      if (!detail) return;
+      const current = notificationPrefsRef.current;
+      const next: NotificationPreferences = detail.silent
+        ? { ...current, ringtone: 'silent' }
+        : {
+            ...current,
+            ringtone: 'native_phone_ringtone',
+            nativeRingtoneUri: typeof detail.uri === 'string' ? detail.uri : '',
+            nativeRingtoneName:
+              typeof detail.title === 'string' && detail.title.trim()
+                ? detail.title.trim()
+                : 'نغمة من الهاتف',
+          };
+      handleUpdateNotificationPrefs(next);
+      triggerLiveNotification({
+        title: 'تم تحديث نغمة إشعارات الهاتف',
+        message: detail.silent
+          ? 'تم ضبط إشعارات الهاتف على الوضع الصامت.'
+          : `النغمة المختارة الآن: ${next.nativeRingtoneName}`,
+        kind: 'toast',
+      });
+    };
+
+    window.addEventListener('giza-native-ringtone-picked', onNativeRingtonePicked);
+    return () => {
+      window.removeEventListener('giza-native-ringtone-picked', onNativeRingtonePicked);
+    };
+  }, []);
 
   const handleTriggerTestNotification = (kind: 'toast' | 'urgent') => {
     if (kind === 'urgent') {
