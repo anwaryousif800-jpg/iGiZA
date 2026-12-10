@@ -20,7 +20,11 @@ import {
   type AdminAnnouncement,
 } from '../lib/firebase';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
-import type { NotificationPreferences, NotificationThemeId } from '../lib/notificationPreferences';
+import {
+  resolveEffectiveNotificationColors,
+  type NotificationPreferences,
+  type NotificationThemeId,
+} from '../lib/notificationPreferences';
 import { GlassIcon } from './GlassIcon';
 
 const BANNER_THEME_STYLE: Record<
@@ -63,6 +67,12 @@ const BANNER_THEME_STYLE: Record<
     badge: 'bg-[#991B1B] text-[#FEF3C7]',
     close: 'text-[#991B1B] hover:bg-[#FEE2E2]',
   },
+  custom_color: {
+    wrap: 'border',
+    icon: 'border',
+    badge: '',
+    close: 'opacity-80 hover:opacity-100',
+  },
 };
 
 function formatAnnouncementTime(createdAt: unknown): string {
@@ -104,14 +114,31 @@ export function AnnouncementsBanner({
 
   const latest = visible[0];
   const isUrgent = latest.priority === 'urgent';
+  const isCustomColor = !isUrgent && notificationPrefs?.theme === 'custom_color';
+  const customPalette =
+    isCustomColor && notificationPrefs
+      ? resolveEffectiveNotificationColors(notificationPrefs)
+      : null;
   const themeStyle =
     BANNER_THEME_STYLE[notificationPrefs?.theme ?? 'emerald_royal'] ??
     BANNER_THEME_STYLE.emerald_royal;
+
+  const customWrapStyle = customPalette
+    ? {
+        background:
+          customPalette.useGradient && customPalette.bgColor !== customPalette.bgEndColor
+            ? `linear-gradient(270deg, ${customPalette.bgColor}, ${customPalette.bgEndColor})`
+            : customPalette.bgColor,
+        borderColor: customPalette.accentColor,
+        color: customPalette.textColor,
+      }
+    : undefined;
 
   return (
     <section
       role="status"
       aria-label="إشعار رسمي من إدارة التطبيق"
+      style={customWrapStyle}
       className={`rounded-[22px] p-4 sm:p-5 border shadow-[0_14px_30px_-14px_rgba(4,47,36,0.22)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
         isUrgent
           ? 'bg-[#FEF2F2] border-[#DC2626]/35 text-[#7F1D1D]'
@@ -120,6 +147,17 @@ export function AnnouncementsBanner({
     >
       <div className="flex items-start gap-3.5 min-w-0">
         <div
+          style={
+            customPalette
+              ? {
+                  backgroundColor: customPalette.isLightBg
+                    ? 'rgba(6, 78, 59, 0.1)'
+                    : 'rgba(255, 255, 255, 0.14)',
+                  borderColor: customPalette.accentColor,
+                  color: customPalette.accentColor,
+                }
+              : undefined
+          }
           className={`w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center border ${
             isUrgent
               ? 'bg-[#FEE2E2] border-[#DC2626]/30 text-[#B91C1C]'
@@ -131,20 +169,33 @@ export function AnnouncementsBanner({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${
+              style={
+                customPalette
+                  ? {
+                      backgroundColor: customPalette.isLightBg
+                        ? 'rgba(6, 78, 59, 0.12)'
+                        : 'rgba(255, 255, 255, 0.16)',
+                      color: customPalette.accentColor,
+                    }
+                  : undefined
+              }
+              className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-md ${
                 isUrgent ? 'bg-[#DC2626] text-white' : themeStyle.badge
               }`}
             >
               {isUrgent ? 'إشعار عاجل من الإدارة' : 'رسالة من إدارة وحدة الجودة'}
             </span>
             {(notificationPrefs?.showTimestamp ?? true) && (
-              <span className="text-[11px] font-semibold opacity-75 inline-flex items-center gap-1">
+              <span className="text-[11px] font-semibold opacity-80 inline-flex items-center gap-1">
                 <Clock className="w-3 h-3" />
                 {formatAnnouncementTime(latest.createdAt)}
               </span>
             )}
           </div>
-          <h3 className="text-sm sm:text-base font-extrabold mt-1.5 leading-snug">
+          <h3
+            style={customPalette ? { color: customPalette.titleColor } : undefined}
+            className="text-sm sm:text-base font-extrabold mt-1.5 leading-snug"
+          >
             {latest.title}
           </h3>
           <p className="text-xs sm:text-[13px] leading-relaxed mt-1 opacity-90 whitespace-pre-line">
@@ -167,6 +218,7 @@ export function AnnouncementsBanner({
           type="button"
           onClick={() => onDismiss(latest.id)}
           aria-label="إخفاء الإشعار"
+          style={customPalette ? { color: customPalette.textColor } : undefined}
           className={`p-2 rounded-xl transition-colors cursor-pointer ${
             isUrgent ? 'text-[#991B1B] hover:bg-[#FEE2E2]' : themeStyle.close
           }`}

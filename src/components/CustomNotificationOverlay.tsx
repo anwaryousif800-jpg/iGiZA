@@ -8,13 +8,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  resolveEffectiveNotificationColors,
   type NotificationAnimation,
   type NotificationCardStyle,
   type NotificationIconStyle,
   type NotificationPosition,
   type NotificationPreferences,
   type NotificationSize,
-  type NotificationThemeId,
 } from '../lib/notificationPreferences';
 import { InstituteCrest } from './GlassIcon';
 
@@ -25,100 +25,6 @@ export interface LiveNotificationPayload {
   kind: 'toast' | 'admin' | 'urgent';
   timestamp?: string;
 }
-
-interface ThemeVisualStyle {
-  container: string;
-  ribbonBorder: string;
-  iconBox: string;
-  titleColor: string;
-  bodyColor: string;
-  metaColor: string;
-  closeBtn: string;
-  progressTrack: string;
-  progressFill: string;
-  badgeNormal: string;
-}
-
-const THEME_STYLES: Record<NotificationThemeId, ThemeVisualStyle> = {
-  emerald_royal: {
-    container:
-      'bg-[#064E3B] text-white border-[#F1D78C]/55 shadow-[0_18px_38px_-14px_rgba(4,47,36,0.55)]',
-    ribbonBorder: 'border-r-[#F3DC9B]',
-    iconBox: 'bg-white/14 border-white/25 text-[#F3DC9B]',
-    titleColor: 'text-[#F8E7B1]',
-    bodyColor: 'text-white/95',
-    metaColor: 'text-[#F3DC9B]/80',
-    closeBtn: 'text-white/75 hover:bg-white/14 hover:text-white',
-    progressTrack: 'bg-white/15',
-    progressFill: 'bg-[#F3DC9B]',
-    badgeNormal: 'bg-white/16 text-[#F3DC9B]',
-  },
-  gold_luxury: {
-    container:
-      'bg-gradient-to-l from-[#F7E5AE] via-[#E8C86A] to-[#D4AF4A] text-[#042F24] border-[#856114]/35 shadow-[0_18px_38px_-14px_rgba(168,127,36,0.52)]',
-    ribbonBorder: 'border-r-[#064E3B]',
-    iconBox: 'bg-[#064E3B] border-[#042F24]/25 text-[#F3DC9B]',
-    titleColor: 'text-[#042F24]',
-    bodyColor: 'text-[#06281F]',
-    metaColor: 'text-[#064E3B]/80',
-    closeBtn: 'text-[#042F24]/70 hover:bg-[#042F24]/12 hover:text-[#042F24]',
-    progressTrack: 'bg-[#042F24]/15',
-    progressFill: 'bg-[#064E3B]',
-    badgeNormal: 'bg-[#064E3B] text-[#F3DC9B]',
-  },
-  frosted_light: {
-    container:
-      'bg-white/97 text-[#06281F] border-[#065F46]/22 shadow-[0_18px_38px_-14px_rgba(6,78,59,0.28)]',
-    ribbonBorder: 'border-r-[#065F46]',
-    iconBox: 'bg-[#ECFDF5] border-[#065F46]/20 text-[#065F46]',
-    titleColor: 'text-[#064E3B]',
-    bodyColor: 'text-[#2B4A3F]',
-    metaColor: 'text-[#547166]',
-    closeBtn: 'text-[#547166] hover:bg-[#065F46]/10 hover:text-[#064E3B]',
-    progressTrack: 'bg-[#065F46]/12',
-    progressFill: 'bg-[#065F46]',
-    badgeNormal: 'bg-[#ECFDF5] text-[#065F46]',
-  },
-  midnight_dark: {
-    container:
-      'bg-[#0F172A] text-white border-[#34D399]/45 shadow-[0_20px_42px_-14px_rgba(15,23,42,0.72)]',
-    ribbonBorder: 'border-r-[#34D399]',
-    iconBox: 'bg-[#34D399]/16 border-[#34D399]/35 text-[#6EE7B7]',
-    titleColor: 'text-[#6EE7B7]',
-    bodyColor: 'text-slate-100',
-    metaColor: 'text-slate-400',
-    closeBtn: 'text-slate-400 hover:bg-white/10 hover:text-white',
-    progressTrack: 'bg-white/12',
-    progressFill: 'bg-[#34D399]',
-    badgeNormal: 'bg-[#34D399]/18 text-[#6EE7B7]',
-  },
-  ocean_sapphire: {
-    container:
-      'bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] text-white border-[#93C5FD]/45 shadow-[0_18px_38px_-14px_rgba(30,58,138,0.58)]',
-    ribbonBorder: 'border-r-[#93C5FD]',
-    iconBox: 'bg-white/15 border-white/25 text-[#DBEAFE]',
-    titleColor: 'text-[#DBEAFE]',
-    bodyColor: 'text-white/95',
-    metaColor: 'text-[#BFDBFE]/85',
-    closeBtn: 'text-white/75 hover:bg-white/15 hover:text-white',
-    progressTrack: 'bg-white/15',
-    progressFill: 'bg-[#93C5FD]',
-    badgeNormal: 'bg-white/16 text-[#DBEAFE]',
-  },
-  crimson_alert: {
-    container:
-      'bg-[#991B1B] text-white border-[#FECACA]/45 shadow-[0_18px_38px_-14px_rgba(153,27,27,0.58)]',
-    ribbonBorder: 'border-r-[#FDE68A]',
-    iconBox: 'bg-white/15 border-white/25 text-[#FDE68A]',
-    titleColor: 'text-[#FEF3C7]',
-    bodyColor: 'text-white/95',
-    metaColor: 'text-[#FECACA]/85',
-    closeBtn: 'text-white/75 hover:bg-white/15 hover:text-white',
-    progressTrack: 'bg-white/15',
-    progressFill: 'bg-[#FDE68A]',
-    badgeNormal: 'bg-white/18 text-[#FEF3C7]',
-  },
-};
 
 const CARD_STYLE_CLASSES: Record<NotificationCardStyle, string> = {
   modern_card: 'rounded-2xl border',
@@ -236,7 +142,7 @@ export function NotificationCardPreview({
   onDismiss,
   isPreview = false,
 }: NotificationCardPreviewProps) {
-  const theme = THEME_STYLES[prefs.theme] ?? THEME_STYLES.emerald_royal;
+  const palette = resolveEffectiveNotificationColors(prefs);
   const size = SIZE_CLASSES[prefs.size] ?? SIZE_CLASSES.normal;
   const cardStyleClass = CARD_STYLE_CLASSES[prefs.cardStyle] ?? CARD_STYLE_CLASSES.modern_card;
   const animClass = ANIMATION_CLASSES[prefs.animation] ?? ANIMATION_CLASSES.slide;
@@ -244,14 +150,25 @@ export function NotificationCardPreview({
   const isAdmin = notification.kind === 'admin';
   const clampedDuration = Math.max(2, Math.min(12, Math.round(prefs.durationSec)));
   const durationClass = PROGRESS_DURATION_CLASS[clampedDuration] ?? '[animation-duration:5s]';
-  const ribbonExtra = prefs.cardStyle === 'bordered_ribbon' ? theme.ribbonBorder : '';
+
+  const cardBg =
+    palette.useGradient && palette.bgColor !== palette.bgEndColor
+      ? `linear-gradient(270deg, ${palette.bgColor}, ${palette.bgEndColor})`
+      : palette.bgColor;
 
   return (
     <div
       key={notification.id}
       role="status"
       aria-live={isUrgent ? 'assertive' : 'polite'}
-      className={`relative overflow-hidden w-full ${size.wrapperWidth} ${theme.container} ${cardStyleClass} ${ribbonExtra} ${animClass}`}
+      style={{
+        background: cardBg,
+        color: palette.textColor,
+        borderColor: palette.accentColor,
+        borderRightColor:
+          prefs.cardStyle === 'bordered_ribbon' ? palette.accentColor : palette.accentColor,
+      }}
+      className={`relative overflow-hidden w-full shadow-[0_18px_38px_-14px_rgba(15,23,42,0.45)] ${size.wrapperWidth} ${cardStyleClass} ${animClass}`}
     >
       <div className={`${size.padding} flex items-start gap-3`}>
         {prefs.iconStyle === 'crest' ? (
@@ -260,11 +177,18 @@ export function NotificationCardPreview({
           </div>
         ) : (
           <div
-            className={`${size.iconBox} shrink-0 border flex items-center justify-center mt-0.5 ${
-              isUrgent && prefs.theme !== 'crimson_alert'
-                ? 'bg-[#DC2626] border-[#FCA5A5]/60 text-white'
-                : theme.iconBox
-            }`}
+            style={
+              isUrgent
+                ? { backgroundColor: '#DC2626', borderColor: '#FCA5A5', color: '#FFFFFF' }
+                : {
+                    backgroundColor: palette.isLightBg
+                      ? 'rgba(6, 78, 59, 0.1)'
+                      : 'rgba(255, 255, 255, 0.14)',
+                    borderColor: palette.accentColor,
+                    color: palette.accentColor,
+                  }
+            }
+            className={`${size.iconBox} shrink-0 border flex items-center justify-center mt-0.5`}
           >
             {renderNotificationIcon(prefs.iconStyle, isUrgent, size.iconSize, size.crestSize)}
           </div>
@@ -274,22 +198,33 @@ export function NotificationCardPreview({
           {(notification.title || isUrgent || isAdmin || prefs.showTimestamp) && (
             <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
               {isUrgent && (
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#DC2626] text-white">
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-[#DC2626] text-white">
                   تنبيه عاجل
                 </span>
               )}
               {isAdmin && (
-                <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${theme.badgeNormal}`}>
-                  رسالة الإدارة
+                <span
+                  style={{
+                    color: palette.accentColor,
+                  }}
+                  className="text-[10px] font-extrabold"
+                >
+                  رسالة الإدارة ·
                 </span>
               )}
               {notification.title && (
-                <span className={`${size.titleText} font-extrabold leading-snug ${theme.titleColor}`}>
+                <span
+                  style={{ color: palette.titleColor }}
+                  className={`${size.titleText} font-extrabold leading-snug`}
+                >
                   {notification.title}
                 </span>
               )}
               {prefs.showTimestamp && (
-                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold mr-auto ${theme.metaColor}`}>
+                <span
+                  style={{ color: palette.accentColor }}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold mr-auto opacity-90"
+                >
                   <Clock className="w-3 h-3" />
                   <span>{notification.timestamp || 'الآن'}</span>
                 </span>
@@ -297,7 +232,10 @@ export function NotificationCardPreview({
             </div>
           )}
 
-          <p className={`${size.bodyText} font-semibold leading-relaxed ${theme.bodyColor}`}>
+          <p
+            style={{ color: palette.textColor }}
+            className={`${size.bodyText} font-semibold leading-relaxed`}
+          >
             {notification.message}
           </p>
         </div>
@@ -307,7 +245,8 @@ export function NotificationCardPreview({
             type="button"
             onClick={onDismiss}
             aria-label="إغلاق الإشعار"
-            className={`p-1.5 rounded-xl shrink-0 transition-colors cursor-pointer ${theme.closeBtn}`}
+            style={{ color: palette.textColor }}
+            className="p-1.5 rounded-xl shrink-0 opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -315,10 +254,13 @@ export function NotificationCardPreview({
       </div>
 
       {prefs.showProgressBar && (
-        <div className={`h-1 w-full ${theme.progressTrack}`}>
+        <div
+          className={`h-1 w-full ${palette.isLightBg ? 'bg-black/10' : 'bg-white/15'}`}
+        >
           <div
             key={`${notification.id}-bar-${clampedDuration}`}
-            className={`h-full w-full ${theme.progressFill} ${
+            style={{ backgroundColor: palette.accentColor }}
+            className={`h-full w-full ${
               isPreview ? 'w-3/4 opacity-90' : `notif-progress-bar ${durationClass}`
             }`}
           />

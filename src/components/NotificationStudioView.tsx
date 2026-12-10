@@ -3,6 +3,7 @@ import {
   BellRing,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Eye,
   EyeOff,
@@ -10,6 +11,7 @@ import {
   Lock,
   Megaphone,
   Music,
+  Paintbrush,
   Palette,
   Play,
   RotateCcw,
@@ -31,11 +33,16 @@ import {
   MAX_CUSTOM_AUDIO_BYTES,
   NOTIFICATION_STYLE_PRESETS,
   NOTIFICATION_THEMES,
+  QUICK_FULL_COLOR_SWATCHES,
+  THEME_COLOR_PALETTES,
+  deriveAutoContrastColors,
   getRingtoneLabel,
   hasNativePhoneNotificationCustomizer,
+  importCustomAudioToNativePhone,
   openNativePhoneNotificationSettings,
   openNativePhoneRingtonePicker,
   playNotificationRingtone,
+  resolveEffectiveNotificationColors,
   sendNativePhoneTestNotification,
   triggerNotificationVibration,
   type NotificationAnimation,
@@ -44,7 +51,7 @@ import {
   type NotificationPosition,
   type NotificationPreferences,
   type NotificationSize,
-  type NotificationThemeId,
+  type PhoneColorFillMode,
   type PhoneVibrationPattern,
 } from '../lib/notificationPreferences';
 import { GlassIcon, InstituteCrest } from './GlassIcon';
@@ -59,6 +66,28 @@ interface NotificationStudioViewProps {
   onTriggerTestNotification: (kind: 'toast' | 'urgent') => void;
 }
 
+const PHONE_FILL_MODE_OPTIONS: Array<{
+  id: PhoneColorFillMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: 'full_card',
+    label: 'تلوين الإشعار بالكامل (من الحافة للحافة)',
+    hint: 'يلوّن خلفية الإشعار كله بلونك المختار بدون أي إطار أبيض أو رمادي حوله',
+  },
+  {
+    id: 'inner_card',
+    label: 'بطاقة ملوّنة قابلة للسحب',
+    hint: 'بطاقة بتدرج لوني مخصص مع إمكانية سحب الإشعار يميناً أو يساراً لإخفائه',
+  },
+  {
+    id: 'system_stock',
+    label: 'النمط القياسي للهاتف',
+    hint: 'يبقي الشكل الأبيض الافتراضي للنظام مع تغيير النغمة والاهتزاز فقط',
+  },
+];
+
 const CARD_STYLE_OPTIONS: Array<{
   id: NotificationCardStyle;
   label: string;
@@ -67,7 +96,7 @@ const CARD_STYLE_OPTIONS: Array<{
   { id: 'modern_card', label: 'بطاقة عصرية', hint: 'حواف ناعمة وأنيقة' },
   { id: 'floating_pill', label: 'شريط انسيابي', hint: 'دائري ناعم وعصري' },
   { id: 'bordered_ribbon', label: 'شريط جانبي رسمي', hint: 'خط ملون بارز على اليمين' },
-  { id: 'glass_spotlight', label: 'إطار مضيء بارز', hint: 'إطار ذهبي ملفت للعين' },
+  { id: 'glass_spotlight', label: 'إطار مضيء بارز', hint: 'إطار ملون ملفت للعين' },
 ];
 
 const ICON_OPTIONS: Array<{
@@ -126,67 +155,6 @@ const VIBRATION_PATTERNS: Array<{
   { id: 'off', label: 'بدون اهتزاز', hint: 'إيقاف الاهتزاز' },
 ];
 
-const PHONE_SHADE_THEME_STYLES: Record<
-  NotificationThemeId,
-  {
-    card: string;
-    ribbon: string;
-    badge: string;
-    title: string;
-    body: string;
-    time: string;
-  }
-> = {
-  emerald_royal: {
-    card: 'bg-gradient-to-l from-[#064E3B] to-[#04664A] border-[#F1D78C]/70 text-white',
-    ribbon: 'bg-[#F3DC9B]',
-    badge: 'bg-white/15 text-[#F3DC9B]',
-    title: 'text-[#F8E7B1]',
-    body: 'text-white/95',
-    time: 'text-[#F3DC9B]/85',
-  },
-  gold_luxury: {
-    card: 'bg-gradient-to-l from-[#F7E5AE] to-[#D4AF4A] border-[#064E3B]/60 text-[#042F24]',
-    ribbon: 'bg-[#064E3B]',
-    badge: 'bg-[#064E3B] text-[#F3DC9B]',
-    title: 'text-[#042F24]',
-    body: 'text-[#06281F]',
-    time: 'text-[#064E3B]/80',
-  },
-  frosted_light: {
-    card: 'bg-gradient-to-l from-white to-[#F3FAF6] border-[#065F46]/45 text-[#06281F]',
-    ribbon: 'bg-[#065F46]',
-    badge: 'bg-[#ECFDF5] text-[#065F46]',
-    title: 'text-[#064E3B]',
-    body: 'text-[#2B4A3F]',
-    time: 'text-[#547166]',
-  },
-  midnight_dark: {
-    card: 'bg-gradient-to-l from-[#0F172A] to-[#1E293B] border-[#34D399]/65 text-white',
-    ribbon: 'bg-[#34D399]',
-    badge: 'bg-white/15 text-[#6EE7B7]',
-    title: 'text-[#6EE7B7]',
-    body: 'text-slate-100',
-    time: 'text-slate-400',
-  },
-  ocean_sapphire: {
-    card: 'bg-gradient-to-l from-[#1E3A8A] to-[#1D4ED8] border-[#93C5FD]/65 text-white',
-    ribbon: 'bg-[#93C5FD]',
-    badge: 'bg-white/15 text-[#DBEAFE]',
-    title: 'text-[#DBEAFE]',
-    body: 'text-white/95',
-    time: 'text-[#BFDBFE]',
-  },
-  crimson_alert: {
-    card: 'bg-gradient-to-l from-[#991B1B] to-[#B91C1C] border-[#FDE68A]/70 text-white',
-    ribbon: 'bg-[#FDE68A]',
-    badge: 'bg-white/18 text-[#FEF3C7]',
-    title: 'text-[#FEF3C7]',
-    body: 'text-white/95',
-    time: 'text-[#FECACA]',
-  },
-};
-
 export function NotificationStudioView({
   prefs,
   onUpdatePrefs,
@@ -200,6 +168,8 @@ export function NotificationStudioView({
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const isAndroidNative = hasNativePhoneNotificationCustomizer();
 
+  const activePalette = resolveEffectiveNotificationColors(prefs);
+
   const patchPrefs = (patch: Partial<NotificationPreferences>, replayAnim = false) => {
     const next = { ...prefs, ...patch };
     onUpdatePrefs(next);
@@ -208,10 +178,44 @@ export function NotificationStudioView({
     }
   };
 
+  const handleSelectCustomBg = (hexColor: string) => {
+    const auto = deriveAutoContrastColors(hexColor);
+    patchPrefs(
+      {
+        theme: 'custom_color',
+        customBgColor: hexColor,
+        customBgEndColor: hexColor,
+        customTitleColor: auto.titleColor,
+        customTextColor: auto.textColor,
+        customAccentColor: auto.accentColor,
+      },
+      true
+    );
+  };
+
+  const handleSelectQuickSwatch = (swatch: (typeof QUICK_FULL_COLOR_SWATCHES)[number]) => {
+    patchPrefs(
+      {
+        theme: 'custom_color',
+        customBgColor: swatch.bgColor,
+        customBgEndColor: swatch.bgEndColor,
+        customTitleColor: swatch.titleColor,
+        customTextColor: swatch.textColor,
+        customAccentColor: swatch.accentColor,
+      },
+      true
+    );
+  };
+
   const handleSelectRingtone = (ringtoneId: NotificationPreferences['ringtone']) => {
     const next = { ...prefs, ringtone: ringtoneId };
     onUpdatePrefs(next);
-    playNotificationRingtone(ringtoneId, next.volume, next.customAudioDataUrl);
+    playNotificationRingtone(
+      ringtoneId,
+      next.volume,
+      next.customAudioDataUrl,
+      next.nativeRingtoneUri
+    );
   };
 
   const handleSendRealPhoneNotification = (urgent: boolean) => {
@@ -220,18 +224,17 @@ export function NotificationStudioView({
       ? 'تنبيه عاجل من إدارة وحدة ضمان الجودة'
       : 'تعليمات هامة من إدارة وحدة ضمان الجودة';
     const body = urgent
-      ? 'هكذا يظهر ويرن الإشعار العاجل على شريط الهاتف وشاشة القفل بالتصميم والنغمة المختارة.'
+      ? 'هكذا يظهر ويرن الإشعار العاجل على شريط الهاتف وشاشة القفل باللون الكامل والنغمة المختارة.'
       : 'يُرجى التأكد من تقييم الأداء التدريسي ورضا الطلاب بدقة لكل محاضرة مع توثيق الملاحظات التفصيلية.';
 
     const sentNative = sendNativePhoneTestNotification(prefs, { title, body, urgent });
     if (sentNative) {
       setNativeFeedback(
-        'تم إرسال إشعار حقيقي إلى شريط إشعارات الهاتف الآن — اسحب الشريط العلوي للهاتف لمشاهدته وسماع النغمة.'
+        'تم إرسال إشعار حقيقي إلى شريط إشعارات الهاتف الآن — اسحب الشريط العلوي للهاتف لمشاهدة اللون الكامل وسماع النغمة.'
       );
       return;
     }
 
-    // Fallback when opened on desktop/browser: also trigger Browser OS Notification if permitted + in-app preview
     if (typeof window !== 'undefined' && 'Notification' in window) {
       if (Notification.permission === 'granted') {
         try {
@@ -260,7 +263,7 @@ export function NotificationStudioView({
 
     onTriggerTestNotification(urgent ? 'urgent' : 'toast');
     setNativeFeedback(
-      'تمت التجربة هنا داخل المتصفح. عند تثبيت تحديث نسخة أندرويد (APK) سيعمل هذا الزر على إرسال إشعار ملوّن حقيقي لشريط الهاتف بنغمتك مباشرةً.'
+      'تمت التجربة هنا داخل المتصفح. عند تثبيت تحديث نسخة أندرويد (APK) سيلوّن الإشعار بالكامل على شريط الهاتف ويرن بنغمتك المختارة مباشرةً.'
     );
   };
 
@@ -284,6 +287,7 @@ export function NotificationStudioView({
 
   const handleUploadCustomAudio = (e: ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
+    setNativeFeedback(null);
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -295,7 +299,7 @@ export function NotificationStudioView({
 
     if (file.size > MAX_CUSTOM_AUDIO_BYTES) {
       setUploadError(
-        'حجم النغمة أكبر من 400 كيلوبايت. يُرجى اختيار نغمة إشعار قصيرة (ثانيتين إلى 6 ثوانٍ).'
+        'حجم النغمة أكبر من 500 كيلوبايت. يُرجى اختيار نغمة إشعار قصيرة (ثانيتين إلى 8 ثوانٍ).'
       );
       return;
     }
@@ -307,14 +311,25 @@ export function NotificationStudioView({
         setUploadError('تعذر قراءة الملف الصوتي. جرّب ملف MP3 أو WAV.');
         return;
       }
+      const cleanAudioName = file.name.replace(/\.[^.]+$/, '').slice(0, 60) || 'نغمتي المخصصة';
+      const nativeImport = importCustomAudioToNativePhone(dataUrl, cleanAudioName);
+
       const next: NotificationPreferences = {
         ...prefs,
-        ringtone: 'custom_audio',
+        ringtone: nativeImport.ok && nativeImport.uri ? 'custom_audio' : 'custom_audio',
         customAudioDataUrl: dataUrl,
-        customAudioName: file.name.replace(/\.[^.]+$/, '').slice(0, 60) || 'نغمتي المخصصة',
+        customAudioName: cleanAudioName,
+        nativeRingtoneUri: nativeImport.ok && nativeImport.uri ? nativeImport.uri : prefs.nativeRingtoneUri,
+        nativeRingtoneName: nativeImport.ok && nativeImport.uri ? cleanAudioName : prefs.nativeRingtoneName,
       };
       onUpdatePrefs(next);
-      playNotificationRingtone('custom_audio', next.volume, dataUrl);
+      playNotificationRingtone('custom_audio', next.volume, dataUrl, next.nativeRingtoneUri);
+
+      if (nativeImport.ok) {
+        setNativeFeedback(
+          `تم حفظ نغمتك "${cleanAudioName}" داخل نغمات إشعارات أندرويد وربطها بإشعارات الهاتف بنجاح!`
+        );
+      }
     };
     reader.onerror = () => {
       setUploadError('حدث خطأ أثناء تحميل الملف الصوتي.');
@@ -335,7 +350,12 @@ export function NotificationStudioView({
     const next: NotificationPreferences = { ...prefs, ...presetPatch };
     onUpdatePrefs(next);
     setReplayCounter((c) => c + 1);
-    playNotificationRingtone(next.ringtone, next.volume, next.customAudioDataUrl);
+    playNotificationRingtone(
+      next.ringtone,
+      next.volume,
+      next.customAudioDataUrl,
+      next.nativeRingtoneUri
+    );
   };
 
   const handleResetDefaults = () => {
@@ -352,15 +372,10 @@ export function NotificationStudioView({
   const currentStageAlign =
     POSITION_GRID.find((p) => p.id === prefs.position)?.stageAlign ?? 'items-end justify-end';
 
-  const phoneTheme =
-    PHONE_SHADE_THEME_STYLES[prefs.theme] ?? PHONE_SHADE_THEME_STYLES.emerald_royal;
-
-  const phoneRadiusClass =
-    prefs.cardStyle === 'floating_pill'
-      ? 'rounded-[28px]'
-      : prefs.cardStyle === 'glass_spotlight'
-        ? 'rounded-[20px] border-[3px]'
-        : 'rounded-[18px]';
+  const phoneCardBg =
+    activePalette.useGradient && activePalette.bgColor !== activePalette.bgEndColor
+      ? `linear-gradient(270deg, ${activePalette.bgColor}, ${activePalette.bgEndColor})`
+      : activePalette.bgColor;
 
   const phoneTitleSizeClass =
     prefs.size === 'compact'
@@ -389,7 +404,8 @@ export function NotificationStudioView({
         ? {
             id: `preview-admin-${replayCounter}`,
             title: 'تعليمات هامة من إدارة وحدة ضمان الجودة',
-            message: 'يُرجى التأكد من تقييم الأداء التدريسي ورضا الطلاب بدقة لكل محاضرة مع توثيق الملاحظات التفصيلية.',
+            message:
+              'يُرجى التأكد من تقييم الأداء التدريسي ورضا الطلاب بدقة لكل محاضرة مع توثيق الملاحظات التفصيلية.',
             kind: 'admin',
             timestamp: '٩:٠٤ ص',
           }
@@ -412,10 +428,10 @@ export function NotificationStudioView({
             </GlassIcon>
             <div>
               <h2 className="text-lg sm:text-xl font-extrabold text-[#064E3B]">
-                استوديو تخصيص إشعارات الهاتف والنغمات
+                استوديو التحكم الكامل في لون ونغمة إشعارات الهاتف
               </h2>
               <p className="text-xs sm:text-[13px] text-[#4C6A5F] mt-1">
-                غيّر شكل ولون وتصميم الإشعارات التي تظهر في شريط إشعارات الهاتف وشاشة القفل (حتى والتطبيق مغلق)، مع تغيير النغمة والاهتزاز وشعار المعهد ونص خدمة الإشعارات.
+                غيّر لون الإشعار بالكامل (من الحافة للحافة بدون خلفية بيضاء أو رمادية)، واختر أي لون يعجبك مع التحكم الكامل في نغمة الإشعار من الهاتف أو من ملفاتك الصوتية.
               </p>
             </div>
           </div>
@@ -423,7 +439,7 @@ export function NotificationStudioView({
           <button
             type="button"
             onClick={handleResetDefaults}
-            className="btn-frost-glass inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold self-start lg:self-center cursor-pointer"
+            className="btn-frost-glass inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold self-start lg:self-center cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#065F46]" />
             <span>استعادة الافتراضي</span>
@@ -434,7 +450,7 @@ export function NotificationStudioView({
         <div className="mt-4">
           <p className="text-xs font-extrabold text-[#064E3B] mb-2.5 flex items-center gap-1.5">
             <Wand2 className="w-3.5 h-3.5 text-[#9A7520]" />
-            <span>قوالب جاهزة بضغطة واحدة (تغيّر شكل إشعار الهاتف والنغمة معاً):</span>
+            <span>قوالب جاهزة بضغطة واحدة (تغيّر لون الإشعار بالكامل والنغمة معاً):</span>
           </p>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
             {NOTIFICATION_STYLE_PRESETS.map((preset) => (
@@ -463,7 +479,7 @@ export function NotificationStudioView({
             <button
               type="button"
               onClick={() => setPreviewSurface('phone')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 previewSurface === 'phone'
                   ? 'bg-[#064E3B] text-[#F3DC9B]'
                   : 'text-[#4C6A5F] hover:text-[#064E3B]'
@@ -475,7 +491,7 @@ export function NotificationStudioView({
             <button
               type="button"
               onClick={() => setPreviewSurface('in_app')}
-              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+              className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 previewSurface === 'in_app'
                   ? 'bg-[#064E3B] text-[#F3DC9B]'
                   : 'text-[#4C6A5F] hover:text-[#064E3B]'
@@ -486,18 +502,25 @@ export function NotificationStudioView({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] text-[#547166]">
-              النغمة المختارة:{' '}
-              <span className="font-extrabold text-[#065F46]">{getRingtoneLabel(prefs)}</span>
-            </p>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[#547166]">
+            <span className="truncate">
+              النغمة: <strong className="text-[#064E3B]">{getRingtoneLabel(prefs)}</strong> · اللون:{' '}
+              <strong className="font-mono text-[#064E3B]" dir="ltr">
+                {activePalette.bgColor}
+              </strong>
+            </span>
             <button
               type="button"
               onClick={() => {
                 setReplayCounter((c) => c + 1);
-                playNotificationRingtone(prefs.ringtone, prefs.volume, prefs.customAudioDataUrl);
+                playNotificationRingtone(
+                  prefs.ringtone,
+                  prefs.volume,
+                  prefs.customAudioDataUrl,
+                  prefs.nativeRingtoneUri
+                );
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#064E3B] text-[11px] font-extrabold border border-[#065F46]/15 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#064E3B] text-[11px] font-extrabold border border-[#065F46]/15 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Play className="w-3 h-3 fill-current" />
               <span>سماع النغمة</span>
@@ -506,82 +529,141 @@ export function NotificationStudioView({
 
           {previewSurface === 'phone' ? (
             /* Realistic Android / Samsung One UI Notification Shade Preview */
-            <div className="rounded-[26px] bg-gradient-to-b from-[#2B3036] via-[#3A3E43] to-[#23262A] p-4 text-white shadow-[0_20px_42px_-16px_rgba(15,23,42,0.72)] space-y-3 border border-white/10">
-              {/* Status Bar Mock */}
+            <div className="rounded-[26px] bg-gradient-to-b from-[#23272C] via-[#2F343A] to-[#1D2024] p-4 text-white shadow-[0_20px_42px_-16px_rgba(15,23,42,0.72)] space-y-3 border border-white/10">
               <div className="flex items-center justify-between text-[11px] text-white/85 px-1">
-                <span className="font-bold font-tabular">٩:٠٦</span>
-                <span className="text-[10px] text-white/65">شريط إشعارات أندرويد (معاينة مباشرة)</span>
+                <span className="font-bold font-tabular">٢:٢٦ م</span>
+                <span className="text-[10px] text-white/65">معاينة حية لشريط إشعارات أندرويد</span>
               </div>
 
-              {/* Persistent Foreground Service Notification Preview */}
-              <div className="rounded-[20px] bg-white/75 text-[#111827] px-3.5 py-2.5 flex items-center gap-3">
-                <InstituteCrest size={34} />
+              {/* 1. Persistent Foreground Service Notification Preview — 100% Edge-to-Edge Colorized! */}
+              <div
+                style={
+                  prefs.colorizeServiceBar
+                    ? {
+                        backgroundColor: activePalette.bgColor,
+                        color: activePalette.isLightBg ? '#0F172A' : '#FFFFFF',
+                      }
+                    : undefined
+                }
+                className={`rounded-[26px] px-4 py-3 flex items-center gap-3 transition-colors duration-200 shadow-md ${
+                  prefs.colorizeServiceBar ? '' : 'bg-[#D1D5DB] text-[#111827]'
+                }`}
+              >
+                <InstituteCrest size={36} />
                 <div className="min-w-0 flex-1 text-right">
-                  <div className="text-[11.5px] font-extrabold text-[#064E3B] truncate">
-                    وحدة ضمان الجودة
-                  </div>
-                  <div className="text-[10.5px] text-[#374151] truncate">
+                  <div className="text-[12px] font-extrabold truncate">وحدة ضمان الجودة</div>
+                  <div className="text-[11px] opacity-85 truncate">
                     {prefs.serviceStatusText || 'استقبال الإشعارات الفورية مفعّل'}
                   </div>
                 </div>
+                <ChevronDown className="w-4 h-4 opacity-60 shrink-0" />
               </div>
 
-              {/* Main Customized Incoming Phone Notification Preview */}
+              {/* 2. Incoming Alert Notification Preview */}
               <div key={`phone-card-${replayCounter}`} className="notif-anim-slide">
-                {prefs.phoneCustomLayout ? (
+                {prefs.phoneColorFillMode === 'full_card' ? (
+                  /* TRUE 100% Edge-to-Edge Full-Pill Colorized Android Notification (Zero White/Grey Shell!) */
                   <div
-                    className={`border ${phoneRadiusClass} ${phoneTheme.card} p-3 flex items-start gap-2.5 shadow-lg overflow-hidden`}
+                    style={{
+                      backgroundColor: activePalette.bgColor,
+                      color: activePalette.isLightBg ? '#0F172A' : '#FFFFFF',
+                    }}
+                    className="rounded-[26px] px-4 py-3.5 shadow-xl transition-colors duration-200 space-y-2"
                   >
-                    {prefs.cardStyle === 'bordered_ribbon' && (
-                      <span
-                        className={`w-1.5 self-stretch rounded-full shrink-0 ${phoneTheme.ribbon}`}
-                      />
-                    )}
+                    <div className="flex items-start gap-3">
+                      {prefs.phoneShowLogo && (
+                        <div className="shrink-0 mt-0.5">
+                          <InstituteCrest size={38} />
+                        </div>
+                      )}
 
-                    {prefs.phoneShowLogo && (
-                      <div className="shrink-0 mt-0.5">
-                        <InstituteCrest size={prefs.size === 'compact' ? 32 : 40} />
+                      <div className="min-w-0 flex-1 text-right">
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] opacity-85">
+                          <span className="font-bold truncate">
+                            {previewKind === 'urgent'
+                              ? `تنبيه عاجل · ${prefs.phoneBadgeText}`
+                              : prefs.phoneBadgeText}
+                          </span>
+                          {prefs.showTimestamp && (
+                            <span className="font-semibold font-tabular shrink-0">٩:٠٤ ص</span>
+                          )}
+                        </div>
+
+                        <div className={`font-extrabold mt-1 leading-snug ${phoneTitleSizeClass}`}>
+                          {previewNotification.title}
+                        </div>
+
+                        <p className={`mt-1 leading-relaxed opacity-92 ${phoneBodySizeClass}`}>
+                          {prefs.phoneLockScreenMode === 'private'
+                            ? 'محتوى الإشعار مخفي على شاشة القفل (يظهر بعد فتح قفل الهاتف).'
+                            : previewNotification.message}
+                        </p>
                       </div>
-                    )}
+                      <ChevronDown className="w-4 h-4 opacity-65 shrink-0 mt-1" />
+                    </div>
 
-                    <div className="min-w-0 flex-1 text-right">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-end pt-1 border-t border-current/15">
+                      <span className="text-[11px] font-extrabold opacity-90">إخفاء التنبيه</span>
+                    </div>
+                  </div>
+                ) : prefs.phoneColorFillMode === 'inner_card' ? (
+                  /* Swipeable Inner Dynamic RGB/Gradient Card (No Duplicate Logo!) */
+                  <div className="rounded-[26px] bg-[#C8CDD3] p-2 flex items-center gap-2 shadow-md">
+                    <InstituteCrest size={34} />
+                    <div
+                      style={{
+                        background: phoneCardBg,
+                        borderColor: activePalette.accentColor,
+                        color: activePalette.textColor,
+                      }}
+                      className={`flex-1 min-w-0 border px-3 py-2.5 shadow-sm overflow-hidden ${
+                        prefs.cardStyle === 'floating_pill'
+                          ? 'rounded-[22px]'
+                          : prefs.cardStyle === 'glass_spotlight'
+                            ? 'rounded-[18px] border-2'
+                            : 'rounded-[16px]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
                         <span
-                          className={`text-[9.5px] font-extrabold px-2 py-0.5 rounded-full truncate ${
-                            previewKind === 'urgent'
-                              ? 'bg-[#DC2626] text-white'
-                              : phoneTheme.badge
-                          }`}
+                          style={{ color: activePalette.accentColor }}
+                          className="font-extrabold truncate"
                         >
                           {previewKind === 'urgent'
                             ? `تنبيه عاجل · ${prefs.phoneBadgeText}`
                             : prefs.phoneBadgeText}
                         </span>
                         {prefs.showTimestamp && (
-                          <span className={`text-[10px] font-semibold shrink-0 ${phoneTheme.time}`}>
+                          <span
+                            style={{ color: activePalette.accentColor }}
+                            className="font-semibold font-tabular shrink-0 opacity-85"
+                          >
                             ٩:٠٤ ص
                           </span>
                         )}
                       </div>
-
-                      <div className={`font-extrabold mt-1 leading-snug ${phoneTitleSizeClass} ${phoneTheme.title}`}>
+                      <div
+                        style={{ color: activePalette.titleColor }}
+                        className={`font-extrabold mt-0.5 leading-snug truncate ${phoneTitleSizeClass}`}
+                      >
                         {previewNotification.title}
                       </div>
-
-                      <p className={`mt-1 leading-relaxed ${phoneBodySizeClass} ${phoneTheme.body}`}>
-                        {prefs.phoneLockScreenMode === 'private'
-                          ? 'محتوى الإشعار مخفي على شاشة القفل (يظهر بعد فتح قفل الهاتف).'
-                          : previewNotification.message}
+                      <p
+                        style={{ color: activePalette.textColor }}
+                        className={`mt-0.5 leading-snug line-clamp-2 ${phoneBodySizeClass}`}
+                      >
+                        {previewNotification.message}
                       </p>
                     </div>
+                    <ChevronDown className="w-4 h-4 text-[#374151] shrink-0" />
                   </div>
                 ) : (
-                  /* Stock Android Notification Card with Accent Color */
-                  <div className="rounded-[22px] bg-white/85 text-[#111827] px-3.5 py-3 flex items-start gap-3 shadow-md">
+                  /* Stock Android Light Notification */
+                  <div className="rounded-[26px] bg-white/90 text-[#111827] px-4 py-3 flex items-start gap-3 shadow-md">
                     {prefs.phoneShowLogo && <InstituteCrest size={38} />}
                     <div className="min-w-0 flex-1 text-right">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-extrabold text-[#064E3B] truncate">
+                        <span className="text-[11.5px] font-extrabold text-[#064E3B] truncate">
                           {previewNotification.title}
                         </span>
                         {prefs.showTimestamp && (
@@ -598,7 +680,6 @@ export function NotificationStudioView({
                 )}
               </div>
 
-              {/* Preview Urgent Toggle */}
               <div className="flex items-center justify-between pt-1">
                 <button
                   type="button"
@@ -606,12 +687,16 @@ export function NotificationStudioView({
                     setPreviewKind((k) => (k === 'urgent' ? 'admin' : 'urgent'));
                     setReplayCounter((c) => c + 1);
                   }}
-                  className="text-[10.5px] font-bold px-3 py-1 rounded-full bg-white/12 hover:bg-white/20 text-white/90 cursor-pointer"
+                  className="text-[10.5px] font-bold px-3 py-1 rounded-xl bg-white/12 hover:bg-white/20 text-white/90 cursor-pointer"
                 >
                   {previewKind === 'urgent' ? 'عرض كإشعار عادي' : 'عرض كإشعار عاجل'}
                 </button>
-                <span className="text-[10px] text-white/65">
-                  {prefs.phoneCustomLayout ? 'تصميم بطاقة ملوّنة مخصصة' : 'النمط القياسي للهاتف'}
+                <span className="text-[10px] text-white/70">
+                  {prefs.phoneColorFillMode === 'full_card'
+                    ? 'تلوين كامل من الحافة للحافة'
+                    : prefs.phoneColorFillMode === 'inner_card'
+                      ? 'بطاقة ملوّنة قابلة للسحب'
+                      : 'النمط القياسي للهاتف'}
                 </span>
               </div>
             </div>
@@ -619,12 +704,8 @@ export function NotificationStudioView({
             /* In-App Toast Preview Stage */
             <div className="relative rounded-2xl border border-[#065F46]/18 bg-gradient-to-br from-[#F4FAF7] via-[#FFFFFF] to-[#FCF8EC] p-3.5 min-h-[245px] flex flex-col justify-between overflow-hidden">
               <div className="flex items-center justify-between pb-2 border-b border-[#065F46]/10 opacity-60 pointer-events-none">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#065F46]" />
-                  <span className="w-2 h-2 rounded-full bg-[#D4AF4A]" />
-                  <span className="w-2 h-2 rounded-full bg-[#94A3B8]" />
-                </div>
                 <span className="text-[10px] font-bold text-[#547166]">شاشة البرنامج</span>
+                <span className="text-[10px] text-[#547166]">معاينة داخلية</span>
               </div>
               <div className={`flex-1 flex py-3 ${currentStageAlign}`}>
                 <NotificationCardPreview
@@ -634,11 +715,11 @@ export function NotificationStudioView({
                 />
               </div>
               <div className="text-[10px] text-center text-[#5F7B70] pt-1 border-t border-[#065F46]/8">
-                الموقع المختار:{' '}
-                <span className="font-bold text-[#064E3B]">
+                الموقع:{' '}
+                <strong className="text-[#064E3B]">
                   {POSITION_GRID.find((p) => p.id === prefs.position)?.label}
-                </span>{' '}
-                · مدة البقاء: <span className="font-bold font-tabular">{prefs.durationSec} ثوانٍ</span>
+                </strong>{' '}
+                · مدة البقاء: <strong className="font-tabular">{prefs.durationSec} ثوانٍ</strong>
               </div>
             </div>
           )}
@@ -661,7 +742,7 @@ export function NotificationStudioView({
                 className="btn-emerald-glass flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold cursor-pointer"
               >
                 <ShieldAlert className="w-4 h-4 text-[#F3DC9B]" />
-                <span>تجربة إشعار عاجل للهاتف</span>
+                <span>تجربة إشعار عاجل</span>
               </button>
               <button
                 type="button"
@@ -669,7 +750,7 @@ export function NotificationStudioView({
                 className="btn-frost-glass flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold cursor-pointer"
               >
                 <Settings className="w-3.5 h-3.5 text-[#065F46]" />
-                <span>ضبط إشعارات الهاتف</span>
+                <span>إعدادات إشعارات أندرويد</span>
               </button>
             </div>
           </div>
@@ -686,7 +767,317 @@ export function NotificationStudioView({
 
         {/* Controls Column */}
         <div className="xl:col-span-7 space-y-6">
-          {/* SECTION 1: Phone Notification Ringtones & Native Android Ringtone Picker */}
+          {/* SECTION 1: Full-Card Color Picker & Edge-to-Edge Mode */}
+          <section className="glass-panel rounded-[26px] p-5 sm:p-6 space-y-5 border border-[#C8A24A]/35">
+            <div className="flex items-center gap-3">
+              <GlassIcon variant="gold-mist" size="sm">
+                <Paintbrush className="w-4 h-4" />
+              </GlassIcon>
+              <div>
+                <h3 className="text-base font-extrabold text-[#064E3B]">
+                  1. لون الإشعار بالكامل (بدلاً من الأبيض/الرمادي)
+                </h3>
+                <p className="text-xs text-[#547166]">
+                  اختر أي لون بحرية لتلوين كامل بطاقة الإشعار على شريط إشعارات الهاتف وداخل التطبيق
+                </p>
+              </div>
+            </div>
+
+            {/* 3 Fill Modes (Full Card Edge-to-Edge is Default!) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {PHONE_FILL_MODE_OPTIONS.map((opt) => {
+                const active = prefs.phoneColorFillMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => patchPrefs({ phoneColorFillMode: opt.id }, true)}
+                    className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#064E3B] text-white border-[#064E3B] shadow-sm'
+                        : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">{opt.label}</div>
+                    <div
+                      className={`text-[10.5px] mt-1 leading-relaxed ${
+                        active ? 'text-[#F3DC9B]' : 'text-[#547166]'
+                      }`}
+                    >
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Colorize Persistent Service Bar Toggle */}
+            <label className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#FCF8EC] border border-[#C8A24A]/40 cursor-pointer">
+              <div>
+                <div className="text-xs font-extrabold text-[#064E3B]">
+                  تلوين إشعار الخدمة المستمرة («استقبال الإشعارات الفورية مفعّل») بالكامل أيضاً
+                </div>
+                <div className="text-[11px] text-[#547166] mt-0.5">
+                  يحوّل شريط الخدمة الدائم من الرمادي/الأبيض إلى لونك المختار بالكامل من الحافة للحافة
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={prefs.colorizeServiceBar}
+                onChange={(e) => patchPrefs({ colorizeServiceBar: e.target.checked })}
+                className="w-4.5 h-4.5 accent-[#065F46] cursor-pointer shrink-0"
+              />
+            </label>
+
+            {/* 16 Vivid Quick Full-Card Swatches */}
+            <div>
+              <p className="text-xs font-extrabold text-[#064E3B] mb-2.5">
+                اختر لوناً فورياً (16 درجة جاهزة):
+              </p>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                {QUICK_FULL_COLOR_SWATCHES.map((swatch) => {
+                  const selected =
+                    activePalette.bgColor.toUpperCase() === swatch.bgColor.toUpperCase();
+                  return (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      onClick={() => handleSelectQuickSwatch(swatch)}
+                      title={swatch.label}
+                      className={`group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#ECFDF5] border-[#064E3B] ring-2 ring-[#064E3B]/25'
+                          : 'bg-white border-[#065F46]/12 hover:border-[#065F46]/40'
+                      }`}
+                    >
+                      <span
+                        style={{ backgroundColor: swatch.bgColor }}
+                        className="w-8 h-8 rounded-lg border border-black/15 flex items-center justify-center shadow-inner"
+                      >
+                        {selected && (
+                          <Check
+                            style={{ color: swatch.textColor }}
+                            className="w-4 h-4 stroke-[3]"
+                          />
+                        )}
+                      </span>
+                      <span className="text-[9.5px] font-bold text-[#3E5C51] truncate max-w-full">
+                        {swatch.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Full Free RGB Color Wheel & Fine Controls */}
+            <div className="rounded-2xl bg-white border border-[#065F46]/15 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-[#064E3B] flex items-center gap-1.5">
+                  <Palette className="w-4 h-4 text-[#9A7520]" />
+                  <span>اختيار أي لون مخصص من عجلة الألوان (تحكم حر بالكامل)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const auto = deriveAutoContrastColors(activePalette.bgColor);
+                    patchPrefs(
+                      {
+                        theme: 'custom_color',
+                        customBgColor: activePalette.bgColor,
+                        customTitleColor: auto.titleColor,
+                        customTextColor: auto.textColor,
+                        customAccentColor: auto.accentColor,
+                      },
+                      true
+                    );
+                  }}
+                  className="text-[11px] font-extrabold text-[#065F46] hover:text-[#042F24] underline cursor-pointer"
+                >
+                  تباين تلقائي للنص
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <label className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-[#F7FAF8] border border-[#065F46]/12 cursor-pointer">
+                  <span className="text-[11px] font-extrabold text-[#064E3B]">لون الإشعار الرئيسي</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={activePalette.bgColor}
+                      onChange={(e) => handleSelectCustomBg(e.target.value)}
+                      className="w-9 h-8 rounded-lg border border-black/15 cursor-pointer bg-transparent"
+                      aria-label="لون الإشعار الرئيسي"
+                    />
+                    <span className="text-[11px] font-mono font-bold text-[#3E5C51]" dir="ltr">
+                      {activePalette.bgColor}
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-[#F7FAF8] border border-[#065F46]/12 cursor-pointer">
+                  <span className="text-[11px] font-extrabold text-[#064E3B]">لون العنوان</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={activePalette.titleColor}
+                      onChange={(e) =>
+                        patchPrefs(
+                          {
+                            theme: 'custom_color',
+                            customBgColor: activePalette.bgColor,
+                            customTitleColor: e.target.value,
+                          },
+                          true
+                        )
+                      }
+                      className="w-9 h-8 rounded-lg border border-black/15 cursor-pointer bg-transparent"
+                      aria-label="لون العنوان"
+                    />
+                    <span className="text-[11px] font-mono font-bold text-[#3E5C51]" dir="ltr">
+                      {activePalette.titleColor}
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-[#F7FAF8] border border-[#065F46]/12 cursor-pointer">
+                  <span className="text-[11px] font-extrabold text-[#064E3B]">لون النص</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={activePalette.textColor}
+                      onChange={(e) =>
+                        patchPrefs(
+                          {
+                            theme: 'custom_color',
+                            customBgColor: activePalette.bgColor,
+                            customTextColor: e.target.value,
+                          },
+                          true
+                        )
+                      }
+                      className="w-9 h-8 rounded-lg border border-black/15 cursor-pointer bg-transparent"
+                      aria-label="لون النص"
+                    />
+                    <span className="text-[11px] font-mono font-bold text-[#3E5C51]" dir="ltr">
+                      {activePalette.textColor}
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-[#F7FAF8] border border-[#065F46]/12 cursor-pointer">
+                  <span className="text-[11px] font-extrabold text-[#064E3B]">لون الإطار والتمييز</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={activePalette.accentColor}
+                      onChange={(e) =>
+                        patchPrefs(
+                          {
+                            theme: 'custom_color',
+                            customBgColor: activePalette.bgColor,
+                            customAccentColor: e.target.value,
+                          },
+                          true
+                        )
+                      }
+                      className="w-9 h-8 rounded-lg border border-black/15 cursor-pointer bg-transparent"
+                      aria-label="لون الإطار والتمييز"
+                    />
+                    <span className="text-[11px] font-mono font-bold text-[#3E5C51]" dir="ltr">
+                      {activePalette.accentColor}
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              {/* Gradient Toggle & Second Color */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#065F46]/10">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prefs.useCustomGradient}
+                    onChange={(e) => patchPrefs({ useCustomGradient: e.target.checked }, true)}
+                    className="w-4 h-4 accent-[#065F46] cursor-pointer"
+                  />
+                  <span className="text-xs font-extrabold text-[#064E3B]">
+                    تدرّج لوني مزدوج للبطاقة (للوضع القابل للسحب وداخل التطبيق)
+                  </span>
+                </label>
+
+                {prefs.useCustomGradient && (
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <span className="text-[11px] font-bold text-[#547166]">اللون الثاني:</span>
+                    <input
+                      type="color"
+                      value={activePalette.bgEndColor}
+                      onChange={(e) =>
+                        patchPrefs(
+                          {
+                            theme: 'custom_color',
+                            customBgColor: activePalette.bgColor,
+                            customBgEndColor: e.target.value,
+                          },
+                          true
+                        )
+                      }
+                      className="w-8 h-7 rounded-md border border-black/15 cursor-pointer bg-transparent"
+                      aria-label="اللون الثاني للتدرج"
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            {/* Classic Theme Cards */}
+            <div>
+              <p className="text-xs font-extrabold text-[#064E3B] mb-2">ثيمات معهد الجيزة الجاهزة:</p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {NOTIFICATION_THEMES.map((theme) => {
+                  const active = prefs.theme === theme.id;
+                  const pal = THEME_COLOR_PALETTES[theme.id];
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      onClick={() =>
+                        patchPrefs(
+                          {
+                            theme: theme.id,
+                            customBgColor: pal.bgColor,
+                            customBgEndColor: pal.bgEndColor,
+                            customTitleColor: pal.titleColor,
+                            customTextColor: pal.textColor,
+                            customAccentColor: pal.accentColor,
+                          },
+                          true
+                        )
+                      }
+                      className={`flex items-center gap-2.5 p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#ECFDF5] border-[#065F46] ring-2 ring-[#065F46]/20'
+                          : 'bg-white border-[#065F46]/14 hover:bg-[#F7FAF8]'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center ${theme.swatchBg}`}
+                      >
+                        <span className={`w-3 h-3 rounded-full ${theme.swatchAccent}`} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold text-[#064E3B] truncate">
+                          {theme.label}
+                        </div>
+                        <div className="text-[10px] text-[#547166] truncate">{theme.subtitle}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* SECTION 2: Complete Ringtone & Sound Control */}
           <section className="glass-panel rounded-[26px] p-5 sm:p-6 space-y-5">
             <div className="flex items-center gap-3">
               <GlassIcon variant="emerald-mist" size="sm">
@@ -694,10 +1085,10 @@ export function NotificationStudioView({
               </GlassIcon>
               <div>
                 <h3 className="text-base font-extrabold text-[#064E3B]">
-                  1. نغمة إشعارات الهاتف والاهتزاز
+                  2. التحكم الكامل في نغمة وصوت الإشعار والاهتزاز
                 </h3>
                 <p className="text-xs text-[#547166]">
-                  كل نغمة هنا مدمجة فعلياً داخل تطبيق أندرويد (تعمل حتى بعد إغلاق التطبيق) + يمكنك اختيار أي نغمة من نغمات هاتفك!
+                  10 نغمات مدمجة داخل أندرويد + اختيار أي نغمة من نغمات هاتفك + رفع أي ملف صوتي MP3/WAV ليصبح نغمة هاتفك الحقيقية!
                 </p>
               </div>
             </div>
@@ -714,10 +1105,10 @@ export function NotificationStudioView({
                 <div className="min-w-0">
                   <div className="text-xs font-extrabold text-[#064E3B] flex items-center gap-1.5">
                     <Smartphone className="w-4 h-4 text-[#9A7520]" />
-                    <span>اختيار نغمة من نغمات جهازك (أندرويد)</span>
+                    <span>اختيار نغمة مباشرة من نغمات جهازك (أندرويد)</span>
                   </div>
                   <p className="text-[11px] text-[#547166] mt-0.5">
-                    {prefs.nativeRingtoneUri
+                    {prefs.nativeRingtoneUri && prefs.ringtone === 'native_phone_ringtone'
                       ? `النغمة المختارة من الهاتف: ${prefs.nativeRingtoneName || 'نغمة الهاتف'}`
                       : isAndroidNative
                         ? 'افتح قائمة نغمات أندرويد واختر أي نغمة مثبتة على تليفونك لإشعارات التطبيق.'
@@ -728,7 +1119,7 @@ export function NotificationStudioView({
                 <button
                   type="button"
                   onClick={handlePickNativePhoneRingtone}
-                  className="btn-gold-glass inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer"
+                  className="btn-gold-glass inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer whitespace-nowrap"
                 >
                   <Music className="w-3.5 h-3.5 text-[#042F24]" />
                   <span>{prefs.nativeRingtoneUri ? 'تغيير نغمة الهاتف' : 'اختر من نغمات الهاتف'}</span>
@@ -736,7 +1127,74 @@ export function NotificationStudioView({
               </div>
             </div>
 
-            {/* Built-in Ringtones Grid */}
+            {/* Custom Ringtone Upload (NOW works on BOTH Android Phone Notifications & In-App!) */}
+            <div
+              className={`rounded-2xl p-4 border ${
+                prefs.ringtone === 'custom_audio'
+                  ? 'bg-[#ECFDF5] border-[#065F46]'
+                  : 'bg-[#F7FAF8] border-dashed border-[#065F46]/25'
+              }`}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-[#064E3B] flex items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5 text-[#065F46]" />
+                    <span>رفع نغمتك الخاصة (MP3 / WAV / M4A) للهاتف والتطبيق</span>
+                  </div>
+                  <p className="text-[11px] text-[#547166] mt-0.5">
+                    {prefs.customAudioDataUrl
+                      ? `النغمة المحفوظة: ${prefs.customAudioName || 'نغمتك المخصصة'}`
+                      : 'ارفع أي مقطع صوتي قصير (حتى 500 كيلوبايت) وسيتم حفظه وربطه بإشعارات أندرويد والتطبيق معاً.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {prefs.customAudioDataUrl && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRingtone('custom_audio')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#064E3B] text-[#F3DC9B] text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>تشغيل</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemoveCustomAudio}
+                        aria-label="حذف النغمة المخصصة"
+                        className="p-2 rounded-xl bg-[#FEF2F2] text-[#B91C1C] border border-[#DC2626]/20 hover:bg-[#FEE2E2] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => audioInputRef.current?.click()}
+                    className="btn-frost-glass inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#065F46]" />
+                    <span>{prefs.customAudioDataUrl ? 'تغيير الملف' : 'اختيار ملف صوتي'}</span>
+                  </button>
+                  <input
+                    ref={audioInputRef}
+                    type="file"
+                    accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm,.mp3,.wav,.ogg,.m4a"
+                    onChange={handleUploadCustomAudio}
+                    className="hidden"
+                    aria-label="رفع نغمة إشعار مخصصة"
+                  />
+                </div>
+              </div>
+              {uploadError && (
+                <p role="alert" className="text-[11px] font-bold text-[#B91C1C] mt-2">
+                  {uploadError}
+                </p>
+              )}
+            </div>
+
+            {/* 10 Built-in Offline Studio Ringtones Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {BUILTIN_RINGTONES.map((ring) => {
                 const selected = prefs.ringtone === ring.id;
@@ -778,7 +1236,12 @@ export function NotificationStudioView({
                         aria-label={`تشغيل ${ring.label}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          playNotificationRingtone(ring.id, prefs.volume);
+                          playNotificationRingtone(
+                            ring.id,
+                            prefs.volume,
+                            prefs.customAudioDataUrl,
+                            prefs.nativeRingtoneUri
+                          );
                         }}
                         className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                           selected
@@ -811,7 +1274,8 @@ export function NotificationStudioView({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {VIBRATION_PATTERNS.map((pat) => {
                   const active =
-                    (pat.id === 'off' && (!prefs.vibrateEnabled || prefs.phoneVibrationPattern === 'off')) ||
+                    (pat.id === 'off' &&
+                      (!prefs.vibrateEnabled || prefs.phoneVibrationPattern === 'off')) ||
                     (prefs.vibrateEnabled && prefs.phoneVibrationPattern === pat.id);
                   return (
                     <button
@@ -846,74 +1310,7 @@ export function NotificationStudioView({
               </div>
             </div>
 
-            {/* Custom Ringtone Upload (for In-App & Desktop) */}
-            <div
-              className={`rounded-2xl p-4 border ${
-                prefs.ringtone === 'custom_audio'
-                  ? 'bg-[#FCF8EC] border-[#C8A24A]'
-                  : 'bg-[#F7FAF8] border-dashed border-[#065F46]/25'
-              }`}
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-[#064E3B] flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5 text-[#9A7520]" />
-                    <span>رفع ملف صوتي مخصص لإشعارات داخل التطبيق (MP3 / WAV)</span>
-                  </div>
-                  <p className="text-[11px] text-[#547166] mt-0.5">
-                    {prefs.customAudioDataUrl
-                      ? `الملف المحفوظ: ${prefs.customAudioName || 'نغمتك المخصصة'}`
-                      : 'اختر مقطع صوتي قصير (بحد أقصى 400 كيلوبايت) للكمبيوتر وداخل التطبيق.'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {prefs.customAudioDataUrl && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectRingtone('custom_audio')}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#064E3B] text-[#F3DC9B] text-xs font-extrabold cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>تشغيل</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleRemoveCustomAudio}
-                        aria-label="حذف النغمة المخصصة"
-                        className="p-2 rounded-xl bg-[#FEF2F2] text-[#B91C1C] border border-[#DC2626]/20 hover:bg-[#FEE2E2] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => audioInputRef.current?.click()}
-                    className="btn-frost-glass inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#065F46]" />
-                    <span>{prefs.customAudioDataUrl ? 'تغيير' : 'اختيار ملف'}</span>
-                  </button>
-                  <input
-                    ref={audioInputRef}
-                    type="file"
-                    accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm,.mp3,.wav,.ogg,.m4a"
-                    onChange={handleUploadCustomAudio}
-                    className="hidden"
-                    aria-label="رفع نغمة إشعار مخصصة"
-                  />
-                </div>
-              </div>
-              {uploadError && (
-                <p role="alert" className="text-[11px] font-bold text-[#B91C1C] mt-2">
-                  {uploadError}
-                </p>
-              )}
-            </div>
-
-            {/* Volume Slider & Voice Readback */}
+            {/* Volume Slider & Audio Toggles */}
             <div className="rounded-2xl bg-white border border-[#065F46]/12 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -923,7 +1320,7 @@ export function NotificationStudioView({
                   <Volume2 className="w-4 h-4 text-[#065F46]" />
                   <span>مستوى صوت النغمة داخل التطبيق</span>
                 </label>
-                <span className="text-xs font-extrabold font-tabular text-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 rounded-lg">
+                <span className="text-xs font-extrabold font-tabular text-[#065F46]">
                   {prefs.volume}%
                 </span>
               </div>
@@ -981,101 +1378,26 @@ export function NotificationStudioView({
             </div>
           </section>
 
-          {/* SECTION 2: Phone Notification Card Look, Colors, Size, Logo & Lock Screen */}
+          {/* SECTION 3: Card Layout, Texts, Privacy & In-App Appearance */}
           <section className="glass-panel rounded-[26px] p-5 sm:p-6 space-y-5">
             <div className="flex items-center gap-3">
-              <GlassIcon variant="gold-mist" size="sm">
-                <Palette className="w-4 h-4" />
+              <GlassIcon variant="crystal" size="sm">
+                <LayoutTemplate className="w-4 h-4 text-[#065F46]" />
               </GlassIcon>
               <div>
                 <h3 className="text-base font-extrabold text-[#064E3B]">
-                  2. شكل ولون وتفاصيل الإشعار على شريط الهاتف
+                  3. تفاصيل البطاقة، الخصوصية، والشكل داخل التطبيق
                 </h3>
                 <p className="text-xs text-[#547166]">
-                  يتطبّق مباشرةً على البطاقة التي تظهر في شريط إشعارات هاتفك (وكذلك الإشعارات داخل التطبيق)
+                  النصوص الظاهرة على الهاتف، حجم الخط، وموقع وحركة الإشعارات أثناء استخدام البرنامج
                 </p>
-              </div>
-            </div>
-
-            {/* Custom Colored Card vs Stock Android Card */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => patchPrefs({ phoneCustomLayout: true }, true)}
-                className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
-                  prefs.phoneCustomLayout
-                    ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                    : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
-                }`}
-              >
-                <div className="text-xs font-extrabold">بطاقة ملوّنة ومصممة (مخصص بالكامل)</div>
-                <div
-                  className={`text-[10.5px] mt-0.5 ${
-                    prefs.phoneCustomLayout ? 'text-[#F3DC9B]' : 'text-[#547166]'
-                  }`}
-                >
-                  تغيّر خلفية وألوان وإطار إشعار الهاتف نفسه بالكامل
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => patchPrefs({ phoneCustomLayout: false }, true)}
-                className={`p-3.5 rounded-2xl border text-right transition-all cursor-pointer ${
-                  !prefs.phoneCustomLayout
-                    ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                    : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
-                }`}
-              >
-                <div className="text-xs font-extrabold">النمط القياسي للهاتف (أندرويد الافتراضي)</div>
-                <div
-                  className={`text-[10.5px] mt-0.5 ${
-                    !prefs.phoneCustomLayout ? 'text-[#F3DC9B]' : 'text-[#547166]'
-                  }`}
-                >
-                  يبقي شكل النظام الأصلي مع تغيير لون الشعار والنغمة فقط
-                </div>
-              </button>
-            </div>
-
-            {/* Color Themes */}
-            <div>
-              <p className="text-xs font-extrabold text-[#064E3B] mb-2.5">لون وثيم الإشعار</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {NOTIFICATION_THEMES.map((theme) => {
-                  const active = prefs.theme === theme.id;
-                  return (
-                    <button
-                      key={theme.id}
-                      type="button"
-                      onClick={() => patchPrefs({ theme: theme.id }, true)}
-                      className={`flex items-center gap-3 p-3 rounded-2xl border text-right transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#ECFDF5] border-[#065F46] ring-2 ring-[#065F46]/20'
-                          : 'bg-white border-[#065F46]/14 hover:bg-[#F7FAF8]'
-                      }`}
-                    >
-                      <span
-                        className={`w-9 h-9 rounded-xl shrink-0 flex items-center justify-center ${theme.swatchBg}`}
-                      >
-                        <span className={`w-3.5 h-3.5 rounded-full ${theme.swatchAccent}`} />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-extrabold text-[#064E3B] truncate">
-                          {theme.label}
-                        </div>
-                        <div className="text-[10px] text-[#547166] truncate">{theme.subtitle}</div>
-                      </div>
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
             {/* Card Styles */}
             <div>
-              <p className="text-xs font-extrabold text-[#064E3B] mb-2.5">تصميم إطار البطاقة</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <p className="text-xs font-extrabold text-[#064E3B] mb-2">تصميم إطار البطاقة</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {CARD_STYLE_OPTIONS.map((opt) => {
                   const active = prefs.cardStyle === opt.id;
                   return (
@@ -1169,7 +1491,7 @@ export function NotificationStudioView({
                   htmlFor="phone-badge-text"
                   className="block text-xs font-extrabold text-[#064E3B] mb-1.5"
                 >
-                  اسم الشارة أعلى إشعار الهاتف
+                  اسم الجهة أعلى إشعار الهاتف
                 </label>
                 <input
                   id="phone-badge-text"
@@ -1201,137 +1523,88 @@ export function NotificationStudioView({
               </div>
             </div>
 
-            {/* Logo & Timestamp Toggles */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <label className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-[#065F46]/12 cursor-pointer">
-                <div>
-                  <div className="text-xs font-extrabold text-[#064E3B]">إظهار شعار المعهد بالإشعار</div>
-                  <div className="text-[10px] text-[#547166]">عرض الشعار بجانب نص إشعار الهاتف</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={prefs.phoneShowLogo}
-                  onChange={(e) => patchPrefs({ phoneShowLogo: e.target.checked })}
-                  className="w-4 h-4 accent-[#065F46] cursor-pointer"
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-[#065F46]/12 cursor-pointer">
-                <div>
-                  <div className="text-xs font-extrabold text-[#064E3B]">إظهار وقت الوصول</div>
-                  <div className="text-[10px] text-[#547166]">عرض الساعة داخل بطاقة الإشعار</div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={prefs.showTimestamp}
-                  onChange={(e) => patchPrefs({ showTimestamp: e.target.checked })}
-                  className="w-4 h-4 accent-[#065F46] cursor-pointer"
-                />
-              </label>
-            </div>
-          </section>
-
-          {/* SECTION 3: In-App Overlay Position, Icon, Animation & Duration */}
-          <section className="glass-panel rounded-[26px] p-5 sm:p-6 space-y-5">
-            <div className="flex items-center gap-3">
-              <GlassIcon variant="crystal" size="sm">
-                <LayoutTemplate className="w-4 h-4 text-[#065F46]" />
-              </GlassIcon>
+            {/* Icon Picker & 3x2 Position Picker */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <h3 className="text-base font-extrabold text-[#064E3B]">
-                  3. تخصيص الإشعارات داخل شاشة التطبيق
-                </h3>
-                <p className="text-xs text-[#547166]">
-                  موقع الظهور والأيقونة والحركة ومدة البقاء أثناء استخدامك للبرنامج
-                </p>
-              </div>
-            </div>
-
-            {/* Icon Picker */}
-            <div>
-              <p className="text-xs font-extrabold text-[#064E3B] mb-2">الأيقونة داخل التطبيق</p>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                {ICON_OPTIONS.map((opt) => {
-                  const active = prefs.iconStyle === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => patchPrefs({ iconStyle: opt.id }, true)}
-                      className={`flex flex-col items-center justify-center gap-1.5 py-2.5 px-2 rounded-2xl border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#064E3B] text-[#F3DC9B] border-[#064E3B]'
-                          : 'bg-white text-[#064E3B] border-[#065F46]/14 hover:bg-[#ECFDF5]'
-                      }`}
-                    >
-                      {opt.id === 'bell' && <BellRing className="w-4 h-4" />}
-                      {opt.id === 'megaphone' && <Megaphone className="w-4 h-4" />}
-                      {opt.id === 'sparkles' && <Sparkles className="w-4 h-4" />}
-                      {opt.id === 'crest' && <InstituteCrest size={20} />}
-                      {opt.id === 'check' && <CheckCircle2 className="w-4 h-4" />}
-                      <span className="text-[11px] font-extrabold">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 3x2 Screen Position Picker */}
-            <div>
-              <p className="text-xs font-extrabold text-[#064E3B] mb-2">مكان الظهور داخل التطبيق</p>
-              <div className="grid grid-cols-3 gap-2 p-2.5 rounded-2xl bg-[#F4FAF7] border border-[#065F46]/14">
-                {POSITION_GRID.map((pos) => {
-                  const active = prefs.position === pos.id;
-                  return (
-                    <button
-                      key={pos.id}
-                      type="button"
-                      onClick={() => patchPrefs({ position: pos.id }, true)}
-                      className={`py-2.5 px-2 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#064E3B] text-[#F3DC9B] border-[#064E3B]'
-                          : 'bg-white text-[#3E5C51] border-[#065F46]/12 hover:bg-[#ECFDF5]'
-                      }`}
-                    >
-                      {pos.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Entrance Animation */}
-            <div>
-              <p className="text-xs font-extrabold text-[#064E3B] mb-2">حركة الدخول</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {ANIMATION_OPTIONS.map((anim) => {
-                  const active = prefs.animation === anim.id;
-                  return (
-                    <button
-                      key={anim.id}
-                      type="button"
-                      onClick={() => patchPrefs({ animation: anim.id }, true)}
-                      className={`p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
-                        active
-                          ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                          : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
-                      }`}
-                    >
-                      <div className="text-xs font-extrabold">{anim.label}</div>
-                      <div
-                        className={`text-[10px] mt-0.5 ${
-                          active ? 'text-[#F3DC9B]' : 'text-[#547166]'
+                <p className="text-xs font-extrabold text-[#064E3B] mb-2">الأيقونة داخل التطبيق</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {ICON_OPTIONS.map((opt) => {
+                    const active = prefs.iconStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => patchPrefs({ iconStyle: opt.id }, true)}
+                        className={`flex flex-col items-center justify-center gap-1 py-2 px-2 rounded-xl border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#064E3B] text-[#F3DC9B] border-[#064E3B]'
+                            : 'bg-white text-[#064E3B] border-[#065F46]/14 hover:bg-[#ECFDF5]'
                         }`}
                       >
-                        {anim.hint}
-                      </div>
-                    </button>
-                  );
-                })}
+                        {opt.id === 'bell' && <BellRing className="w-4 h-4" />}
+                        {opt.id === 'megaphone' && <Megaphone className="w-4 h-4" />}
+                        {opt.id === 'sparkles' && <Sparkles className="w-4 h-4" />}
+                        {opt.id === 'crest' && <InstituteCrest size={18} />}
+                        {opt.id === 'check' && <CheckCircle2 className="w-4 h-4" />}
+                        <span className="text-[10.5px] font-extrabold">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-extrabold text-[#064E3B] mb-2">مكان الظهور داخل التطبيق</p>
+                <div className="grid grid-cols-3 gap-1.5 p-2 rounded-2xl bg-[#F4FAF7] border border-[#065F46]/14">
+                  {POSITION_GRID.map((pos) => {
+                    const active = prefs.position === pos.id;
+                    return (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        onClick={() => patchPrefs({ position: pos.id }, true)}
+                        className={`py-2 px-1.5 rounded-xl text-[10.5px] font-extrabold border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#064E3B] text-[#F3DC9B] border-[#064E3B]'
+                            : 'bg-white text-[#3E5C51] border-[#065F46]/12 hover:bg-[#ECFDF5]'
+                        }`}
+                      >
+                        {pos.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* Duration Slider + Progress & Top Banner Toggles */}
+            {/* Entrance Animation & Duration */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {ANIMATION_OPTIONS.map((anim) => {
+                const active = prefs.animation === anim.id;
+                return (
+                  <button
+                    key={anim.id}
+                    type="button"
+                    onClick={() => patchPrefs({ animation: anim.id }, true)}
+                    className={`p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#064E3B] text-white border-[#064E3B]'
+                        : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold">{anim.label}</div>
+                    <div
+                      className={`text-[10px] mt-0.5 ${
+                        active ? 'text-[#F3DC9B]' : 'text-[#547166]'
+                      }`}
+                    >
+                      {anim.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="rounded-2xl bg-white border border-[#065F46]/12 p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -1341,7 +1614,7 @@ export function NotificationStudioView({
                   <Clock className="w-4 h-4 text-[#065F46]" />
                   <span>مدة بقاء الإشعار داخل التطبيق</span>
                 </label>
-                <span className="text-xs font-extrabold font-tabular text-[#065F46] bg-[#ECFDF5] px-2.5 py-0.5 rounded-lg">
+                <span className="text-xs font-extrabold font-tabular text-[#065F46]">
                   {prefs.durationSec} ثوانٍ
                 </span>
               </div>
@@ -1357,7 +1630,34 @@ export function NotificationStudioView({
               />
             </div>
 
+            {/* Logo, Timestamp, Progress Bar & Top Banner Toggles */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-[#065F46]/12 cursor-pointer">
+                <div>
+                  <div className="text-xs font-extrabold text-[#064E3B]">إظهار شعار المعهد بالإشعار</div>
+                  <div className="text-[10px] text-[#547166]">عرض الشعار مع إشعار الهاتف</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.phoneShowLogo}
+                  onChange={(e) => patchPrefs({ phoneShowLogo: e.target.checked })}
+                  className="w-4 h-4 accent-[#065F46] cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-[#065F46]/12 cursor-pointer">
+                <div>
+                  <div className="text-xs font-extrabold text-[#064E3B]">إظهار وقت الوصول</div>
+                  <div className="text-[10px] text-[#547166]">عرض الساعة على بطاقة الإشعار</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.showTimestamp}
+                  onChange={(e) => patchPrefs({ showTimestamp: e.target.checked })}
+                  className="w-4 h-4 accent-[#065F46] cursor-pointer"
+                />
+              </label>
+
               <label className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-[#065F46]/12 cursor-pointer">
                 <div>
                   <div className="text-xs font-extrabold text-[#064E3B]">شريط العدّ التنازلي</div>

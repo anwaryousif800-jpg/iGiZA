@@ -44,11 +44,16 @@ import {
   resolveFirestoreCollectionName,
 } from '../src/lib/appUpdater';
 import {
+  BUILTIN_RINGTONES,
   DEFAULT_NOTIFICATION_PREFERENCES,
   NOTIFICATION_PREFS_STORAGE_KEY,
   NOTIFICATION_STYLE_PRESETS,
+  QUICK_FULL_COLOR_SWATCHES,
   buildNativeNotificationStylePayload,
+  deriveAutoContrastColors,
   getRingtoneLabel,
+  resolveEffectiveNotificationColors,
+  sanitizeHexColor,
   sanitizeNotificationPreferences,
 } from '../src/lib/notificationPreferences';
 
@@ -704,6 +709,41 @@ runTest('Notification preferences sanitize invalid values, protect custom audio 
   const nativePayload = JSON.parse(buildNativeNotificationStylePayload(validNativeRing));
   assert.equal(nativePayload.nativeRingtoneUri, 'content://media/internal/audio/media/42');
   assert.equal(nativePayload.phoneCustomLayout, true);
+  assert.equal(nativePayload.phoneColorFillMode, 'full_card');
+  assert.equal(nativePayload.colorizeServiceBar, true);
+
+  // Full-card custom RGB color customization & auto-contrast safety
+  assert.equal(sanitizeHexColor('#7c3aed', '#064E3B'), '#7C3AED');
+  assert.equal(sanitizeHexColor('javascript:bad', '#064E3B'), '#064E3B');
+  const darkAuto = deriveAutoContrastColors('#1E1B4B');
+  assert.equal(darkAuto.textColor, '#FFFFFF');
+  const lightAuto = deriveAutoContrastColors('#FDE047');
+  assert.equal(lightAuto.textColor, '#0F172A');
+
+  const customColorPrefs = sanitizeNotificationPreferences({
+    theme: 'custom_color',
+    customBgColor: '#be185d',
+    customBgEndColor: '#db2777',
+    useCustomGradient: true,
+    phoneColorFillMode: 'full_card',
+    colorizeServiceBar: true,
+    ringtone: 'oriental_oud',
+  });
+  assert.equal(customColorPrefs.theme, 'custom_color');
+  assert.equal(customColorPrefs.customBgColor, '#BE185D');
+  assert.equal(customColorPrefs.ringtone, 'oriental_oud');
+  const resolvedPalette = resolveEffectiveNotificationColors(customColorPrefs);
+  assert.equal(resolvedPalette.bgColor, '#BE185D');
+  assert.equal(resolvedPalette.bgEndColor, '#DB2777');
+  assert.equal(resolvedPalette.useGradient, true);
+  assert.ok(BUILTIN_RINGTONES.length >= 10);
+  assert.ok(QUICK_FULL_COLOR_SWATCHES.length >= 16);
+
+  const customColorPayload = JSON.parse(buildNativeNotificationStylePayload(customColorPrefs));
+  assert.equal(customColorPayload.bgColor, '#BE185D');
+  assert.equal(customColorPayload.bgEndColor, '#DB2777');
+  assert.equal(customColorPayload.phoneColorFillMode, 'full_card');
+  assert.equal(customColorPayload.ringtone, 'oriental_oud');
 });
 
 runTest('Static updates manifest parser isolates Beta/Production channels and strips untrusted download URLs', () => {
