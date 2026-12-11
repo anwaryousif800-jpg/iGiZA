@@ -45,14 +45,18 @@ function isBetaRelease(release) {
   return Boolean(release?.prerelease) || tag.startsWith('beta-');
 }
 
-function isTrustedGithubRepoUrl(rawUrl, targetRepo) {
-  if (!rawUrl) return false;
+function isDirectReleaseAssetUrl(rawUrl, targetRepo, expectedExt) {
+  if (!rawUrl || !targetRepo || !expectedExt) return false;
+  const trimmed = String(rawUrl).trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.includes('..')) return false;
   try {
-    const parsed = new URL(rawUrl);
+    const parsed = new URL(trimmed);
+    const lowerPath = parsed.pathname.toLowerCase();
     return (
       parsed.protocol === 'https:' &&
-      parsed.hostname === 'github.com' &&
-      parsed.pathname.toLowerCase().startsWith(`/${targetRepo.toLowerCase()}/`)
+      parsed.hostname.toLowerCase() === 'github.com' &&
+      lowerPath.startsWith(`/${targetRepo.toLowerCase()}/releases/download/`) &&
+      lowerPath.endsWith(expectedExt.toLowerCase())
     );
   } catch {
     return false;
@@ -99,7 +103,15 @@ function mapReleaseItem(rel, targetBeta, targetRepo) {
   const apkUrl = String(apkAsset?.browser_download_url || '');
   const exeUrl = String(exeAsset?.browser_download_url || '');
   const bundleUrl = String(bundleAsset?.browser_download_url || '');
-  const pageUrl = String(rel?.html_url || '');
+
+  const safeApk = isDirectReleaseAssetUrl(apkUrl, targetRepo, '.apk') ? apkUrl : '';
+  const safeExe = isDirectReleaseAssetUrl(exeUrl, targetRepo, '.exe') ? exeUrl : '';
+  const safeBundle = isDirectReleaseAssetUrl(bundleUrl, targetRepo, '.zip') ? bundleUrl : '';
+
+  // Skip releases that contain zero compiled installable binaries
+  if (!safeApk && !safeExe && !safeBundle) {
+    return null;
+  }
 
   return {
     tag,
@@ -107,10 +119,10 @@ function mapReleaseItem(rel, targetBeta, targetRepo) {
     versionCode,
     publishedAt: String(rel?.published_at || ''),
     releaseNotes: String(rel?.body || '').trim().slice(0, 1800),
-    apkDownloadUrl: isTrustedGithubRepoUrl(apkUrl, targetRepo) ? apkUrl : '',
-    exeDownloadUrl: isTrustedGithubRepoUrl(exeUrl, targetRepo) ? exeUrl : '',
-    liveBundleUrl: isTrustedGithubRepoUrl(bundleUrl, targetRepo) ? bundleUrl : '',
-    releasePageUrl: isTrustedGithubRepoUrl(pageUrl, targetRepo) ? pageUrl : '',
+    apkDownloadUrl: safeApk,
+    exeDownloadUrl: safeExe,
+    liveBundleUrl: safeBundle,
+    releasePageUrl: '',
   };
 }
 

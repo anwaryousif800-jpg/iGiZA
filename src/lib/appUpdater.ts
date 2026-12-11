@@ -233,6 +233,36 @@ export function isTrustedGithubRepoUrl(rawUrl: string, repo: string): boolean {
   }
 }
 
+/**
+ * Strictly validates that a URL points directly to a compiled release binary asset
+ * under `https://github.com/<repo>/releases/download/...` with the expected extension.
+ * Blocks GitHub repository HTML pages (`/releases/tag/...`, `/releases/latest`, repo root, etc.).
+ */
+export function isDirectReleaseAssetUrl(
+  rawUrl: string,
+  repo: string,
+  expectedExtension: '.apk' | '.exe' | '.zip'
+): boolean {
+  if (!rawUrl || !repo || !expectedExtension) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed) || trimmed.includes('..')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const lowerPath = parsed.pathname.toLowerCase();
+    const expectedPrefix = `/${repo.toLowerCase()}/releases/download/`;
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'github.com' &&
+      lowerPath.startsWith(expectedPrefix) &&
+      lowerPath.endsWith(expectedExtension.toLowerCase()) &&
+      !lowerPath.includes('/releases/tag/') &&
+      !lowerPath.endsWith('/releases/latest')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeManifestReleaseItem(
   raw: unknown,
   repo: string
@@ -255,7 +285,6 @@ function sanitizeManifestReleaseItem(
   const rawApk = typeof item.apkDownloadUrl === 'string' ? item.apkDownloadUrl.trim() : '';
   const rawExe = typeof item.exeDownloadUrl === 'string' ? item.exeDownloadUrl.trim() : '';
   const rawBundle = typeof item.liveBundleUrl === 'string' ? item.liveBundleUrl.trim() : '';
-  const rawPage = typeof item.releasePageUrl === 'string' ? item.releasePageUrl.trim() : '';
 
   return {
     tag,
@@ -263,10 +292,11 @@ function sanitizeManifestReleaseItem(
     versionCode,
     publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt.trim() : '',
     releaseNotes: typeof item.releaseNotes === 'string' ? item.releaseNotes.trim().slice(0, 1800) : '',
-    apkDownloadUrl: isTrustedGithubRepoUrl(rawApk, repo) ? rawApk : '',
-    exeDownloadUrl: isTrustedGithubRepoUrl(rawExe, repo) ? rawExe : '',
-    liveBundleUrl: isTrustedGithubRepoUrl(rawBundle, repo) ? rawBundle : '',
-    releasePageUrl: isTrustedGithubRepoUrl(rawPage, repo) ? rawPage : '',
+    apkDownloadUrl: isDirectReleaseAssetUrl(rawApk, repo, '.apk') ? rawApk : '',
+    exeDownloadUrl: isDirectReleaseAssetUrl(rawExe, repo, '.exe') ? rawExe : '',
+    liveBundleUrl: isDirectReleaseAssetUrl(rawBundle, repo, '.zip') ? rawBundle : '',
+    // Never expose or redirect end users to the GitHub repository HTML page
+    releasePageUrl: '',
   };
 }
 
@@ -350,7 +380,6 @@ function mapGhReleaseToManifestItem(
   const apkUrl = apkAsset?.browser_download_url || '';
   const exeUrl = exeAsset?.browser_download_url || '';
   const bundleUrl = bundleAsset?.browser_download_url || '';
-  const pageUrl = rel.html_url || '';
 
   return {
     tag,
@@ -358,10 +387,10 @@ function mapGhReleaseToManifestItem(
     versionCode,
     publishedAt: rel.published_at || '',
     releaseNotes: (rel.body || '').trim().slice(0, 1800),
-    apkDownloadUrl: isTrustedGithubRepoUrl(apkUrl, repo) ? apkUrl : '',
-    exeDownloadUrl: isTrustedGithubRepoUrl(exeUrl, repo) ? exeUrl : '',
-    liveBundleUrl: isTrustedGithubRepoUrl(bundleUrl, repo) ? bundleUrl : '',
-    releasePageUrl: isTrustedGithubRepoUrl(pageUrl, repo) ? pageUrl : '',
+    apkDownloadUrl: isDirectReleaseAssetUrl(apkUrl, repo, '.apk') ? apkUrl : '',
+    exeDownloadUrl: isDirectReleaseAssetUrl(exeUrl, repo, '.exe') ? exeUrl : '',
+    liveBundleUrl: isDirectReleaseAssetUrl(bundleUrl, repo, '.zip') ? bundleUrl : '',
+    releasePageUrl: '',
   };
 }
 
@@ -579,8 +608,8 @@ async function fetchUpdatesManifest(
         manifest: null,
         error:
           channel === 'beta'
-            ? 'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع التطبيق قراءة تحديثات البروفا تلقائياً.'
-            : 'المستودع ما زال خاصاً (Private) على GitHub، لذلك لا يستطيع الهاتف قراءة التحديثات تلقائياً. حوّل المستودع إلى عام (Public) من Settings > Danger Zone > Change visibility.',
+            ? 'خدمة تحديثات البروفا غير متاحة حالياً. حاول مرة أخرى لاحقاً.'
+            : 'خدمة التحديثات غير متاحة حالياً. حاول مرة أخرى لاحقاً.',
       };
     }
 
@@ -664,22 +693,36 @@ export async function checkForAppUpdate(
   }
 
   const channelData = parseUpdatesManifestForChannel(manifest, repo, channel);
-  const latest = channelData?.latest ?? null;
+  const desktopMode = isDesktopApp();
+  const candidates: UpdatesManifestReleaseItem[] = [];
+  if (channelData?.latest) candidates.push(channelData.latest);
+  if (channelData?.history) {
+    for (const item of channelData.history) {
+      if (!candidates.some((c) => c.tag === item.tag)) {
+        candidates.push(item);
+      }
+    }
+  }
+
+  // Always pick the newest release that actually has a verified direct binary for this platform
+  const latest =
+    candidates.find((item) =>
+      desktopMode ? Boolean(item.exeDownloadUrl || item.liveBundleUrl) : Boolean(item.apkDownloadUrl)
+    ) ?? null;
+
   if (!latest) {
     return {
       update: null,
       error: targetBeta
-        ? 'لم يتم نشر أي إصدار بروفا (Beta) في قسم Releases على GitHub بعد.'
-        : 'لم يتم نشر أي إصدار رسمي في قسم Releases على GitHub بعد.',
+        ? 'لا يتوفر ملف تحديث جاهز لنسخة البروفا حالياً.'
+        : 'لا يتوفر ملف تحديث جاهز للتنزيل حالياً.',
     };
   }
 
-  const desktopMode = isDesktopApp();
-  const downloadUrl = desktopMode
-    ? latest.exeDownloadUrl || latest.releasePageUrl
-    : latest.apkDownloadUrl || latest.releasePageUrl;
+  // Strictly direct binary asset URL only — NEVER fall back to GitHub repository HTML page
+  const downloadUrl = desktopMode ? latest.exeDownloadUrl : latest.apkDownloadUrl;
   const liveBundleUrl = desktopMode ? latest.liveBundleUrl : '';
-  const releasePageUrl = latest.releasePageUrl;
+  const releasePageUrl = '';
 
   const hasNewerCode =
     CURRENT_APP_VERSION_CODE > 0 && latest.versionCode > CURRENT_APP_VERSION_CODE;

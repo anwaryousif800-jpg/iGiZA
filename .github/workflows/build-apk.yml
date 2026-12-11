@@ -446,12 +446,15 @@ jobs:
           git -C /tmp/updates-feed-repo push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:updates-feed
 
       - name: Send instant closed-app FCM push notification to channel Android devices
+        if: needs.build-android-apk.result == 'success'
         continue-on-error: true
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
           VERSION_NAME: ${{ needs.resolve-channel.outputs.name }}
           VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
+          APK_FILE_NAME: ${{ needs.resolve-channel.outputs.apk_file }}
+          RELEASE_ASSETS_DIR: release-assets
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/send-fcm-update-push.mjs
 

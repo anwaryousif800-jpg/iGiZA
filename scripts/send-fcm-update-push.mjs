@@ -9,6 +9,7 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const APP_CHANNEL =
   (process.env.APP_CHANNEL || 'production').trim().toLowerCase() === 'beta' ? 'beta' : 'production';
@@ -87,9 +88,33 @@ async function main() {
   const versionCode = (process.env.VERSION_CODE || '1').trim();
   const githubRepo = (process.env.GITHUB_REPOSITORY || 'anwaryousif800-jpg/IGIZA').trim();
   const tagName = IS_BETA ? `beta-v${versionName}` : `v${versionName}`;
-  const apkFileName = IS_BETA
+  const expectedDefaultApk = IS_BETA
     ? `giza-quality-beta-v${versionName}.apk`
     : `giza-quality-v${versionName}.apk`;
+  const apkFileName = (process.env.APK_FILE_NAME || expectedDefaultApk).trim();
+  const releaseAssetsDir = (process.env.RELEASE_ASSETS_DIR || '').trim();
+
+  if (!apkFileName.toLowerCase().endsWith('.apk') || apkFileName.includes('/') || apkFileName.includes('..')) {
+    throw new Error(`Invalid APK file name for update push: ${apkFileName}`);
+  }
+
+  if (releaseAssetsDir) {
+    const resolvedDir = path.resolve(releaseAssetsDir);
+    const resolvedApk = path.resolve(resolvedDir, apkFileName);
+    if (!resolvedApk.startsWith(`${resolvedDir}${path.sep}`) || !fs.existsSync(resolvedApk)) {
+      console.log(
+        `Skipping Android FCM update push because compiled APK "${apkFileName}" was not found in "${releaseAssetsDir}".`
+      );
+      appendSummary(
+        [
+          `### Instant Closed-App Push Notifications (FCM - ${APP_CHANNEL})`,
+          `- Status: **Skipped** (APK asset \`${apkFileName}\` not present in this release — prevents broken update notifications).`,
+        ].join('\n')
+      );
+      return;
+    }
+  }
+
   const downloadUrl = `https://github.com/${githubRepo}/releases/download/${tagName}/${apkFileName}`;
 
   if (!rawSecret) {

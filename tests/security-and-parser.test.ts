@@ -50,6 +50,7 @@ import {
 import {
   compareSemver,
   FIRESTORE_BASE_COLLECTIONS,
+  isDirectReleaseAssetUrl,
   isTrustedGithubRepoUrl,
   normalizeVersionFromTag,
   parseUpdatesManifestForChannel,
@@ -946,6 +947,89 @@ runTest('Motion effects engine sanitizes preferences, cycles top/bottom/right/le
   });
   assert.equal(notifInvalid.animation, DEFAULT_NOTIFICATION_PREFERENCES.animation);
   assert.equal(notifInvalid.visualEffect, DEFAULT_NOTIFICATION_PREFERENCES.visualEffect);
+});
+
+runTest('Updater enforces direct binary downloads only and blocks all GitHub repo HTML page redirects', () => {
+  const repo = 'anwaryousif800-jpg/IGIZA';
+
+  // Valid direct binary release asset URLs pass
+  assert.equal(
+    isDirectReleaseAssetUrl(
+      `https://github.com/${repo}/releases/download/beta-v1.0.45/giza-quality-beta-v1.0.45.apk`,
+      repo,
+      '.apk'
+    ),
+    true
+  );
+  assert.equal(
+    isDirectReleaseAssetUrl(
+      `https://github.com/${repo}/releases/download/v1.0.45/giza-quality-setup-v1.0.45.exe`,
+      repo,
+      '.exe'
+    ),
+    true
+  );
+
+  // GitHub repository pages, release tag pages, latest pages, wrong extensions & traversal MUST be rejected
+  assert.equal(isDirectReleaseAssetUrl(`https://github.com/${repo}`, repo, '.apk'), false);
+  assert.equal(isDirectReleaseAssetUrl(`https://github.com/${repo}/releases/latest`, repo, '.apk'), false);
+  assert.equal(isDirectReleaseAssetUrl(`https://github.com/${repo}/releases/tag/v1.0.45`, repo, '.apk'), false);
+  assert.equal(
+    isDirectReleaseAssetUrl(
+      `https://github.com/${repo}/releases/download/v1.0.45/giza-quality-setup-v1.0.45.exe`,
+      repo,
+      '.apk'
+    ),
+    false
+  );
+  assert.equal(
+    isDirectReleaseAssetUrl(
+      `https://github.com/${repo}/releases/download/../evil.apk`,
+      repo,
+      '.apk'
+    ),
+    false
+  );
+
+  // Manifest parser must strip releasePageUrl and strip non-APK links from apkDownloadUrl
+  const parsed = parseUpdatesManifestForChannel(
+    {
+      schemaVersion: 1,
+      production: {
+        latest: {
+          tag: 'v1.0.45',
+          version: '1.0.45',
+          versionCode: 45,
+          apkDownloadUrl: `https://github.com/${repo}/releases/tag/v1.0.45`,
+          exeDownloadUrl: `https://github.com/${repo}/releases/download/v1.0.45/giza-quality-setup-v1.0.45.exe`,
+          releasePageUrl: `https://github.com/${repo}/releases/tag/v1.0.45`,
+        },
+        history: [],
+      },
+    },
+    repo,
+    'production'
+  );
+  assert.ok(parsed?.latest);
+  assert.equal(parsed.latest.apkDownloadUrl, '');
+  assert.equal(parsed.latest.releasePageUrl, '');
+  assert.ok(parsed.latest.exeDownloadUrl.endsWith('.exe'));
+
+  // Android native generator must NEVER fall back to GitHub releases/latest or html_url and must use ApkUpdateDownloader
+  const androidScript = fs.readFileSync(
+    path.resolve(process.cwd(), 'scripts/setup-android-native.mjs'),
+    'utf8'
+  );
+  assert.equal(
+    androidScript.includes('downloadUrl = "https://github.com/${GITHUB_REPO}/releases/latest"'),
+    false
+  );
+  assert.equal(androidScript.includes('release.optString("html_url"'), false);
+  assert.ok(androidScript.includes('lowerPath.endsWith("/releases/latest")'));
+  assert.ok(androidScript.includes('ApkUpdateDownloader.startDirectApkDownload'));
+  assert.ok(androidScript.includes('UpdateDownloadReceiver'));
+  assert.ok(androidScript.includes('ApkDownloadCompleteReceiver'));
+  assert.ok(androidScript.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
 });
 
 async function runAsyncTests() {

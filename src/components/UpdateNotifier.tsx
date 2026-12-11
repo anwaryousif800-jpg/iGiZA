@@ -112,9 +112,27 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
   const lastAutoCheckAtRef = useRef(0);
 
   const webOrPwa = isWebOrPwaRuntime();
+  const isNative = isNativeMobileApp();
   const isElectron = isDesktopApp();
   const desktopLiveSupported = canApplyDesktopLiveUpdate();
   const logoIconUrl = `${import.meta.env.BASE_URL}giza-logo.png`;
+
+  const triggerNativeApkDownload = useCallback(
+    (downloadUrl: string, versionLabel: string) => {
+      const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
+      if (bridge && typeof bridge.downloadAndInstallApk === 'function') {
+        const started = bridge.downloadAndInstallApk(downloadUrl, versionLabel);
+        if (started) {
+          onNotify?.(
+            `جارٍ تحميل التحديث ${versionLabel} مباشرةً... ستظهر شاشة التثبيت تلقائياً فور انتهاء التحميل.`
+          );
+          return true;
+        }
+      }
+      return false;
+    },
+    [onNotify]
+  );
 
   const fireUpdateOsNotification = useCallback(
     (versionLabel: string) => {
@@ -360,14 +378,26 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
               </a>
             )}
           </>
-        ) : (
+        ) : isNative && updateInfo?.downloadUrl ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (!triggerNativeApkDownload(updateInfo.downloadUrl, targetVersionLabel)) {
+                onNotify?.('تعذر بدء تحميل التحديث المباشر حالياً. حاول مرة أخرى بعد قليل.');
+              }
+            }}
+            className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4 text-[#042F24]" />
+            <span>تحميل وتثبيت التحديث الآن</span>
+          </button>
+        ) : updateInfo?.downloadUrl ? (
           <a
-            href={updateInfo?.downloadUrl || '#'}
-            target="_blank"
-            rel="noopener noreferrer"
+            href={updateInfo.downloadUrl}
+            download
             onClick={() =>
               onNotify?.(
-                `جارٍ فتح تحميل الإصدار المحدث ${targetVersionLabel} — اضغط على الملف بعد التحميل للتحديث مباشرةً.`
+                `جارٍ تحميل الإصدار المحدث ${targetVersionLabel} — اضغط على الملف بعد التحميل للتحديث مباشرةً.`
               )
             }
             className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
@@ -375,7 +405,7 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
             <Download className="w-4 h-4 text-[#042F24]" />
             <span>تحميل التحديث الآن</span>
           </a>
-        )}
+        ) : null}
         <button
           type="button"
           onClick={handleDismiss}
@@ -404,6 +434,7 @@ interface NativeBridgeWindow extends Window {
   GizaNativeNotifications?: {
     getClosedAppStatus?: () => string;
     requestClosedAppPermissions?: () => void;
+    downloadAndInstallApk?: (downloadUrl: string, versionLabel: string) => boolean;
   };
 }
 
@@ -730,17 +761,36 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
                 : `تحديث تلقائي (v${foundUpdate?.latestVersion})`}
             </span>
           </button>
-        ) : (
-          <a
-            href={foundUpdate?.downloadUrl || '#'}
-            target="_blank"
-            rel="noopener noreferrer"
+        ) : isNative && foundUpdate?.downloadUrl ? (
+          <button
+            type="button"
+            onClick={() => {
+              const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
+              const started =
+                bridge && typeof bridge.downloadAndInstallApk === 'function'
+                  ? bridge.downloadAndInstallApk(foundUpdate.downloadUrl, `v${foundUpdate.latestVersion}`)
+                  : false;
+              onNotify(
+                started
+                  ? `جارٍ تحميل التحديث v${foundUpdate.latestVersion} مباشرةً... ستظهر نافذة التثبيت فور انتهاء التحميل.`
+                  : 'تعذر بدء تحميل التحديث المباشر حالياً. حاول مرة أخرى بعد قليل.'
+              );
+            }}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>تحديث متاح (v{foundUpdate?.latestVersion})</span>
+            <span>تحديث متاح (v{foundUpdate.latestVersion})</span>
+          </button>
+        ) : foundUpdate?.downloadUrl ? (
+          <a
+            href={foundUpdate.downloadUrl}
+            download
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-l from-[#F1D78C] to-[#D4AF37] text-[#042F24] text-xs font-extrabold transition-opacity hover:opacity-95 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>تحديث متاح (v{foundUpdate.latestVersion})</span>
           </a>
-        )
+        ) : null
       ) : (
         <button
           type="button"
@@ -816,8 +866,8 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
                       isElectron && desktopLiveSupported && rel.liveBundleUrl
                     );
                     const downloadFallback = isElectron
-                      ? rel.exeDownloadUrl || rel.releasePageUrl
-                      : rel.apkDownloadUrl || rel.releasePageUrl;
+                      ? rel.exeDownloadUrl
+                      : rel.apkDownloadUrl;
                     return (
                       <div
                         key={rel.tag}
@@ -842,14 +892,32 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
                           >
                             {rollingBackVersion === rel.version ? 'جارٍ...' : 'استرجاع'}
                           </button>
+                        ) : downloadFallback && isNative ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
+                              const started =
+                                bridge && typeof bridge.downloadAndInstallApk === 'function'
+                                  ? bridge.downloadAndInstallApk(downloadFallback, `v${rel.version}`)
+                                  : false;
+                              onNotify(
+                                started
+                                  ? `جارٍ تحميل إصدار البروفا v${rel.version} مباشرةً...`
+                                  : 'تعذر بدء تحميل هذا الإصدار حالياً.'
+                              );
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                          >
+                            تحميل APK
+                          </button>
                         ) : downloadFallback ? (
                           <a
                             href={downloadFallback}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            download
                             className="px-2 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-white text-[10px] font-bold shrink-0"
                           >
-                            {isNative ? 'تحميل APK' : 'تحميل'}
+                            تحميل
                           </a>
                         ) : null}
                       </div>
@@ -860,8 +928,8 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
 
               {isNative && (
                 <p className="text-[9.5px] text-white/65 leading-relaxed px-0.5">
-                  للرجوع على الأندرويد بدون مسح البيانات: شغّل <b>Rollback Beta</b> من GitHub
-                  Actions ليصلك تلقائياً كتحديث جديد.
+                  للاسترجاع على الأندرويد بدون مسح البيانات: شغّل أمر الاسترجاع من لوحة الإدارة
+                  ليصلك تلقائياً كتحديث مباشر.
                 </p>
               )}
             </div>

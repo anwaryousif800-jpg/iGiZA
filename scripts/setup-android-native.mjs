@@ -69,6 +69,7 @@ function updateAndroidManifest() {
     'android.permission.USE_EXACT_ALARM',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING',
+    'android.permission.REQUEST_INSTALL_PACKAGES',
   ];
 
   const missingPerms = permissions
@@ -84,7 +85,7 @@ function updateAndroidManifest() {
     xml = xml.replace('<application', '<application\n        android:hardwareAccelerated="true"');
   }
 
-  // Register GizaPushListenerService (survives "Close All"), FCM Messaging Service, and receivers
+  // Register GizaPushListenerService (survives "Close All"), FCM Messaging Service, APK updater FileProvider, and receivers
   if (!xml.includes('GizaPushListenerService')) {
     const servicesAndReceiversXml = `
         <meta-data
@@ -96,6 +97,16 @@ function updateAndroidManifest() {
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_color"
             android:resource="@color/giza_emerald" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${APPLICATION_ID}.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/giza_update_paths" />
+        </provider>
 
         <service
             android:name=".GizaPushListenerService"
@@ -127,6 +138,18 @@ function updateAndroidManifest() {
             android:name=".UpdateAlarmReceiver"
             android:enabled="true"
             android:exported="false" />
+        <receiver
+            android:name=".UpdateDownloadReceiver"
+            android:enabled="true"
+            android:exported="false" />
+        <receiver
+            android:name=".ApkDownloadCompleteReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
+        </receiver>
     </application>`;
     xml = xml.replace('</application>', servicesAndReceiversXml);
   }
@@ -1438,16 +1461,19 @@ public class GizaPushListenerService extends Service {
                 pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
             }
 
-            Intent clickIntent;
-            if (downloadUrl != null && !downloadUrl.isEmpty()) {
-                clickIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
-                clickIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent contentPending;
+            if (ApkUpdateDownloader.isDirectApkDownloadUrl(downloadUrl)) {
+                Intent downloadTrigger = new Intent(this, UpdateDownloadReceiver.class);
+                downloadTrigger.setAction(UpdateDownloadReceiver.ACTION_START_APK_DOWNLOAD);
+                downloadTrigger.putExtra(UpdateDownloadReceiver.EXTRA_DOWNLOAD_URL, downloadUrl);
+                downloadTrigger.putExtra(UpdateDownloadReceiver.EXTRA_VERSION, title);
+                contentPending = PendingIntent.getBroadcast(this, alertNotifId, downloadTrigger, pendingFlags);
             } else {
-                clickIntent = new Intent(this, MainActivity.class);
+                Intent clickIntent = new Intent(this, MainActivity.class);
                 clickIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 clickIntent.putExtra(EXTRA_DISMISS_ALERT, true);
+                contentPending = PendingIntent.getActivity(this, alertNotifId, clickIntent, pendingFlags);
             }
-            PendingIntent contentPending = PendingIntent.getActivity(this, alertNotifId, clickIntent, pendingFlags);
 
             Intent dismissIntent = new Intent(this, GizaPushListenerService.class);
             dismissIntent.setAction(ACTION_DISMISS_FULL_COLOR_ALERT);
@@ -1603,7 +1629,6 @@ import java.util.Map;
 public class GizaFirebaseMessagingService extends FirebaseMessagingService {
     private static final String TAG = "GizaFCMService";
     public static final String UPDATES_TOPIC = "${FCM_TOPIC}";
-    private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
 
     @Override
     public void onNewToken(@NonNull String token) {
@@ -1665,14 +1690,15 @@ public class GizaFirebaseMessagingService extends FirebaseMessagingService {
                 return;
             }
 
-            // Case 2: App Update Push Notification (opens APK download directly)
+            // Case 2: App Update Push Notification (strict direct APK download only — NEVER open GitHub repo page)
             String latestVersion = data.get("version");
             String versionCodeStr = data.get("version_code");
             String tag = data.get("tag");
             String downloadUrl = data.get("download_url");
 
-            if (downloadUrl == null || !downloadUrl.startsWith(ALLOWED_URL_PREFIX)) {
-                downloadUrl = "https://github.com/${GITHUB_REPO}/releases/latest";
+            if (!ApkUpdateDownloader.isDirectApkDownloadUrl(downloadUrl)) {
+                Log.w(TAG, "Ignoring update push without a verified direct APK download URL.");
+                return;
             }
 
             if (versionCodeStr != null && !versionCodeStr.isEmpty()) {
@@ -1778,7 +1804,7 @@ public class UpdateCheckWorker extends Worker {
     private static final boolean IS_BETA_CHANNEL = ${IS_BETA ? 'true' : 'false'};
     private static final String FIREBASE_PROJECT_ID = "${FIREBASE_PROJECT_ID}";
     private static final String FIRESTORE_DATABASE_ID = "${FIRESTORE_DATABASE_ID}";
-    private static final int NOTIFICATION_ID = 202601;
+    public static final int NOTIFICATION_ID = 202601;
     private static final String TAG = "GizaUpdateWorker";
 
     public UpdateCheckWorker(@NonNull Context context, @NonNull WorkerParameters params) {
@@ -2039,10 +2065,8 @@ public class UpdateCheckWorker extends Worker {
         return release.optBoolean("prerelease", false) || tag.startsWith("beta-");
     }
 
-    private static boolean isTrustedGithubUrl(String url) {
-        if (url == null || url.trim().isEmpty()) return false;
-        String lower = url.trim().toLowerCase();
-        return lower.startsWith(("https://github.com/" + GITHUB_REPO + "/").toLowerCase());
+    private static boolean isTrustedDirectApkUrl(String url) {
+        return ApkUpdateDownloader.isDirectApkDownloadUrl(url);
     }
 
     private static JSONObject fetchLatestFromStaticManifest(String manifestUrl) {
@@ -2052,15 +2076,31 @@ public class UpdateCheckWorker extends Worker {
             JSONObject root = new JSONObject(raw);
             JSONObject channelObj = root.optJSONObject(IS_BETA_CHANNEL ? "beta" : "production");
             if (channelObj == null) return null;
+
+            JSONObject selected = null;
             JSONObject latest = channelObj.optJSONObject("latest");
-            if (latest == null) return null;
-            String tag = latest.optString("tag", "").trim();
+            if (latest != null && isTrustedDirectApkUrl(latest.optString("apkDownloadUrl", ""))) {
+                selected = latest;
+            }
+            if (selected == null) {
+                JSONArray history = channelObj.optJSONArray("history");
+                if (history != null) {
+                    for (int i = 0; i < history.length(); i++) {
+                        JSONObject item = history.optJSONObject(i);
+                        if (item != null && isTrustedDirectApkUrl(item.optString("apkDownloadUrl", ""))) {
+                            selected = item;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (selected == null) return null;
+            String tag = selected.optString("tag", "").trim();
             if (tag.isEmpty()) return null;
 
             JSONObject normalized = new JSONObject();
             normalized.put("tag_name", tag);
-            normalized.put("apkDownloadUrl", latest.optString("apkDownloadUrl", ""));
-            normalized.put("html_url", latest.optString("releasePageUrl", ""));
+            normalized.put("apkDownloadUrl", selected.optString("apkDownloadUrl", "").trim());
             return normalized;
         } catch (Exception ignored) {
             return null;
@@ -2209,7 +2249,7 @@ public class UpdateCheckWorker extends Worker {
 
     private static String extractApkDownloadUrl(JSONObject release) {
         String directApk = release.optString("apkDownloadUrl", "").trim();
-        if (isTrustedGithubUrl(directApk)) {
+        if (isTrustedDirectApkUrl(directApk)) {
             return directApk;
         }
         JSONArray assets = release.optJSONArray("assets");
@@ -2220,8 +2260,8 @@ public class UpdateCheckWorker extends Worker {
                 if (asset == null) continue;
                 String name = asset.optString("name", "").toLowerCase();
                 if (name.endsWith(".apk")) {
-                    String url = asset.optString("browser_download_url", "");
-                    if (!isTrustedGithubUrl(url)) continue;
+                    String url = asset.optString("browser_download_url", "").trim();
+                    if (!isTrustedDirectApkUrl(url)) continue;
                     boolean isBetaAsset = name.contains("beta");
                     if (IS_BETA_CHANNEL == isBetaAsset) {
                         return url;
@@ -2232,9 +2272,8 @@ public class UpdateCheckWorker extends Worker {
                 }
             }
         }
-        if (!fallbackApk.isEmpty()) return fallbackApk;
-        String htmlUrl = release.optString("html_url", "").trim();
-        return isTrustedGithubUrl(htmlUrl) ? htmlUrl : "";
+        // Strictly return direct .apk asset URL only — NEVER fall back to GitHub HTML release page
+        return fallbackApk;
     }
 
     private static long parseBuildCodeFromTag(String version) {
@@ -2274,6 +2313,9 @@ public class UpdateCheckWorker extends Worker {
         @NonNull String body,
         @NonNull String downloadUrl
     ) {
+        if (!ApkUpdateDownloader.isDirectApkDownloadUrl(downloadUrl)) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -2290,14 +2332,17 @@ public class UpdateCheckWorker extends Worker {
 
         String activeChannelId = GizaNotificationStyleHelper.resolveChannelIdForCurrentPrefs(context);
 
-        Intent downloadIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
-        downloadIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Route tap directly to UpdateDownloadReceiver -> Android DownloadManager + Package Installer (ZERO browser / ZERO GitHub page!)
+        Intent downloadIntent = new Intent(context, UpdateDownloadReceiver.class);
+        downloadIntent.setAction(UpdateDownloadReceiver.ACTION_START_APK_DOWNLOAD);
+        downloadIntent.putExtra(UpdateDownloadReceiver.EXTRA_DOWNLOAD_URL, downloadUrl);
+        downloadIntent.putExtra(UpdateDownloadReceiver.EXTRA_VERSION, title);
 
         int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             pendingFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
-        PendingIntent downloadPendingIntent = PendingIntent.getActivity(
+        PendingIntent downloadPendingIntent = PendingIntent.getBroadcast(
             context,
             NOTIFICATION_ID,
             downloadIntent,
@@ -2312,7 +2357,7 @@ public class UpdateCheckWorker extends Worker {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setContentIntent(downloadPendingIntent)
-            .addAction(0, "تحميل التحديث الآن", downloadPendingIntent);
+            .addAction(0, "تحميل وتثبيت التحديث الآن", downloadPendingIntent);
 
         GizaNotificationStyleHelper.applyStyledNotification(context, builder, title, body, false);
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build());
@@ -2618,7 +2663,6 @@ public class MainActivity extends BridgeActivity {
     private static final int REQ_POST_NOTIFICATIONS = 4012;
     private static final int REQ_PICK_RINGTONE = 4025;
     private static final String KEY_ASKED_BATTERY_OPT = "asked_battery_optimization_v1";
-    private static final String ALLOWED_URL_PREFIX = "https://github.com/${GITHUB_REPO}/";
     private volatile boolean fcmSubscribed = false;
     private TextToSpeech arabicTts = null;
     private volatile boolean ttsReady = false;
@@ -2627,6 +2671,15 @@ public class MainActivity extends BridgeActivity {
     private Ringtone activePreviewRingtone = null;
 
     public class GizaNativeNotificationsBridge {
+        @JavascriptInterface
+        public boolean downloadAndInstallApk(String downloadUrl, String versionLabel) {
+            return ApkUpdateDownloader.startDirectApkDownload(
+                MainActivity.this,
+                downloadUrl,
+                versionLabel
+            );
+        }
+
         @JavascriptInterface
         public void notifyAdminMessage(String id, String title, String body) {
             if (title == null || body == null) return;
@@ -3182,6 +3235,7 @@ public class MainActivity extends BridgeActivity {
         if (!fcmSubscribed) {
             subscribeToInstantUpdatePush();
         }
+        ApkUpdateDownloader.resumePendingInstallIfAllowed(this);
     }
 
     @Override
@@ -3249,15 +3303,10 @@ public class MainActivity extends BridgeActivity {
         Bundle extras = intent.getExtras();
         if (extras == null) return;
         String downloadUrl = extras.getString("download_url", "");
-        if (downloadUrl != null && downloadUrl.startsWith(ALLOWED_URL_PREFIX)) {
+        String version = extras.getString("version", "");
+        if (ApkUpdateDownloader.isDirectApkDownloadUrl(downloadUrl)) {
             intent.removeExtra("download_url");
-            try {
-                Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl));
-                browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(browserIntent);
-            } catch (Exception e) {
-                Log.w(TAG, "Could not launch update download URL: " + e.getMessage());
-            }
+            ApkUpdateDownloader.startDirectApkDownload(this, downloadUrl, version);
         }
     }
 
@@ -3335,20 +3384,476 @@ public class MainActivity extends BridgeActivity {
 }
 `;
 
+  // 7. ApkUpdateDownloader.java — Direct background APK DownloadManager + FileProvider Auto-Installer (ZERO browser / ZERO GitHub page exposure)
+  const apkDownloaderJava = `package ${PACKAGE_NAME};
+
+import android.app.DownloadManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
+
+public final class ApkUpdateDownloader {
+    private static final String TAG = "GizaApkDownloader";
+    private static final String DIRECT_APK_PREFIX = "https://github.com/${GITHUB_REPO}/releases/download/";
+    private static final String FILE_PROVIDER_AUTHORITY = "${APPLICATION_ID}.updateprovider";
+    private static final String PREFS_NAME = "giza_apk_updater_prefs";
+    private static final String KEY_PENDING_DOWNLOAD_ID = "pending_download_id";
+    private static final String KEY_PENDING_APK_PATH = "pending_apk_path";
+    private static final String KEY_WAITING_INSTALL_PERM = "waiting_install_perm";
+    private static final long MIN_VALID_APK_BYTES = 100_000L;
+
+    private ApkUpdateDownloader() {}
+
+    public static boolean isDirectApkDownloadUrl(@Nullable String rawUrl) {
+        if (rawUrl == null) return false;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty() || trimmed.contains(" ") || trimmed.contains("..")) {
+            return false;
+        }
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith(DIRECT_APK_PREFIX.toLowerCase(Locale.ROOT))) {
+            return false;
+        }
+        try {
+            Uri uri = Uri.parse(trimmed);
+            if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null || !"github.com".equalsIgnoreCase(host)) return false;
+            String path = uri.getPath();
+            if (path == null) return false;
+            String lowerPath = path.toLowerCase(Locale.ROOT);
+            if (!lowerPath.endsWith(".apk")) return false;
+            if (lowerPath.contains("/releases/tag/") || lowerPath.endsWith("/releases/latest")) {
+                return false;
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isTrustedRedirectUrl(@Nullable String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl.trim());
+            if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null) return false;
+            String lowerHost = host.toLowerCase(Locale.ROOT);
+            return "github.com".equals(lowerHost)
+                || "objects.githubusercontent.com".equals(lowerHost)
+                || "release-assets.githubusercontent.com".equals(lowerHost)
+                || "github-releases.githubusercontent.com".equals(lowerHost)
+                || lowerHost.endsWith(".githubusercontent.com");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static void showToast(@NonNull Context context, @NonNull String message) {
+        final Context appCtx = context.getApplicationContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                Toast.makeText(appCtx, message, Toast.LENGTH_LONG).show();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static void cleanupOldApks(@Nullable File downloadsDir) {
+        if (downloadsDir == null || !downloadsDir.exists()) return;
+        File[] existing = downloadsDir.listFiles();
+        if (existing == null) return;
+        for (File f : existing) {
+            if (f != null && f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                try {
+                    f.delete();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String extractSafeApkFileName(@NonNull String cleanUrl, @Nullable String versionLabel) {
+        String candidate = "";
+        try {
+            Uri uri = Uri.parse(cleanUrl);
+            String last = uri != null ? uri.getLastPathSegment() : null;
+            if (last != null && last.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                candidate = last;
+            }
+        } catch (Exception ignored) {
+        }
+        if (candidate.isEmpty()) {
+            String safeVer = versionLabel != null
+                ? versionLabel.replaceAll("[^a-zA-Z0-9._-]", "")
+                : String.valueOf(System.currentTimeMillis());
+            candidate = "giza-quality-update-" + (safeVer.isEmpty() ? "latest" : safeVer) + ".apk";
+        }
+        candidate = candidate.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!candidate.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            candidate = candidate + ".apk";
+        }
+        return candidate;
+    }
+
+    public static boolean startDirectApkDownload(
+        @NonNull Context context,
+        @Nullable String rawUrl,
+        @Nullable String versionLabel
+    ) {
+        if (!isDirectApkDownloadUrl(rawUrl)) {
+            Log.w(TAG, "Blocked non-APK or untrusted update download URL.");
+            showToast(context, "رابط التحديث غير جاهز بعد. يرجى المحاولة بعد قليل.");
+            return false;
+        }
+
+        final Context appCtx = context.getApplicationContext();
+        final String cleanUrl = rawUrl.trim();
+        final String fileName = extractSafeApkFileName(cleanUrl, versionLabel);
+        final File downloadsDir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        if (downloadsDir == null) {
+            showToast(context, "تعذر تجهيز مجلد التنزيل على الهاتف.");
+            return false;
+        }
+        if (!downloadsDir.exists()) {
+            downloadsDir.mkdirs();
+        }
+        cleanupOldApks(downloadsDir);
+        final File targetFile = new File(downloadsDir, fileName);
+
+        try {
+            DownloadManager dm = (DownloadManager) appCtx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(cleanUrl));
+                req.setTitle("تحديث ${APP_DISPLAY_NAME}");
+                req.setDescription("جارٍ تنزيل الإصدار المحدث مباشرةً — سيفتح التثبيت تلقائياً");
+                req.setMimeType("application/vnd.android.package-archive");
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setAllowedOverMetered(true);
+                req.setAllowedOverRoaming(true);
+                req.setDestinationInExternalFilesDir(appCtx, Environment.DIRECTORY_DOWNLOADS, fileName);
+
+                long downloadId = dm.enqueue(req);
+                SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit()
+                    .putLong(KEY_PENDING_DOWNLOAD_ID, downloadId)
+                    .putString(KEY_PENDING_APK_PATH, targetFile.getAbsolutePath())
+                    .putBoolean(KEY_WAITING_INSTALL_PERM, false)
+                    .apply();
+
+                showToast(appCtx, "جارٍ تحميل التحديث الآن... ستظهر نافذة التثبيت تلقائياً فور انتهاء التنزيل.");
+                return true;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "DownloadManager unavailable, falling back to direct native stream: " + e.getMessage());
+        }
+
+        // Fallback: direct native HTTPS stream download (still ZERO browser / ZERO GitHub page exposure)
+        showToast(appCtx, "جارٍ تحميل التحديث مباشرةً...");
+        new Thread(() -> downloadViaHttpAndInstall(appCtx, cleanUrl, targetFile)).start();
+        return true;
+    }
+
+    private static void downloadViaHttpAndInstall(
+        @NonNull Context appCtx,
+        @NonNull String startUrl,
+        @NonNull File targetFile
+    ) {
+        HttpURLConnection conn = null;
+        try {
+            String currentUrl = startUrl;
+            for (int redirects = 0; redirects < 6; redirects++) {
+                boolean allowed = (redirects == 0)
+                    ? isDirectApkDownloadUrl(currentUrl)
+                    : isTrustedRedirectUrl(currentUrl);
+                if (!allowed) {
+                    showToast(appCtx, "تم حظر رابط تحويل غير موثوق أثناء تحميل التحديث.");
+                    return;
+                }
+                URL url = new URL(currentUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", "GizaQualityUpdater-Android");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(45000);
+
+                int code = conn.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        showToast(appCtx, "تعذر إكمال تحميل التحديث حالياً.");
+                        return;
+                    }
+                    currentUrl = location.trim();
+                    continue;
+                }
+                if (code != 200) {
+                    showToast(appCtx, "ملف التحديث غير متاح حالياً (رمز " + code + ").");
+                    return;
+                }
+
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(targetFile)) {
+                    byte[] buffer = new byte[16384];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    out.flush();
+                }
+
+                if (isValidApkBinary(targetFile)) {
+                    launchApkInstaller(appCtx, targetFile);
+                } else {
+                    targetFile.delete();
+                    showToast(appCtx, "ملف التحديث غير مكتمل. يرجى إعادة المحاولة.");
+                }
+                return;
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Direct HTTP APK download failed: " + e.getMessage());
+            showToast(appCtx, "تعذر تحميل التحديث. تأكد من استقرار الإنترنت ثم أعد المحاولة.");
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static boolean isValidApkBinary(@Nullable File file) {
+        if (file == null || !file.exists() || !file.isFile() || file.length() < MIN_VALID_APK_BYTES) {
+            return false;
+        }
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] header = new byte[4];
+            int count = fis.read(header);
+            // APK files are ZIP archives starting with PK (0x50 0x4B 0x03 0x04)
+            return count == 4 && header[0] == 0x50 && header[1] == 0x4B;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static void handleDownloadComplete(@NonNull Context context, long completedId) {
+        if (completedId <= 0) return;
+        Context appCtx = context.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long pendingId = prefs.getLong(KEY_PENDING_DOWNLOAD_ID, -1L);
+        if (pendingId <= 0 || pendingId != completedId) {
+            return;
+        }
+
+        String apkPath = prefs.getString(KEY_PENDING_APK_PATH, "");
+        prefs.edit().remove(KEY_PENDING_DOWNLOAD_ID).apply();
+
+        try {
+            DownloadManager dm = (DownloadManager) appCtx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm != null) {
+                DownloadManager.Query query = new DownloadManager.Query().setFilterById(completedId);
+                try (Cursor cursor = dm.query(query)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                        if (statusCol >= 0) {
+                            int status = cursor.getInt(statusCol);
+                            if (status != DownloadManager.STATUS_SUCCESSFUL) {
+                                showToast(appCtx, "تعذر إكمال تحميل التحديث. حاول مجدداً عند استقرار الإنترنت.");
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Download status check skipped: " + e.getMessage());
+        }
+
+        if (apkPath == null || apkPath.trim().isEmpty()) {
+            return;
+        }
+        File apkFile = new File(apkPath);
+        if (!isValidApkBinary(apkFile)) {
+            try {
+                apkFile.delete();
+            } catch (Exception ignored) {
+            }
+            showToast(appCtx, "ملف التحديث غير مكتمل. يرجى إعادة المحاولة.");
+            return;
+        }
+
+        launchApkInstaller(appCtx, apkFile);
+    }
+
+    public static void launchApkInstaller(@NonNull Context context, @NonNull File apkFile) {
+        Context appCtx = context.getApplicationContext();
+        if (!isValidApkBinary(apkFile)) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (!appCtx.getPackageManager().canRequestPackageInstalls()) {
+                SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit()
+                    .putString(KEY_PENDING_APK_PATH, apkFile.getAbsolutePath())
+                    .putBoolean(KEY_WAITING_INSTALL_PERM, true)
+                    .apply();
+                showToast(appCtx, "فعّل خيار «السماح من هذا المصدر» لتثبيت التحديث تلقائياً.");
+                try {
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + appCtx.getPackageName())
+                    );
+                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    appCtx.startActivity(permIntent);
+                } catch (Exception e) {
+                    Log.w(TAG, "Could not open unknown app sources settings: " + e.getMessage());
+                }
+                return;
+            }
+        }
+
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERM, false).apply();
+
+        try {
+            Uri contentUri = FileProvider.getUriForFile(appCtx, FILE_PROVIDER_AUTHORITY, apkFile);
+            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+            installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+            installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            appCtx.startActivity(installIntent);
+        } catch (Exception e) {
+            Log.e(TAG, "Failed launching native APK installer: " + e.getMessage());
+            showToast(appCtx, "تم تنزيل التحديث بنجاح. افتحه من شريط التنزيلات لإكمال التثبيت.");
+        }
+    }
+
+    public static void resumePendingInstallIfAllowed(@NonNull Context context) {
+        Context appCtx = context.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_WAITING_INSTALL_PERM, false)) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && !appCtx.getPackageManager().canRequestPackageInstalls()) {
+            return;
+        }
+        String apkPath = prefs.getString(KEY_PENDING_APK_PATH, "");
+        prefs.edit().putBoolean(KEY_WAITING_INSTALL_PERM, false).apply();
+        if (apkPath != null && !apkPath.trim().isEmpty()) {
+            File apkFile = new File(apkPath);
+            if (isValidApkBinary(apkFile)) {
+                launchApkInstaller(appCtx, apkFile);
+            }
+        }
+    }
+}
+`;
+
+  // 8. UpdateDownloadReceiver.java — Handles notification tap directly to start silent APK download (NO browser!)
+  const updateDownloadReceiverJava = `package ${PACKAGE_NAME};
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+import androidx.core.app.NotificationManagerCompat;
+
+public class UpdateDownloadReceiver extends BroadcastReceiver {
+    public static final String ACTION_START_APK_DOWNLOAD = "${PACKAGE_NAME}.ACTION_START_APK_DOWNLOAD";
+    public static final String EXTRA_DOWNLOAD_URL = "giza_update_download_url";
+    public static final String EXTRA_VERSION = "giza_update_version";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        if (!ACTION_START_APK_DOWNLOAD.equals(intent.getAction())) return;
+
+        try {
+            NotificationManagerCompat.from(context).cancel(UpdateCheckWorker.NOTIFICATION_ID);
+            GizaPushListenerService.dismissFullColorAlert(context);
+        } catch (Exception ignored) {
+        }
+
+        String downloadUrl = intent.getStringExtra(EXTRA_DOWNLOAD_URL);
+        String version = intent.getStringExtra(EXTRA_VERSION);
+        ApkUpdateDownloader.startDirectApkDownload(context, downloadUrl, version);
+    }
+}
+`;
+
+  // 9. ApkDownloadCompleteReceiver.java — Auto-launches Android Package Installer the second APK finishes downloading
+  const downloadCompleteReceiverJava = `package ${PACKAGE_NAME};
+
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+public class ApkDownloadCompleteReceiver extends BroadcastReceiver {
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        if (!DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction())) return;
+        long completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+        if (completedId > 0) {
+            ApkUpdateDownloader.handleDownloadComplete(context, completedId);
+        }
+    }
+}
+`;
+
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaNotificationStyleHelper.java'), styleHelperJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaPushListenerService.java'), pushListenerServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'GizaFirebaseMessagingService.java'), fcmServiceJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateCheckWorker.java'), workerJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateAlarmReceiver.java'), alarmReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'BootUpdateReceiver.java'), receiverJava, 'utf8');
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'ApkUpdateDownloader.java'), apkDownloaderJava, 'utf8');
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'UpdateDownloadReceiver.java'), updateDownloadReceiverJava, 'utf8');
+  fs.writeFileSync(path.join(PACKAGE_DIR, 'ApkDownloadCompleteReceiver.java'), downloadCompleteReceiverJava, 'utf8');
   fs.writeFileSync(path.join(PACKAGE_DIR, 'MainActivity.java'), mainActivityJava, 'utf8');
-  console.log('Generated GizaNotificationStyleHelper + GizaPushListenerService + FCM + Firestore closed-app notification classes.');
+  console.log('Generated GizaNotificationStyleHelper + GizaPushListenerService + Direct APK Updater + FCM + Firestore closed-app notification classes.');
+}
+
+function writeUpdateFileProviderPaths() {
+  const xmlDir = path.join('android', 'app', 'src', 'main', 'res', 'xml');
+  fs.mkdirSync(xmlDir, { recursive: true });
+  const xmlContent = `<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="apk_updates" path="Download/" />
+</paths>
+`;
+  fs.writeFileSync(path.join(xmlDir, 'giza_update_paths.xml'), xmlContent, 'utf8');
+  console.log('Wrote android/app/src/main/res/xml/giza_update_paths.xml for native APK installation.');
 }
 
 updateAndroidManifest();
 updateGradleFiles();
 updateStringsAndColorsXml();
 updateStylesXml();
+writeUpdateFileProviderPaths();
 writeNativeWavRingtones();
 writeNativeNotificationLayoutsAndDrawables();
 writeNativeNotificationClasses();

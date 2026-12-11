@@ -31,7 +31,7 @@ const APP_ID = IS_BETA ? 'edu.giza.quality.desktop.beta' : 'edu.giza.quality.des
 const APP_TITLE = IS_BETA
   ? 'وحدة الجودة (بروفا) - معهد الجيزة'
   : 'وحدة ضمان الجودة - معهد الجيزة';
-const TRUSTED_GITHUB_PREFIX = `https://github.com/${CHANNEL_CONFIG.repo.toLowerCase()}/`;
+const TRUSTED_GITHUB_PREFIX = `https://github.com/${CHANNEL_CONFIG.repo.toLowerCase()}/releases/download/`;
 
 app.setAppUserModelId(APP_ID);
 app.setName(APP_TITLE);
