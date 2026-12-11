@@ -2634,6 +2634,8 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
@@ -2661,6 +2663,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends BridgeActivity {
     private static final String TAG = "GizaMainActivity";
@@ -2671,6 +2674,8 @@ public class MainActivity extends BridgeActivity {
     private TextToSpeech arabicTts = null;
     private volatile boolean ttsReady = false;
     private volatile String pendingTtsText = null;
+    private volatile String activeVoiceProfile = "warm_male";
+    private volatile float activeSpeechRate = 0.96f;
     private WebView printWebViewRef = null;
     private Ringtone activePreviewRingtone = null;
 
@@ -3122,15 +3127,28 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void speakArabic(String text) {
+            speakArabicWithProfile(text, activeVoiceProfile, activeSpeechRate);
+        }
+
+        @JavascriptInterface
+        public void speakArabicWithProfile(String text, String profileId, float speechRate) {
             if (text == null || text.trim().isEmpty()) return;
             String clean = text.trim();
             if (clean.length() > 3500) {
                 clean = clean.substring(0, 3500);
             }
+            final String safeProfile = (profileId != null && !profileId.trim().isEmpty())
+                ? profileId.trim()
+                : "warm_male";
+            final float safeRate = Math.max(0.85f, Math.min(1.15f, speechRate > 0f ? speechRate : 0.96f));
+            activeVoiceProfile = safeProfile;
+            activeSpeechRate = safeRate;
+
             final String finalText = clean;
             runOnUiThread(() -> {
                 initArabicTts();
                 if (ttsReady && arabicTts != null) {
+                    applyHumanArabicVoice(safeProfile, safeRate);
                     arabicTts.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "giza_tts_" + System.currentTimeMillis());
                 } else {
                     pendingTtsText = finalText;
@@ -3152,30 +3170,137 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void notifyWebViewTtsEnded() {
+        runOnUiThread(() -> {
+            try {
+                if (this.bridge != null && this.bridge.getWebView() != null) {
+                    this.bridge.getWebView().evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('giza-native-tts-ended'));",
+                        null
+                    );
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void applyHumanArabicVoice(String profileId, float speechRate) {
+        if (arabicTts == null) return;
+        boolean wantFemale = "warm_female".equals(profileId) || "clear_female".equals(profileId);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                Set<Voice> voices = arabicTts.getVoices();
+                Voice bestVoice = null;
+                int bestScore = Integer.MIN_VALUE;
+                if (voices != null) {
+                    for (Voice v : voices) {
+                        if (v == null || v.getLocale() == null) continue;
+                        String lang = v.getLocale().getLanguage();
+                        if (lang == null || !lang.toLowerCase(Locale.ROOT).startsWith("ar")) continue;
+                        Set<String> features = v.getFeatures();
+                        if (features != null && features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) {
+                            continue;
+                        }
+                        int score = 0;
+                        int quality = v.getQuality();
+                        if (quality >= Voice.QUALITY_VERY_HIGH) score += 140;
+                        else if (quality >= Voice.QUALITY_HIGH) score += 100;
+                        else if (quality >= Voice.QUALITY_NORMAL) score += 40;
+                        else score -= 40;
+
+                        String vName = v.getName() != null ? v.getName().toLowerCase(Locale.ROOT) : "";
+                        // Google's network/neural Arabic voices sound dramatically more lifelike than local legacy voices
+                        if (v.isNetworkConnectionRequired() || vName.contains("network") || vName.contains("neural") || vName.contains("wavenet")) {
+                            score += 90;
+                        }
+                        String country = v.getLocale().getCountry() != null ? v.getLocale().getCountry().toUpperCase(Locale.ROOT) : "";
+                        if ("EG".equals(country)) score += 45;
+                        else if ("SA".equals(country) || "AE".equals(country) || "XA".equals(country)) score += 20;
+
+                        // Match Google Arabic voice gender hints (ard/arc/male vs arz/are/female)
+                        boolean looksFemale = vName.contains("female") || vName.contains("arz") || vName.contains("are") || vName.contains("salma") || vName.contains("laila");
+                        boolean looksMale = vName.contains("male") || vName.contains("ard") || vName.contains("arc") || vName.contains("shakir") || vName.contains("hamed");
+                        if (wantFemale) {
+                            if (looksFemale) score += 35;
+                            else if (looksMale) score -= 15;
+                        } else {
+                            if (looksMale) score += 35;
+                            else if (looksFemale) score -= 15;
+                        }
+
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestVoice = v;
+                        }
+                    }
+                }
+                if (bestVoice != null) {
+                    arabicTts.setVoice(bestVoice);
+                } else {
+                    int res = arabicTts.setLanguage(new Locale("ar", "EG"));
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        arabicTts.setLanguage(new Locale("ar"));
+                    }
+                }
+            } else {
+                arabicTts.setLanguage(new Locale("ar", "EG"));
+            }
+            arabicTts.setSpeechRate(speechRate);
+            arabicTts.setPitch(wantFemale ? 1.02f : 0.96f);
+        } catch (Exception e) {
+            Log.w(TAG, "applyHumanArabicVoice fallback: " + e.getMessage());
+        }
+    }
+
+    private void onArabicTtsInitialized(int status, boolean triedGoogleEngine) {
+        if (status == TextToSpeech.SUCCESS && arabicTts != null) {
+            arabicTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {}
+
+                @Override
+                public void onDone(String utteranceId) {
+                    notifyWebViewTtsEnded();
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    notifyWebViewTtsEnded();
+                }
+            });
+            applyHumanArabicVoice(activeVoiceProfile, activeSpeechRate);
+            ttsReady = true;
+            String queued = pendingTtsText;
+            pendingTtsText = null;
+            if (queued != null && !queued.trim().isEmpty()) {
+                arabicTts.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "giza_tts_" + System.currentTimeMillis());
+            }
+        } else if (triedGoogleEngine) {
+            // Fall back to system default TTS engine if Google Speech Services is not installed
+            arabicTts = null;
+            try {
+                arabicTts = new TextToSpeech(this, fallbackStatus -> onArabicTtsInitialized(fallbackStatus, false));
+            } catch (Exception e) {
+                Log.w(TAG, "Fallback Arabic TTS init failed: " + e.getMessage());
+            }
+        }
+    }
+
     private void initArabicTts() {
         if (arabicTts != null) return;
         try {
-            arabicTts = new TextToSpeech(this, status -> {
-                if (status == TextToSpeech.SUCCESS && arabicTts != null) {
-                    int res = arabicTts.setLanguage(new Locale("ar", "EG"));
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        res = arabicTts.setLanguage(new Locale("ar"));
-                    }
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        arabicTts.setLanguage(Locale.getDefault());
-                    }
-                    arabicTts.setSpeechRate(0.96f);
-                    arabicTts.setPitch(0.97f);
-                    ttsReady = true;
-                    String queued = pendingTtsText;
-                    pendingTtsText = null;
-                    if (queued != null && !queued.trim().isEmpty()) {
-                        arabicTts.speak(queued, TextToSpeech.QUEUE_FLUSH, null, "giza_tts_" + System.currentTimeMillis());
-                    }
-                }
-            });
+            // Strongly prefer Google Speech Services (com.google.android.tts) for neural human Arabic voices
+            arabicTts = new TextToSpeech(
+                this,
+                status -> onArabicTtsInitialized(status, true),
+                "com.google.android.tts"
+            );
         } catch (Exception e) {
-            Log.w(TAG, "Arabic TTS init failed: " + e.getMessage());
+            try {
+                arabicTts = new TextToSpeech(this, status -> onArabicTtsInitialized(status, false));
+            } catch (Exception ignored) {
+                Log.w(TAG, "Arabic TTS init failed: " + e.getMessage());
+            }
         }
     }
 

@@ -15,6 +15,11 @@ import {
   sanitizeMotionPreferences,
 } from '../src/lib/motionEffects';
 import {
+  ASSISTANT_VOICE_PROFILES,
+  normalizeArabicForHumanSpeech,
+  sanitizeAssistantVoicePrefs,
+} from '../src/lib/assistantVoicePrefs';
+import {
   GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
   getCategoryLabel,
@@ -1033,6 +1038,38 @@ runTest('Updater enforces direct binary downloads only and blocks all GitHub rep
   assert.ok(androidScript.includes('lowerPath.endsWith("/releases/latest")'));
   assert.ok(androidScript.includes('UpdateCheckWorker.isDirectApkDownloadUrl'));
   assert.ok(androidScript.includes('openDirectUpdateUrl'));
+});
+
+runTest('Human assistant voice uses Gemini 3.8 Flash TTS profiles, clean Arabic speech, and Android neural voice selection', () => {
+  assert.equal(ASSISTANT_VOICE_PROFILES.length, 4);
+  const sanitized = sanitizeAssistantVoicePrefs({ voiceProfile: 'invalid', speechRate: 2.5 });
+  assert.equal(sanitized.voiceProfile, 'warm_male');
+  assert.equal(sanitized.speechRate, 1.15);
+
+  const validFemale = sanitizeAssistantVoicePrefs({ voiceProfile: 'warm_female', speechRate: 0.94 });
+  assert.equal(validFemale.voiceProfile, 'warm_female');
+  assert.equal(validFemale.speechRate, 0.94);
+
+  const spoken = normalizeArabicForHumanSpeech('**ممتاز** — التقييم 95% #جودة');
+  assert.equal(spoken.includes('*'), false);
+  assert.equal(spoken.includes('#'), false);
+  assert.ok(spoken.includes('95 في المية'));
+
+  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.ok(serverSrc.includes("'gemini-3.8-flash-tts'"));
+  assert.ok(serverSrc.includes("voiceName: 'Charon'"));
+  assert.ok(serverSrc.includes("voiceName: 'Zephyr'"));
+  assert.ok(serverSrc.includes("voiceName: 'Kore'"));
+  assert.ok(serverSrc.includes("voiceName: 'Fenrir'"));
+
+  const androidScript = fs.readFileSync(
+    path.resolve(process.cwd(), 'scripts/setup-android-native.mjs'),
+    'utf8'
+  );
+  assert.ok(androidScript.includes('"com.google.android.tts"'));
+  assert.ok(androidScript.includes('applyHumanArabicVoice'));
+  assert.ok(androidScript.includes('Voice.QUALITY_VERY_HIGH'));
+  assert.ok(androidScript.includes('speakArabicWithProfile'));
 });
 
 async function runAsyncTests() {

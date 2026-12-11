@@ -54,6 +54,7 @@ import {
   type SurveyQuestionDef,
 } from '../lib/surveyCallEngine';
 import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
+import { loadAssistantVoicePrefs } from '../lib/assistantVoicePrefs';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import { SurveyQuestionsTable, SurveyRosterTable } from './SurveyTablesManager';
@@ -317,7 +318,9 @@ export function SurveyCallStudio({
       return;
     }
 
-    // Try warm Gemini TTS first when server backend is available
+    const activeVoiceProfile = loadAssistantVoicePrefs().voiceProfile;
+
+    // Try lifelike human Gemini 3.8 Flash TTS first when server backend is available
     if (!isNativeApiMissing()) {
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -327,7 +330,11 @@ export function SurveyCallStudio({
         const res = await fetch(buildApiUrl('/api/assistant/tts'), {
           method: 'POST',
           headers,
-          body: JSON.stringify({ text, persona: 'survey_friend' }),
+          body: JSON.stringify({
+            text,
+            persona: 'survey_friend',
+            voiceProfile: activeVoiceProfile,
+          }),
         });
         if (res.ok) {
           const data = (await res.json()) as { audioBase64?: string };
@@ -341,6 +348,7 @@ export function SurveyCallStudio({
             audio.onerror = () => {
               activeAudioRef.current = null;
               speakArabicOnDevice(text, {
+                voiceProfile: activeVoiceProfile,
                 onEnd: () => {
                   if (callActiveRef.current) onFinished?.();
                 },
@@ -354,12 +362,13 @@ export function SurveyCallStudio({
           }
         }
       } catch {
-        // Gracefully fall back to on-device Arabic voice
+        // Gracefully fall back to on-device neural Arabic voice
       }
     }
 
-    // On-device natural Arabic TTS (Android APK / GitHub Pages PWA / offline)
+    // On-device natural neural Arabic TTS (Android APK / GitHub Pages PWA / offline)
     const started = speakArabicOnDevice(text, {
+      voiceProfile: activeVoiceProfile,
       onEnd: () => {
         if (callActiveRef.current) onFinished?.();
       },

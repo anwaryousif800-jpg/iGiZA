@@ -407,47 +407,113 @@ ${summaryContext || 'لا توجد تقييمات مسجلة بعد.'}
 8. أسلوب assistantReply: رد مصري دافئ وقريب للقلب كأنك بتكلم صاحبك اللي تعرفه بقالك سنين (جملة أو جملتين قصار ومباشرين)، وبدون ذكر أي رسوم بيانية أو تحليلات.`;
 }
 
+type HumanVoiceProfileId = 'warm_male' | 'warm_female' | 'clear_female' | 'calm_male';
+
+const HUMAN_VOICE_CONFIG: Record<
+  HumanVoiceProfileId,
+  { voiceName: 'Charon' | 'Zephyr' | 'Kore' | 'Fenrir'; baseStyle: string; callStyle: string }
+> = {
+  warm_male: {
+    voiceName: 'Charon',
+    baseStyle:
+      'Authentic, deeply human Egyptian Arabic adult male voice speaking naturally in person like a warm trusted friend — organic subtle breathing between sentences, soft natural intonation, unhurried conversational rhythm, realistic human warmth, strictly never robotic, synthetic, or announcer-like',
+    callStyle:
+      'Authentic, relaxed, genuinely warm Egyptian Arabic adult male voice chatting naturally on a friendly phone call — gentle smile in the tone, natural conversational pauses and subtle breath, realistic human cadence, never stiff or robotic',
+  },
+  warm_female: {
+    voiceName: 'Zephyr',
+    baseStyle:
+      'Authentic, deeply human Egyptian Arabic adult female voice speaking warmly and naturally like a kind close colleague — gentle natural breath, smooth organic intonation, relaxed friendly pacing, completely lifelike human tone, never synthetic or robotic',
+    callStyle:
+      'Authentic, soft, warmly smiling Egyptian Arabic adult female voice chatting naturally on a phone call — calm human rhythm, natural conversational pauses, completely lifelike and never robotic',
+  },
+  clear_female: {
+    voiceName: 'Kore',
+    baseStyle:
+      'Authentic, clear, composed human Arabic adult female voice speaking naturally with warm professionalism — crisp human articulation, natural breathing, smooth conversational inflection, never monotone or robotic',
+    callStyle:
+      'Authentic, polite, warm human Arabic adult female voice on a pleasant phone call — clear unhurried natural pacing, gentle human warmth, never stiff or mechanical',
+  },
+  calm_male: {
+    voiceName: 'Fenrir',
+    baseStyle:
+      'Authentic, calm, mature human Egyptian Arabic adult male voice speaking with grounded composure — warm reassuring resonance, natural breathing pauses, everyday human flow, never robotic or stiff',
+    callStyle:
+      'Authentic, calm, steady Egyptian Arabic adult male voice chatting comfortably on a phone call — relaxed unhurried human tone, natural pauses, never mechanical',
+  },
+};
+
+function sanitizeVoiceProfile(raw: unknown): HumanVoiceProfileId {
+  if (
+    raw === 'warm_male' ||
+    raw === 'warm_female' ||
+    raw === 'clear_female' ||
+    raw === 'calm_male'
+  ) {
+    return raw;
+  }
+  return 'warm_male';
+}
+
+function cleanSpokenArabicText(raw: string): string {
+  return raw
+    .replace(/[*_`#~|<>]/g, ' ')
+    .replace(/([0-9]+(?:\.[0-9]+)?)\s*%/g, '$1 في المية')
+    .replace(/\s*[•·—–]\s*/g, '، ')
+    .replace(/\s*\n+\s*/g, '. ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 520);
+}
+
 async function generateArabicTts(
   text: string,
-  persona: 'assistant_friend' | 'survey_friend' = 'assistant_friend'
+  persona: 'assistant_friend' | 'survey_friend' = 'assistant_friend',
+  voiceProfileRaw?: unknown
 ): Promise<string | null> {
-  if (!text.trim()) return null;
-  try {
-    const style =
-      persona === 'survey_friend'
-        ? 'Warm, relaxed, genuinely friendly Egyptian Arabic voice like a close old friend chatting comfortably on a phone call — natural smile in the voice, clear unhurried pacing, conversational intonation, never robotic or stiff'
-        : 'Warm, familiar, trustworthy Egyptian Arabic voice like a close friend and colleague you have known for many years — natural conversational warmth, clear pronunciation, gentle friendly energy, never robotic or overly formal';
+  const spokenText = cleanSpokenArabicText(text);
+  if (!spokenText) return null;
 
-    const ttsResponse = await ttsAi.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: text.slice(0, 480),
-              speechMetadata: {
-                style,
+  const profile = HUMAN_VOICE_CONFIG[sanitizeVoiceProfile(voiceProfileRaw)];
+  const style = persona === 'survey_friend' ? profile.callStyle : profile.baseStyle;
+  // Prefer flagship gemini-3.8-flash-tts for the most lifelike human cadence, falling back to lite-tts if busy
+  const ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'] as const;
+
+  for (const model of ttsModels) {
+    try {
+      const ttsResponse = await ttsAi.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: spokenText,
+                speechMetadata: {
+                  style,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: profile.voiceName },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Puck' },
           },
         },
-      },
-    });
-    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    return base64Audio ?? null;
-  } catch (err) {
-    console.error('TTS generation error:', err);
-    return null;
+      });
+      const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (base64Audio) {
+        return base64Audio;
+      }
+    } catch (err) {
+      console.error(`TTS generation error (${model}):`, err);
+    }
   }
+  return null;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -902,6 +968,7 @@ async function startServer() {
         summaryContext = '',
         customCategories = [],
         speakReply = true,
+        voiceProfile,
       } = req.body ?? {};
 
       if (!audioBase64 || typeof audioBase64 !== 'string') {
@@ -958,9 +1025,9 @@ async function startServer() {
         safeCustomCategories
       );
 
-      // Step 3: Optional Arabic voice reply
+      // Step 3: Optional Arabic human voice reply
       const audioReplyBase64 = speakReply
-        ? await generateArabicTts(parsed.assistantReply || '')
+        ? await generateArabicTts(parsed.assistantReply || '', 'assistant_friend', voiceProfile)
         : null;
 
       res.json({
@@ -1003,6 +1070,7 @@ async function startServer() {
         summaryContext = '',
         customCategories = [],
         speakReply = false,
+        voiceProfile,
       } = req.body ?? {};
 
       if (!text || typeof text !== 'string' || !text.trim()) {
@@ -1028,7 +1096,7 @@ async function startServer() {
       );
 
       const audioReplyBase64 = speakReply
-        ? await generateArabicTts(parsed.assistantReply || '')
+        ? await generateArabicTts(parsed.assistantReply || '', 'assistant_friend', voiceProfile)
         : null;
 
       res.json({
@@ -1073,6 +1141,7 @@ async function startServer() {
         existingNames = [],
         customCategories = [],
         speakReply = false,
+        voiceProfile,
       } = req.body ?? {};
 
       const allowedKinds = new Set(['pdf', 'docx', 'xlsx', 'csv', 'txt']);
@@ -1135,7 +1204,9 @@ async function startServer() {
             ? `تمت قراءة ملف «${safeFileName}» واستخراج ${evaluations.length} تقييم جاهز للمراجعة والاعتماد.`
             : `لم يتم العثور على تقييمات واضحة داخل ملف «${safeFileName}».`;
 
-      const audioReplyBase64 = speakReply ? await generateArabicTts(assistantReply) : null;
+      const audioReplyBase64 = speakReply
+        ? await generateArabicTts(assistantReply, 'assistant_friend', voiceProfile)
+        : null;
 
       res.json({
         transcript: `استيراد ملف: ${safeFileName}`,
@@ -1165,13 +1236,17 @@ async function startServer() {
         });
         return;
       }
-      const { text, persona } = req.body ?? {};
+      const { text, persona, voiceProfile } = req.body ?? {};
       if (!text || typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'النص مطلوب للتشغيل الصوتي.' });
         return;
       }
       const safePersona = persona === 'survey_friend' ? 'survey_friend' : 'assistant_friend';
-      const audioBase64 = await generateArabicTts(text.trim().slice(0, 480), safePersona);
+      const audioBase64 = await generateArabicTts(
+        text.trim().slice(0, 520),
+        safePersona,
+        voiceProfile
+      );
       if (!audioBase64) {
         res.status(500).json({ error: 'تعذر توليد الصوت حالياً.' });
         return;

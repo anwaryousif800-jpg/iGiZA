@@ -1,8 +1,16 @@
+import {
+  getAssistantVoiceProfile,
+  loadAssistantVoicePrefs,
+  normalizeArabicForHumanSpeech,
+  type AssistantVoiceProfileId,
+} from './assistantVoicePrefs';
+
 interface GizaNativeToolsBridge {
   isAvailable?: () => boolean;
   saveFileBase64?: (fileName: string, mimeType: string, base64Data: string) => string;
   printHtmlAsPdf?: (htmlContent: string, jobName: string) => void;
   speakArabic?: (text: string) => void;
+  speakArabicWithProfile?: (text: string, profileId: string, speechRate: number) => void;
   stopSpeaking?: () => void;
 }
 
@@ -158,6 +166,11 @@ export function stopDeviceSpeech(): void {
     activeNativeSpeechTimer = null;
   }
 
+  if (activeNativeEndListener && typeof window !== 'undefined') {
+    window.removeEventListener('giza-native-tts-ended', activeNativeEndListener);
+    activeNativeEndListener = null;
+  }
+
   const nativeBridge = getNativeToolsBridge();
   if (nativeBridge && typeof nativeBridge.stopSpeaking === 'function') {
     try {
@@ -176,28 +189,58 @@ export function stopDeviceSpeech(): void {
   }
 }
 
-function pickBestArabicVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+let activeNativeEndListener: (() => void) | null = null;
+
+function scoreArabicVoice(voice: SpeechSynthesisVoice, desiredGender: 'male' | 'female'): number {
+  const name = voice.name.toLowerCase();
+  const lang = voice.lang.toLowerCase();
+  let score = 0;
+
+  // Strongly prefer Neural / Online / Natural human voices (Microsoft Natural, Google Neural, Apple Enhanced)
+  if (/(natural|neural|wavenet|online|enhanced|premium)/i.test(name)) score += 120;
+  if (/google/i.test(name)) score += 55;
+  if (!voice.localService) score += 40; // Cloud neural voices sound dramatically more human than local SAPI5
+
+  // Prefer Egyptian Arabic, then Saudi/Levantine/Modern Standard
+  if (lang.startsWith('ar-eg')) score += 45;
+  else if (lang.startsWith('ar-sa') || lang.startsWith('ar-jo') || lang.startsWith('ar-ae')) score += 20;
+
+  // Match requested male/female human persona
+  const isMaleHint = /(shakir|hamed|tarik|maged|bassel|omar|jamal|fahed|laith|male|ard|arc)/i.test(name);
+  const isFemaleHint = /(salma|zariyah|laila|mariam|amina|fatima|rana|hana|female|arz|are)/i.test(name);
+  if (desiredGender === 'male') {
+    if (isMaleHint) score += 40;
+    else if (isFemaleHint) score -= 20;
+  } else {
+    if (isFemaleHint) score += 40;
+    else if (isMaleHint) score -= 20;
+  }
+
+  // Heavily penalize legacy robotic desktop/offline synthesizers
+  if (/(naayf|hoda|espeak|compact|eloquence|festival|mbrola)/i.test(name)) {
+    score -= 90;
+  }
+
+  return score;
+}
+
+function pickBestArabicVoice(
+  voices: SpeechSynthesisVoice[],
+  profileId?: AssistantVoiceProfileId
+): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
   const arabicVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('ar'));
   if (!arabicVoices.length) return null;
 
-  // Strongly prefer neural / natural Egyptian Arabic voices (e.g. Microsoft Shakir/Salma Natural, Google Arabic)
-  return (
-    arabicVoices.find(
-      (v) =>
-        v.lang.toLowerCase().startsWith('ar-eg') &&
-        /(natural|online|shakir|salma|google|neural)/i.test(v.name)
-    ) ??
-    arabicVoices.find((v) => /(natural|online|neural|shakir|salma|hamed|zariyah)/i.test(v.name)) ??
-    arabicVoices.find((v) => v.lang.toLowerCase().startsWith('ar-eg')) ??
-    arabicVoices.find((v) => v.lang.toLowerCase().startsWith('ar-sa')) ??
-    arabicVoices[0]
-  );
+  const profile = getAssistantVoiceProfile(profileId);
+  return [...arabicVoices].sort(
+    (a, b) => scoreArabicVoice(b, profile.gender) - scoreArabicVoice(a, profile.gender)
+  )[0];
 }
 
 /**
- * Speaks Arabic text aloud on Android APK (native Android TextToSpeech) and on Windows/Web/Electron
- * (Web SpeechSynthesis with Chrome async voice-loading & warm conversational tuning).
+ * Speaks Arabic text aloud on Android APK (native Android Google Neural TextToSpeech)
+ * and on Windows/Web/Electron (Web SpeechSynthesis prioritizing Natural Online neural voices).
  */
 export function speakArabicOnDevice(
   text: string,
@@ -205,31 +248,62 @@ export function speakArabicOnDevice(
     onStart?: () => void;
     onEnd?: () => void;
     onError?: () => void;
+    voiceProfile?: AssistantVoiceProfileId;
   }
 ): boolean {
-  const cleanText = text.trim();
+  const cleanText = normalizeArabicForHumanSpeech(text);
   if (!cleanText) return false;
 
   stopDeviceSpeech();
 
-  // 1. Android APK Native TextToSpeech (works offline & reliably in Android WebView)
+  const savedPrefs = loadAssistantVoicePrefs();
+  const profileId = callbacks?.voiceProfile ?? savedPrefs.voiceProfile;
+  const profile = getAssistantVoiceProfile(profileId);
+  const speechRate = savedPrefs.speechRate;
+
+  // 1. Android APK Native Human-Neural TextToSpeech (prefers Google neural ar-EG / ar-XA voices)
   const nativeBridge = getNativeToolsBridge();
-  if (nativeBridge && typeof nativeBridge.speakArabic === 'function') {
+  if (
+    nativeBridge &&
+    (typeof nativeBridge.speakArabicWithProfile === 'function' ||
+      typeof nativeBridge.speakArabic === 'function')
+  ) {
     try {
       callbacks?.onStart?.();
-      nativeBridge.speakArabic(cleanText);
-      const estimatedMs = Math.max(2800, Math.min(30_000, Math.round(cleanText.length * 88) + 650));
-      activeNativeSpeechTimer = window.setTimeout(() => {
-        activeNativeSpeechTimer = null;
+      let finished = false;
+      const finishOnce = () => {
+        if (finished) return;
+        finished = true;
+        if (activeNativeSpeechTimer !== null) {
+          window.clearTimeout(activeNativeSpeechTimer);
+          activeNativeSpeechTimer = null;
+        }
+        if (activeNativeEndListener) {
+          window.removeEventListener('giza-native-tts-ended', activeNativeEndListener);
+          activeNativeEndListener = null;
+        }
         callbacks?.onEnd?.();
-      }, estimatedMs);
+      };
+
+      activeNativeEndListener = finishOnce;
+      window.addEventListener('giza-native-tts-ended', finishOnce);
+
+      if (typeof nativeBridge.speakArabicWithProfile === 'function') {
+        nativeBridge.speakArabicWithProfile(cleanText, profileId, speechRate);
+      } else {
+        nativeBridge.speakArabic?.(cleanText);
+      }
+
+      // Safety fallback timer in case native UtteranceProgressListener does not fire on older ROMs
+      const estimatedMs = Math.max(3200, Math.min(35_000, Math.round(cleanText.length * 95) + 1200));
+      activeNativeSpeechTimer = window.setTimeout(finishOnce, estimatedMs);
       return true;
     } catch {
       // Fall through to Web Speech API
     }
   }
 
-  // 2. Desktop Windows / Web / Electron SpeechSynthesis
+  // 2. Desktop Windows / Web / Electron SpeechSynthesis (prioritizes Microsoft/Google Natural Online voices)
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     callbacks?.onError?.();
     return false;
@@ -242,16 +316,16 @@ export function speakArabicOnDevice(
       synth.cancel();
       synth.resume();
       const utterance = new SpeechSynthesisUtterance(cleanText);
-      const bestVoice = pickBestArabicVoice(synth.getVoices());
+      const bestVoice = pickBestArabicVoice(synth.getVoices(), profileId);
       if (bestVoice) {
         utterance.voice = bestVoice;
         utterance.lang = bestVoice.lang;
       } else {
         utterance.lang = 'ar-EG';
       }
-      // Slightly warmer, relaxed conversational pacing
-      utterance.rate = 0.96;
-      utterance.pitch = 0.98;
+      // Natural human cadence tuned by voice persona
+      utterance.rate = speechRate;
+      utterance.pitch = profile.gender === 'female' ? 1.02 : 0.96;
       utterance.volume = 1.0;
       utterance.onstart = () => callbacks?.onStart?.();
       utterance.onend = () => callbacks?.onEnd?.();

@@ -15,6 +15,8 @@ import {
   Search,
   Trash2,
   X,
+  UserRound,
+  Play,
 } from 'lucide-react';
 import {
   getCategoryLabel,
@@ -50,6 +52,13 @@ import {
   type IndividualPersonReport,
 } from '../lib/personReportEngine';
 import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
+import {
+  ASSISTANT_VOICE_PROFILES,
+  getAssistantVoiceProfile,
+  loadAssistantVoicePrefs,
+  saveAssistantVoicePrefs,
+  type AssistantVoiceProfileId,
+} from '../lib/assistantVoicePrefs';
 
 async function buildAuthJsonHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -166,6 +175,8 @@ export function VoiceAssistantStudio({
   const [statusLabel, setStatusLabel] = useState<string>('');
   const [textInput, setTextInput] = useState('');
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [voicePrefs, setVoicePrefs] = useState(() => loadAssistantVoicePrefs());
+  const [testingVoice, setTestingVoice] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastFailedCommand, setLastFailedCommand] = useState<string | null>(null);
@@ -301,22 +312,34 @@ export function VoiceAssistantStudio({
     setIsPlayingAudio(false);
   };
 
-  const speakWithDeviceTts = (text: string) => {
+  const speakWithDeviceTts = (text: string, overrideProfile?: AssistantVoiceProfileId) => {
     if (!text.trim()) return;
     const started = speakArabicOnDevice(text, {
+      voiceProfile: overrideProfile ?? voicePrefs.voiceProfile,
       onStart: () => setIsPlayingAudio(true),
-      onEnd: () => setIsPlayingAudio(false),
-      onError: () => setIsPlayingAudio(false),
+      onEnd: () => {
+        setIsPlayingAudio(false);
+        setTestingVoice(false);
+      },
+      onError: () => {
+        setIsPlayingAudio(false);
+        setTestingVoice(false);
+      },
     });
     if (!started) {
       setIsPlayingAudio(false);
+      setTestingVoice(false);
       setError('تعذر تشغيل النطق الصوتي على هذا المتصفح حالياً.');
     }
   };
 
-  const replayTextAloud = async (text: string, cachedBase64?: string | null) => {
+  const replayTextAloud = async (
+    text: string,
+    cachedBase64?: string | null,
+    overrideProfile?: AssistantVoiceProfileId
+  ) => {
     if (!text.trim()) return;
-    if (isPlayingAudio) {
+    if (isPlayingAudio && !overrideProfile) {
       stopAllPlayback();
       return;
     }
@@ -324,9 +347,10 @@ export function VoiceAssistantStudio({
       playBase64Wav(cachedBase64);
       return;
     }
-    // Prefer instant on-device Arabic TTS when native API URL is not configured (Android APK / GitHub Pages PWA)
+    const chosenProfile = overrideProfile ?? voicePrefs.voiceProfile;
+    // Prefer instant on-device neural Arabic TTS when native API URL is not configured (Android APK / GitHub Pages PWA)
     if (isNativeApiMissing()) {
-      speakWithDeviceTts(text);
+      speakWithDeviceTts(text, chosenProfile);
       return;
     }
     try {
@@ -335,17 +359,32 @@ export function VoiceAssistantStudio({
       const res = await fetch(buildApiUrl('/api/assistant/tts'), {
         method: 'POST',
         headers,
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, voiceProfile: chosenProfile }),
       });
       const data = await res.json();
       if (res.ok && data.audioBase64) {
         playBase64Wav(data.audioBase64);
       } else {
-        speakWithDeviceTts(text);
+        speakWithDeviceTts(text, chosenProfile);
       }
     } catch {
-      speakWithDeviceTts(text);
+      speakWithDeviceTts(text, chosenProfile);
+    } finally {
+      setTestingVoice(false);
     }
+  };
+
+  const handleSelectHumanVoice = (profileId: AssistantVoiceProfileId) => {
+    const saved = saveAssistantVoicePrefs({ voiceProfile: profileId });
+    setVoicePrefs(saved);
+  };
+
+  const handlePreviewHumanVoice = async (profileId?: AssistantVoiceProfileId) => {
+    const targetId = profileId ?? voicePrefs.voiceProfile;
+    const profile = getAssistantVoiceProfile(targetId);
+    stopAllPlayback();
+    setTestingVoice(true);
+    await replayTextAloud(profile.sampleText, null, targetId);
   };
 
   const handleAssistantPayload = async (
@@ -439,6 +478,7 @@ export function VoiceAssistantStudio({
               existingNames: ctx.existingNames,
               customCategories: ctx.customCategories,
               speakReply: autoSpeak,
+              voiceProfile: voicePrefs.voiceProfile,
             }),
           });
           const data = (await res.json()) as AssistantApiResponse & { error?: string };
@@ -711,6 +751,7 @@ export function VoiceAssistantStudio({
               mimeType: cleanMime,
               ...ctx,
               speakReply: autoSpeak,
+              voiceProfile: voicePrefs.voiceProfile,
             }),
           });
           const data = await res.json();
@@ -811,6 +852,7 @@ export function VoiceAssistantStudio({
           text: trimmed,
           ...ctx,
           speakReply: autoSpeak,
+          voiceProfile: voicePrefs.voiceProfile,
         }),
       });
       const data = await res.json();
@@ -879,6 +921,49 @@ export function VoiceAssistantStudio({
           >
             {autoSpeak ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
             <span>{autoSpeak ? 'الرد الصوتي مفعّل' : 'الرد الصوتي صامت'}</span>
+          </button>
+        </div>
+
+        {/* Natural Human Voice Selector Bar */}
+        <div className="px-4 sm:px-6 py-3 border-b border-[#065F46]/10 bg-white/55 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#064E3B] shrink-0">
+            <UserRound className="w-4 h-4 text-[#9A7520]" />
+            <span>نبرة الصوت البشري:</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 flex-1">
+            {ASSISTANT_VOICE_PROFILES.map((profile) => {
+              const active = voicePrefs.voiceProfile === profile.id;
+              return (
+                <button
+                  key={profile.id}
+                  type="button"
+                  onClick={() => handleSelectHumanVoice(profile.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#064E3B] text-[#F5E1A4] border border-[#C8A24A]/50 shadow-xs'
+                      : 'bg-white/85 text-[#3E5C51] border border-[#065F46]/15 hover:bg-[#ECFDF5]'
+                  }`}
+                >
+                  <span>{profile.name}</span>
+                  <span className={active ? 'text-[#F5E1A4]/80' : 'text-[#6A867B]'}>
+                    · {profile.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            disabled={testingVoice}
+            onClick={() => void handlePreviewHumanVoice()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-[#FEF9E7] hover:bg-[#FDF0C4] text-[#78350F] border border-[#C8A24A]/45 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+          >
+            {testingVoice ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>{testingVoice ? 'جارٍ التشغيل...' : 'جرّب الصوت'}</span>
           </button>
         </div>
 
