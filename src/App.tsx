@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Mic,
   FileSpreadsheet,
@@ -20,6 +21,7 @@ import {
   Layers,
   Tag,
   ClipboardList,
+  Sparkles,
 } from 'lucide-react';
 import {
   archiveEvaluationRecord,
@@ -125,6 +127,17 @@ import {
   type LiveNotificationPayload,
 } from './components/CustomNotificationOverlay';
 import { NotificationStudioView } from './components/NotificationStudioView';
+import { MotionEffectsLayer } from './components/MotionEffectsLayer';
+import { MotionEffectsStudio } from './components/MotionEffectsStudio';
+import {
+  getMotionDurationSec,
+  getPageTransitionLabel,
+  getPageTransitionMotionVariants,
+  loadMotionPreferences,
+  resolveTransitionForStep,
+  saveMotionPreferences,
+  type MotionPreferences,
+} from './lib/motionEffects';
 
 type WorkspaceTab =
   | 'voice'
@@ -134,6 +147,7 @@ type WorkspaceTab =
   | 'general_topics'
   | 'categories'
   | 'notifications'
+  | 'motion'
   | 'broadcast'
   | `cat:${string}`;
 
@@ -195,8 +209,25 @@ function QualityPortalApp() {
   const notificationPrefsRef = useRef<NotificationPreferences>(notificationPrefs);
   notificationPrefsRef.current = notificationPrefs;
 
+  const [motionPrefs, setMotionPrefs] = useState<MotionPreferences>(() =>
+    loadMotionPreferences()
+  );
+  const [transitionStep, setTransitionStep] = useState(0);
+
   const [liveNotification, setLiveNotification] = useState<LiveNotificationPayload | null>(null);
   const notificationTimerRef = useRef<number | null>(null);
+
+  const switchTab = (nextTab: WorkspaceTab) => {
+    if (nextTab !== activeTab) {
+      setTransitionStep((s) => s + 1);
+      setActiveTab(nextTab);
+    }
+  };
+
+  const handleUpdateMotionPrefs = (next: MotionPreferences) => {
+    const saved = saveMotionPreferences(next);
+    setMotionPrefs(saved);
+  };
 
   const [restoringBackup, setRestoringBackup] = useState(false);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -881,6 +912,14 @@ function QualityPortalApp() {
       subtitle: getRingtoneLabel(notificationPrefs),
       icon: BellRing,
     },
+    {
+      id: 'motion',
+      label: 'الحركات والافكتات البصرية',
+      subtitle: motionPrefs.enabled
+        ? getPageTransitionLabel(motionPrefs.pageTransition)
+        : 'متوقفة حالياً',
+      icon: Sparkles,
+    },
     ...(isAdmin
       ? [
           {
@@ -907,9 +946,20 @@ function QualityPortalApp() {
   const displayName =
     user.displayName || user.email?.split('@')[0] || 'مسؤول وحدة الجودة';
 
+  const resolvedTabTransition = motionPrefs.enabled
+    ? resolveTransitionForStep(motionPrefs.pageTransition, transitionStep)
+    : 'none';
+  const activeTabMotion = getPageTransitionMotionVariants(
+    resolvedTabTransition,
+    getMotionDurationSec(motionPrefs.speed)
+  );
+
   return (
     <>
-      <div className="min-h-screen glass-canvas flex no-print">
+      <div className="min-h-screen glass-canvas flex no-print relative">
+        {/* Global GPU-Composited Ambient Circles, Tap Ripple & Transition Halo */}
+        <MotionEffectsLayer prefs={motionPrefs} transitionPulseKey={transitionStep} />
+
         {/* Mobile Backdrop */}
         {mobileMenuOpen && (
           <div
@@ -959,7 +1009,7 @@ function QualityPortalApp() {
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      setActiveTab(item.id);
+                      switchTab(item.id);
                       setMobileMenuOpen(false);
                     }}
                     className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all duration-180 cursor-pointer ${
@@ -1148,9 +1198,20 @@ function QualityPortalApp() {
             {/* 4-Column Translucent Glass Executive KPI Summary Strip (2x2 balanced on phones) */}
             <section
               aria-label="مؤشرات الأداء الرئيسية"
-              className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5"
+              className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5 relative z-10"
             >
-              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+              <motion.div
+                initial={
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? { opacity: 0, y: -16, scale: 0.97 }
+                    : false
+                }
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.34, delay: 0.02, ease: [0.22, 1, 0.36, 1] }}
+                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                }`}
+              >
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
                     إجمالي التقييمات
@@ -1167,9 +1228,20 @@ function QualityPortalApp() {
                     <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+              <motion.div
+                initial={
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? { opacity: 0, y: 18, scale: 0.97 }
+                    : false
+                }
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.34, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                }`}
+              >
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
                     متوسط الأداء
@@ -1186,9 +1258,20 @@ function QualityPortalApp() {
                     <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+              <motion.div
+                initial={
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? { opacity: 0, x: 20, scale: 0.97 }
+                    : false
+                }
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                transition={{ duration: 0.34, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                }`}
+              >
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
                     متوسط {kpis.featuredCriterionLabel}
@@ -1209,9 +1292,20 @@ function QualityPortalApp() {
                     <Award className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0">
+              <motion.div
+                initial={
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? { opacity: 0, x: -20, scale: 0.97 }
+                    : false
+                }
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                transition={{ duration: 0.34, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                }`}
+              >
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
                     {kpis.uniqueCustom > 0 ? 'العناصر والأعضاء المقيّمون' : 'الأعضاء المقيّمون'}
@@ -1229,10 +1323,19 @@ function QualityPortalApp() {
                     <Users className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </div>
+              </motion.div>
             </section>
 
-            {/* Dynamic Workspace View */}
+            {/* Dynamic Workspace View with Directional & Circular Reveal Transitions */}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={safeActiveTab}
+                initial={activeTabMotion.initial}
+                animate={activeTabMotion.animate}
+                exit={activeTabMotion.exit}
+                transition={activeTabMotion.transition}
+                className="relative z-10"
+              >
             {safeActiveTab === 'voice' && (
               <div className="space-y-5 sm:space-y-7">
                 <VoiceAssistantStudio
@@ -1420,6 +1523,28 @@ function QualityPortalApp() {
               />
             )}
 
+            {safeActiveTab === 'motion' && (
+              <MotionEffectsStudio
+                prefs={motionPrefs}
+                onUpdatePrefs={handleUpdateMotionPrefs}
+                onReplaySampleNotification={(anim) => {
+                  const nextNotif = {
+                    ...notificationPrefs,
+                    animation: anim,
+                    visualEffect:
+                      anim === 'circle_reveal' ? ('ripple_waves' as const) : ('pulse_circle' as const),
+                  };
+                  handleUpdateNotificationPrefs(nextNotif);
+                  triggerLiveNotification({
+                    title: 'معاينة الحركة والمؤثر البصري',
+                    message: 'تم تطبيق الحركة المختارة بنجاح — جرّب التنقل بين الصفحات لمشاهدتها حية!',
+                    kind: 'admin',
+                    forceSound: true,
+                  });
+                }}
+              />
+            )}
+
             {safeActiveTab === 'broadcast' && isAdmin && (
               <AdminBroadcastPanel
                 user={user}
@@ -1427,6 +1552,8 @@ function QualityPortalApp() {
                 onNotify={showToast}
               />
             )}
+              </motion.div>
+            </AnimatePresence>
           </main>
         </div>
       </div>

@@ -51,6 +51,7 @@ import {
   type NotificationPosition,
   type NotificationPreferences,
   type NotificationSize,
+  type NotificationVisualEffect,
   type PhoneColorFillMode,
   type PhoneVibrationPattern,
 } from '../lib/notificationPreferences';
@@ -125,10 +126,25 @@ const ANIMATION_OPTIONS: Array<{
   label: string;
   hint: string;
 }> = [
-  { id: 'slide', label: 'انزلاق ناعم', hint: 'دخول سلس من الأعلى' },
+  { id: 'slide', label: 'نزول من فوق', hint: 'دخول سلس من الأعلى' },
+  { id: 'slide_bottom', label: 'صعود من تحت', hint: 'ارتفاع ناعم من الأسفل' },
+  { id: 'slide_right', label: 'من اليمين', hint: 'انزلاق جانبي من اليمين' },
+  { id: 'slide_left', label: 'من العرض (اليسار)', hint: 'انزلاق جانبي من اليسار' },
+  { id: 'circle_reveal', label: 'دائرة تظهر وتختفي', hint: 'تفتّح دائري متوسع' },
   { id: 'pop', label: 'ظهور مرن', hint: 'تكبير سريع وحيوي' },
+  { id: 'bounce', label: 'ارتداد حيوي', hint: 'قفزة لافتة للانتباه' },
   { id: 'fade', label: 'تلاشي هادئ', hint: 'ظهور ناعم بدون حركة' },
-  { id: 'bounce', label: 'ارتداد حيوي', hint: 'حركة لافتة للانتباه' },
+];
+
+const VISUAL_EFFECT_OPTIONS: Array<{
+  id: NotificationVisualEffect;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'pulse_circle', label: 'دائرة نابضة', hint: 'دائرة ضوئية تظهر وتختفي حول الأيقونة' },
+  { id: 'ripple_waves', label: 'حلقات دائرية', hint: 'موجات دائرية متوسعة ناعمة' },
+  { id: 'shimmer_sweep', label: 'لمعة عابرة', hint: 'بريق ضوئي أنيق يعبر البطاقة' },
+  { id: 'none', label: 'بدون مؤثر', hint: 'بطاقة هادئة بدون حركة مستمرة' },
 ];
 
 const POSITION_GRID: Array<{
@@ -1577,32 +1593,77 @@ export function NotificationStudioView({
               </div>
             </div>
 
-            {/* Entrance Animation & Duration */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {ANIMATION_OPTIONS.map((anim) => {
-                const active = prefs.animation === anim.id;
-                return (
-                  <button
-                    key={anim.id}
-                    type="button"
-                    onClick={() => patchPrefs({ animation: anim.id }, true)}
-                    className={`p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
-                      active
-                        ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                        : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
-                    }`}
-                  >
-                    <div className="text-xs font-extrabold">{anim.label}</div>
-                    <div
-                      className={`text-[10px] mt-0.5 ${
-                        active ? 'text-[#F3DC9B]' : 'text-[#547166]'
-                      }`}
-                    >
-                      {anim.hint}
-                    </div>
-                  </button>
-                );
-              })}
+            {/* Entrance Animation & Visual Effects */}
+            <div className="space-y-3">
+              <div>
+                <p className="text-xs font-extrabold text-[#064E3B] mb-2">
+                  حركة دخول الإشعار (فوق · تحت · يمين · عرض · دائرة)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {ANIMATION_OPTIONS.map((anim) => {
+                    const active = prefs.animation === anim.id;
+                    return (
+                      <button
+                        key={anim.id}
+                        type="button"
+                        onClick={() => {
+                          setPreviewSurface('in_app');
+                          patchPrefs({ animation: anim.id }, true);
+                        }}
+                        className={`p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#064E3B] text-white border-[#064E3B]'
+                            : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{anim.label}</div>
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            active ? 'text-[#F3DC9B]' : 'text-[#547166]'
+                          }`}
+                        >
+                          {anim.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-extrabold text-[#064E3B] mb-2">
+                  مؤثر بصري إضافي على الإشعار (دائرة تظهر وتختفي / حلقات / لمعة)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {VISUAL_EFFECT_OPTIONS.map((fx) => {
+                    const active = prefs.visualEffect === fx.id;
+                    return (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        onClick={() => {
+                          setPreviewSurface('in_app');
+                          patchPrefs({ visualEffect: fx.id }, true);
+                        }}
+                        className={`p-2.5 rounded-2xl border text-right transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#064E3B] text-white border-[#064E3B]'
+                            : 'bg-white text-[#06281F] border-[#065F46]/14 hover:bg-[#ECFDF5]'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold">{fx.label}</div>
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            active ? 'text-[#F3DC9B]' : 'text-[#547166]'
+                          }`}
+                        >
+                          {fx.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="rounded-2xl bg-white border border-[#065F46]/12 p-4 space-y-2">

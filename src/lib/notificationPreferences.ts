@@ -25,7 +25,21 @@ export type NotificationPosition =
   | 'bottom-center'
   | 'bottom-left';
 
-export type NotificationAnimation = 'slide' | 'pop' | 'fade' | 'bounce';
+export type NotificationAnimation =
+  | 'slide'
+  | 'slide_bottom'
+  | 'slide_right'
+  | 'slide_left'
+  | 'circle_reveal'
+  | 'pop'
+  | 'fade'
+  | 'bounce';
+
+export type NotificationVisualEffect =
+  | 'none'
+  | 'pulse_circle'
+  | 'ripple_waves'
+  | 'shimmer_sweep';
 
 export type NotificationSize = 'compact' | 'normal' | 'large';
 
@@ -71,6 +85,7 @@ export interface NotificationPreferences {
   iconStyle: NotificationIconStyle;
   position: NotificationPosition;
   animation: NotificationAnimation;
+  visualEffect: NotificationVisualEffect;
   size: NotificationSize;
   durationSec: number; // 2..12
   showProgressBar: boolean;
@@ -320,6 +335,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   iconStyle: 'bell',
   position: 'bottom-left',
   animation: 'slide',
+  visualEffect: 'pulse_circle',
   size: 'normal',
   durationSec: 5,
   showProgressBar: true,
@@ -705,7 +721,22 @@ const VALID_POSITIONS = new Set<string>([
   'bottom-center',
   'bottom-left',
 ]);
-const VALID_ANIMATIONS = new Set<string>(['slide', 'pop', 'fade', 'bounce']);
+const VALID_ANIMATIONS = new Set<string>([
+  'slide',
+  'slide_bottom',
+  'slide_right',
+  'slide_left',
+  'circle_reveal',
+  'pop',
+  'fade',
+  'bounce',
+]);
+const VALID_VISUAL_EFFECTS = new Set<string>([
+  'none',
+  'pulse_circle',
+  'ripple_waves',
+  'shimmer_sweep',
+]);
 const VALID_SIZES = new Set<string>(['compact', 'normal', 'large']);
 const VALID_RINGTONES = new Set<string>([
   ...BUILTIN_RINGTONES.map((r) => r.id),
@@ -775,6 +806,10 @@ export function sanitizeNotificationPreferences(
     typeof input.animation === 'string' && VALID_ANIMATIONS.has(input.animation)
       ? (input.animation as NotificationAnimation)
       : DEFAULT_NOTIFICATION_PREFERENCES.animation;
+  const visualEffect =
+    typeof input.visualEffect === 'string' && VALID_VISUAL_EFFECTS.has(input.visualEffect)
+      ? (input.visualEffect as NotificationVisualEffect)
+      : DEFAULT_NOTIFICATION_PREFERENCES.visualEffect;
   const size =
     typeof input.size === 'string' && VALID_SIZES.has(input.size)
       ? (input.size as NotificationSize)
@@ -870,6 +905,7 @@ export function sanitizeNotificationPreferences(
     iconStyle,
     position,
     animation,
+    visualEffect,
     size,
     durationSec: Number.isFinite(durationSec) ? durationSec : DEFAULT_NOTIFICATION_PREFERENCES.durationSec,
     showProgressBar:

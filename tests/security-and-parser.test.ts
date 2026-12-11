@@ -8,6 +8,13 @@ import {
   neutralizeSpreadsheetFormula,
 } from '../src/lib/safeXlsxWriter';
 import {
+  AUTO_MIX_SEQUENCE,
+  DEFAULT_MOTION_PREFERENCES,
+  getPageTransitionMotionVariants,
+  resolveTransitionForStep,
+  sanitizeMotionPreferences,
+} from '../src/lib/motionEffects';
+import {
   GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
   getCategoryLabel,
@@ -899,6 +906,46 @@ runTest('Spreadsheet formula neutralization blocks injection payloads while pres
   assert.equal(neutralizeSpreadsheetFormula('—'), '—');
   assert.equal(neutralizeSpreadsheetFormula('-5'), '-5');
   assert.equal(neutralizeSpreadsheetFormula('د. أحمد محمود'), 'د. أحمد محمود');
+});
+
+runTest('Motion effects engine sanitizes preferences, cycles top/bottom/right/left/circle, and builds valid variants', () => {
+  const sanitized = sanitizeMotionPreferences({
+    enabled: true,
+    pageTransition: 'invalid_mode' as unknown as typeof DEFAULT_MOTION_PREFERENCES.pageTransition,
+    speed: 'cinematic',
+    floatingCircles: true,
+    tapRippleCircle: false,
+  });
+  assert.equal(sanitized.pageTransition, DEFAULT_MOTION_PREFERENCES.pageTransition);
+  assert.equal(sanitized.speed, 'cinematic');
+  assert.equal(sanitized.tapRippleCircle, false);
+
+  // auto_mix rotates through all directional + circle reveal effects
+  const seen = new Set(AUTO_MIX_SEQUENCE.map((_, i) => resolveTransitionForStep('auto_mix', i)));
+  assert.ok(seen.has('from_top'));
+  assert.ok(seen.has('from_bottom'));
+  assert.ok(seen.has('from_right'));
+  assert.ok(seen.has('from_left'));
+  assert.ok(seen.has('circle_reveal'));
+
+  const circleVariant = getPageTransitionMotionVariants('circle_reveal', 0.38);
+  assert.match(String(circleVariant.initial.clipPath), /circle\(/);
+  assert.match(String(circleVariant.animate.clipPath), /circle\(145%/);
+
+  // Expanded notification animations & visual effects sanitize properly
+  const notifAnim = sanitizeNotificationPreferences({
+    animation: 'circle_reveal',
+    visualEffect: 'ripple_waves',
+  });
+  assert.equal(notifAnim.animation, 'circle_reveal');
+  assert.equal(notifAnim.visualEffect, 'ripple_waves');
+
+  const notifInvalid = sanitizeNotificationPreferences({
+    animation: 'unknown_anim' as unknown as typeof DEFAULT_NOTIFICATION_PREFERENCES.animation,
+    visualEffect: 'unknown_fx' as unknown as typeof DEFAULT_NOTIFICATION_PREFERENCES.visualEffect,
+  });
+  assert.equal(notifInvalid.animation, DEFAULT_NOTIFICATION_PREFERENCES.animation);
+  assert.equal(notifInvalid.visualEffect, DEFAULT_NOTIFICATION_PREFERENCES.visualEffect);
 });
 
 async function runAsyncTests() {

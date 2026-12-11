@@ -35,6 +35,10 @@ const CARD_STYLE_CLASSES: Record<NotificationCardStyle, string> = {
 
 const ANIMATION_CLASSES: Record<NotificationAnimation, string> = {
   slide: 'notif-anim-slide',
+  slide_bottom: 'notif-anim-slide-bottom',
+  slide_right: 'notif-anim-slide-right',
+  slide_left: 'notif-anim-slide-left',
+  circle_reveal: 'notif-anim-circle-reveal',
   pop: 'notif-anim-pop',
   fade: 'notif-anim-fade',
   bounce: 'notif-anim-bounce',
@@ -170,10 +174,28 @@ export function NotificationCardPreview({
       }}
       className={`relative overflow-hidden w-full shadow-[0_18px_38px_-14px_rgba(15,23,42,0.45)] ${size.wrapperWidth} ${cardStyleClass} ${animClass}`}
     >
-      <div className={`${size.padding} flex items-start gap-3`}>
+      {/* Optional Visual Effects Layer (Ripple Waves / Shimmer Sweep) */}
+      {prefs.visualEffect === 'ripple_waves' && (
+        <div
+          aria-hidden="true"
+          style={{ color: palette.accentColor }}
+          className="absolute inset-0 pointer-events-none overflow-hidden"
+        >
+          <span className="notif-fx-ripple-wave" />
+          <span className="notif-fx-ripple-wave notif-fx-ripple-wave-delayed" />
+        </div>
+      )}
+      {prefs.visualEffect === 'shimmer_sweep' && (
+        <span aria-hidden="true" className="notif-fx-shimmer-bar" />
+      )}
+
+      <div className={`${size.padding} relative z-10 flex items-start gap-3`}>
         {prefs.iconStyle === 'crest' ? (
-          <div className="shrink-0 mt-0.5">
+          <div className="relative shrink-0 mt-0.5">
             {renderNotificationIcon(prefs.iconStyle, isUrgent, size.iconSize, size.crestSize)}
+            {prefs.visualEffect === 'pulse_circle' && (
+              <span aria-hidden="true" className="notif-fx-pulse-ring" />
+            )}
           </div>
         ) : (
           <div
@@ -188,9 +210,12 @@ export function NotificationCardPreview({
                     color: palette.accentColor,
                   }
             }
-            className={`${size.iconBox} shrink-0 border flex items-center justify-center mt-0.5`}
+            className={`relative ${size.iconBox} shrink-0 border flex items-center justify-center mt-0.5`}
           >
             {renderNotificationIcon(prefs.iconStyle, isUrgent, size.iconSize, size.crestSize)}
+            {prefs.visualEffect === 'pulse_circle' && (
+              <span aria-hidden="true" className="notif-fx-pulse-ring" />
+            )}
           </div>
         )}
 
