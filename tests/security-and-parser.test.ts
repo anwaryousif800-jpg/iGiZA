@@ -1015,7 +1015,8 @@ runTest('Updater enforces direct binary downloads only and blocks all GitHub rep
   assert.equal(parsed.latest.releasePageUrl, '');
   assert.ok(parsed.latest.exeDownloadUrl.endsWith('.exe'));
 
-  // Android native generator must NEVER fall back to GitHub releases/latest or html_url and must use ApkUpdateDownloader
+  // Android native generator must NEVER fall back to GitHub releases/latest or html_url,
+  // and must stay Google Play Protect clean (NO REQUEST_INSTALL_PACKAGES or in-app APK dropper)
   const androidScript = fs.readFileSync(
     path.resolve(process.cwd(), 'scripts/setup-android-native.mjs'),
     'utf8'
@@ -1025,11 +1026,13 @@ runTest('Updater enforces direct binary downloads only and blocks all GitHub rep
     false
   );
   assert.equal(androidScript.includes('release.optString("html_url"'), false);
+  assert.equal(androidScript.includes('android.permission.REQUEST_INSTALL_PACKAGES'), false);
+  assert.equal(androidScript.includes('ACTION_MANAGE_UNKNOWN_APP_SOURCES'), false);
+  assert.equal(androidScript.includes('application/vnd.android.package-archive'), false);
+  assert.equal(androidScript.includes('ApkUpdateDownloader'), false);
   assert.ok(androidScript.includes('lowerPath.endsWith("/releases/latest")'));
-  assert.ok(androidScript.includes('ApkUpdateDownloader.startDirectApkDownload'));
-  assert.ok(androidScript.includes('UpdateDownloadReceiver'));
-  assert.ok(androidScript.includes('ApkDownloadCompleteReceiver'));
-  assert.ok(androidScript.includes('android.permission.REQUEST_INSTALL_PACKAGES'));
+  assert.ok(androidScript.includes('UpdateCheckWorker.isDirectApkDownloadUrl'));
+  assert.ok(androidScript.includes('openDirectUpdateUrl'));
 });
 
 async function runAsyncTests() {

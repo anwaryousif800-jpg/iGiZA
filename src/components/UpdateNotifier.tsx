@@ -120,11 +120,11 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
   const triggerNativeApkDownload = useCallback(
     (downloadUrl: string, versionLabel: string) => {
       const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
-      if (bridge && typeof bridge.downloadAndInstallApk === 'function') {
-        const started = bridge.downloadAndInstallApk(downloadUrl, versionLabel);
+      if (bridge && typeof bridge.openDirectUpdateUrl === 'function') {
+        const started = bridge.openDirectUpdateUrl(downloadUrl);
         if (started) {
           onNotify?.(
-            `جارٍ تحميل التحديث ${versionLabel} مباشرةً... ستظهر شاشة التثبيت تلقائياً فور انتهاء التحميل.`
+            `جارٍ تحميل التحديث ${versionLabel} مباشرةً... اضغط على الملف بعد التحميل للتثبيت.`
           );
           return true;
         }
@@ -389,7 +389,7 @@ export function UpdateNotifier({ onNotify, floating = false }: UpdateNotifierPro
             className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold cursor-pointer whitespace-nowrap"
           >
             <Download className="w-4 h-4 text-[#042F24]" />
-            <span>تحميل وتثبيت التحديث الآن</span>
+            <span>تحميل التحديث الآن</span>
           </button>
         ) : updateInfo?.downloadUrl ? (
           <a
@@ -434,7 +434,7 @@ interface NativeBridgeWindow extends Window {
   GizaNativeNotifications?: {
     getClosedAppStatus?: () => string;
     requestClosedAppPermissions?: () => void;
-    downloadAndInstallApk?: (downloadUrl: string, versionLabel: string) => boolean;
+    openDirectUpdateUrl?: (downloadUrl: string) => boolean;
   };
 }
 
@@ -767,12 +767,12 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
             onClick={() => {
               const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
               const started =
-                bridge && typeof bridge.downloadAndInstallApk === 'function'
-                  ? bridge.downloadAndInstallApk(foundUpdate.downloadUrl, `v${foundUpdate.latestVersion}`)
+                bridge && typeof bridge.openDirectUpdateUrl === 'function'
+                  ? bridge.openDirectUpdateUrl(foundUpdate.downloadUrl)
                   : false;
               onNotify(
                 started
-                  ? `جارٍ تحميل التحديث v${foundUpdate.latestVersion} مباشرةً... ستظهر نافذة التثبيت فور انتهاء التحميل.`
+                  ? `جارٍ تحميل التحديث v${foundUpdate.latestVersion} مباشرةً... اضغط على الملف بعد التحميل للتثبيت.`
                   : 'تعذر بدء تحميل التحديث المباشر حالياً. حاول مرة أخرى بعد قليل.'
               );
             }}
@@ -898,8 +898,8 @@ export function SidebarUpdateCheckButton({ onNotify }: SidebarUpdateCheckButtonP
                             onClick={() => {
                               const bridge = (window as NativeBridgeWindow).GizaNativeNotifications;
                               const started =
-                                bridge && typeof bridge.downloadAndInstallApk === 'function'
-                                  ? bridge.downloadAndInstallApk(downloadFallback, `v${rel.version}`)
+                                bridge && typeof bridge.openDirectUpdateUrl === 'function'
+                                  ? bridge.openDirectUpdateUrl(downloadFallback)
                                   : false;
                               onNotify(
                                 started
