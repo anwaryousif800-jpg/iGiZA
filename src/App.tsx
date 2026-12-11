@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   Mic,
   FileSpreadsheet,
@@ -131,8 +130,8 @@ import { MotionEffectsLayer } from './components/MotionEffectsLayer';
 import { MotionEffectsStudio } from './components/MotionEffectsStudio';
 import {
   getMotionDurationSec,
+  getPageTransitionClassName,
   getPageTransitionLabel,
-  getPageTransitionMotionVariants,
   loadMotionPreferences,
   resolveTransitionForStep,
   saveMotionPreferences,
@@ -949,10 +948,8 @@ function QualityPortalApp() {
   const resolvedTabTransition = motionPrefs.enabled
     ? resolveTransitionForStep(motionPrefs.pageTransition, transitionStep)
     : 'none';
-  const activeTabMotion = getPageTransitionMotionVariants(
-    resolvedTabTransition,
-    getMotionDurationSec(motionPrefs.speed)
-  );
+  const activeTabTransitionClass = getPageTransitionClassName(resolvedTabTransition);
+  const activeTabDurationMs = Math.round(getMotionDurationSec(motionPrefs.speed) * 1000);
 
   return (
     <>
@@ -1200,16 +1197,11 @@ function QualityPortalApp() {
               aria-label="مؤشرات الأداء الرئيسية"
               className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5 relative z-10"
             >
-              <motion.div
-                initial={
-                  motionPrefs.enabled && motionPrefs.cardEntrance
-                    ? { opacity: 0, y: -16, scale: 0.97 }
-                    : false
-                }
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.34, delay: 0.02, ease: [0.22, 1, 0.36, 1] }}
+              <div
                 className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
-                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? 'motion-kpi-enter motion-card-interactive'
+                    : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
@@ -1228,18 +1220,13 @@ function QualityPortalApp() {
                     <ClipboardCheck className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={
-                  motionPrefs.enabled && motionPrefs.cardEntrance
-                    ? { opacity: 0, y: 18, scale: 0.97 }
-                    : false
-                }
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.34, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+              <div
                 className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
-                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? 'motion-kpi-enter motion-kpi-delay-1 motion-card-interactive'
+                    : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
@@ -1258,18 +1245,13 @@ function QualityPortalApp() {
                     <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={
-                  motionPrefs.enabled && motionPrefs.cardEntrance
-                    ? { opacity: 0, x: 20, scale: 0.97 }
-                    : false
-                }
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                transition={{ duration: 0.34, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+              <div
                 className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
-                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? 'motion-kpi-enter motion-kpi-delay-2 motion-card-interactive'
+                    : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
@@ -1292,18 +1274,13 @@ function QualityPortalApp() {
                     <Award className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </motion.div>
+              </div>
 
-              <motion.div
-                initial={
-                  motionPrefs.enabled && motionPrefs.cardEntrance
-                    ? { opacity: 0, x: -20, scale: 0.97 }
-                    : false
-                }
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                transition={{ duration: 0.34, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              <div
                 className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
-                  motionPrefs.enabled && motionPrefs.cardEntrance ? 'motion-card-interactive' : ''
+                  motionPrefs.enabled && motionPrefs.cardEntrance
+                    ? 'motion-kpi-enter motion-kpi-delay-3 motion-card-interactive'
+                    : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
@@ -1323,19 +1300,15 @@ function QualityPortalApp() {
                     <Users className="w-4 h-4 sm:w-5 sm:h-5" />
                   </GlassIcon>
                 </div>
-              </motion.div>
+              </div>
             </section>
 
-            {/* Dynamic Workspace View with Directional & Circular Reveal Transitions */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={safeActiveTab}
-                initial={activeTabMotion.initial}
-                animate={activeTabMotion.animate}
-                exit={activeTabMotion.exit}
-                transition={activeTabMotion.transition}
-                className="relative z-10"
-              >
+            {/* Dynamic Workspace View with Zero-Delay Pure-CSS GPU Transitions */}
+            <div
+              key={safeActiveTab}
+              style={{ '--page-motion-duration': `${activeTabDurationMs}ms` } as CSSProperties}
+              className={`relative z-10 ${activeTabTransitionClass}`}
+            >
             {safeActiveTab === 'voice' && (
               <div className="space-y-5 sm:space-y-7">
                 <VoiceAssistantStudio
@@ -1552,8 +1525,7 @@ function QualityPortalApp() {
                 onNotify={showToast}
               />
             )}
-              </motion.div>
-            </AnimatePresence>
+            </div>
           </main>
         </div>
       </div>

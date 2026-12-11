@@ -29,7 +29,7 @@ export const MOTION_PREFS_STORAGE_KEY = resolveChannelStorageKey('giza_motion_ef
 export const DEFAULT_MOTION_PREFERENCES: MotionPreferences = {
   enabled: true,
   pageTransition: 'auto_mix',
-  speed: 'smooth',
+  speed: 'snappy',
   floatingCircles: true,
   tapRippleCircle: true,
   transitionHalo: true,
@@ -46,37 +46,37 @@ export const PAGE_TRANSITION_OPTIONS: readonly PageTransitionMeta[] = [
   {
     id: 'auto_mix',
     label: 'متنوع تلقائي (الكل)',
-    hint: 'يبدّل بين فوق وتحت ويمين ويسار ودائرة تلقائياً',
+    hint: 'يبدّل بين فوق وتحت ويمين ويسار ودائرة بخفة فائقة',
   },
   {
     id: 'from_top',
     label: 'نزول من فوق',
-    hint: 'دخول انسيابي ناعم من أعلى الشاشة',
+    hint: 'دخول انسيابي خفيف وسريع من أعلى الشاشة',
   },
   {
     id: 'from_bottom',
     label: 'صعود من تحت',
-    hint: 'ارتفاع سلس وجميل من أسفل الشاشة',
+    hint: 'ارتفاع ناعم وخفيف من أسفل الشاشة',
   },
   {
     id: 'from_right',
     label: 'انزلاق من اليمين',
-    hint: 'حركة جانبية من يمين الشاشة للداخل',
+    hint: 'حركة جانبية سلسة من يمين الشاشة',
   },
   {
     id: 'from_left',
     label: 'انزلاق من العرض (اليسار)',
-    hint: 'حركة جانبية من يسار الشاشة للداخل',
+    hint: 'حركة جانبية سلسة من يسار الشاشة',
   },
   {
     id: 'circle_reveal',
     label: 'دائرة تظهر وتختفي',
-    hint: 'تفتّح دائري متوسع يظهر المحتوى ويختفي بدائرة',
+    hint: 'تفتّح دائري خفيف ومُحسّن لجميع الأجهزة',
   },
   {
     id: 'zoom_pop',
-    label: 'تكبير مرن وحيوي',
-    hint: 'ظهور بتكبير ناعم وارتداد لطيف',
+    label: 'تكبير مرن وخفيف',
+    hint: 'ظهور فوري بتكبير لطيف بدون أي ثِقل',
   },
   {
     id: 'none',
@@ -91,9 +91,9 @@ export const MOTION_SPEED_OPTIONS: readonly {
   hint: string;
   durationSec: number;
 }[] = [
-  { id: 'snappy', label: 'سريع وخفيف', hint: 'استجابة فورية 0.24 ثانية', durationSec: 0.24 },
-  { id: 'smooth', label: 'متوازن وناعم', hint: 'سلاسة مثالية 0.38 ثانية', durationSec: 0.38 },
-  { id: 'cinematic', label: 'سينمائي واضح', hint: 'حركة ممتدة وواضحة 0.56 ثانية', durationSec: 0.56 },
+  { id: 'snappy', label: 'فائق الخفة (موصى به)', hint: 'سريع وفوري 0.18 ثانية لكل الأجهزة', durationSec: 0.18 },
+  { id: 'smooth', label: 'متوازن وناعم', hint: 'حركة ناعمة 0.26 ثانية', durationSec: 0.26 },
+  { id: 'cinematic', label: 'واضح وهادئ', hint: 'حركة ممتدة 0.36 ثانية', durationSec: 0.36 },
 ];
 
 export interface MotionPresetMeta {
@@ -106,12 +106,12 @@ export interface MotionPresetMeta {
 export const MOTION_STYLE_PRESETS: readonly MotionPresetMeta[] = [
   {
     id: 'dynamic_mix',
-    label: 'حركات متنوعة كاملة',
-    description: 'فوق + تحت + يمين + يسار + دائرة مع كل المؤثرات',
+    label: 'خفيف ومتنوع (موصى به)',
+    description: 'فوق + تحت + يمين + عرض + دائرة بأعلى سرعة وأقل استهلاك',
     patch: {
       enabled: true,
       pageTransition: 'auto_mix',
-      speed: 'smooth',
+      speed: 'snappy',
       floatingCircles: true,
       tapRippleCircle: true,
       transitionHalo: true,
@@ -121,11 +121,11 @@ export const MOTION_STYLE_PRESETS: readonly MotionPresetMeta[] = [
   {
     id: 'magic_circle',
     label: 'دائرة تظهر وتختفي',
-    description: 'تفتّح دائري ساحر + دوائر خلفية ودائرة لمس',
+    description: 'تفتّح دائري ناعم مع دوائر خلفية ودائرة لمس خفيفة',
     patch: {
       enabled: true,
       pageTransition: 'circle_reveal',
-      speed: 'cinematic',
+      speed: 'smooth',
       floatingCircles: true,
       tapRippleCircle: true,
       transitionHalo: true,
@@ -133,14 +133,14 @@ export const MOTION_STYLE_PRESETS: readonly MotionPresetMeta[] = [
     },
   },
   {
-    id: 'side_glide',
-    label: 'انزلاق جانبي أنيق',
-    description: 'دخول ناعم من اليمين بسرعة خفيفة ومتزنة',
+    id: 'ultra_light_all',
+    label: 'خفيف جداً للأجهزة الضعيفة',
+    description: 'انتقالات سريعة بدون دوائر خلفية لتوفير البطارية والسرعة القصوى',
     patch: {
       enabled: true,
       pageTransition: 'from_right',
       speed: 'snappy',
-      floatingCircles: true,
+      floatingCircles: false,
       tapRippleCircle: true,
       transitionHalo: false,
       cardEntrance: true,
@@ -148,8 +148,8 @@ export const MOTION_STYLE_PRESETS: readonly MotionPresetMeta[] = [
   },
   {
     id: 'calm_minimal',
-    label: 'هادئ بدون مؤثرات',
-    description: 'إيقاف الحركات للتركيز الكامل وتوفير البطارية',
+    label: 'ثابت بدون مؤثرات',
+    description: 'إيقاف كامل للحركات للتركيز الكامل',
     patch: {
       enabled: false,
       pageTransition: 'none',
@@ -184,7 +184,54 @@ export function resolveTransitionForStep(
 }
 
 export function getMotionDurationSec(speed: MotionSpeed): number {
-  return MOTION_SPEED_OPTIONS.find((s) => s.id === speed)?.durationSec ?? 0.38;
+  return MOTION_SPEED_OPTIONS.find((s) => s.id === speed)?.durationSec ?? 0.18;
+}
+
+export function getPageTransitionClassName(transition: ConcretePageTransition): string {
+  switch (transition) {
+    case 'from_top':
+      return 'page-enter-from-top';
+    case 'from_bottom':
+      return 'page-enter-from-bottom';
+    case 'from_right':
+      return 'page-enter-from-right';
+    case 'from_left':
+      return 'page-enter-from-left';
+    case 'circle_reveal':
+      return 'page-enter-circle-reveal';
+    case 'zoom_pop':
+      return 'page-enter-zoom-pop';
+    case 'none':
+    default:
+      return '';
+  }
+}
+
+/**
+ * Detects budget/low-power devices or users requesting reduced motion/data saver
+ * so background visual layers stay feather-light automatically on every device.
+ */
+export function isConstrainedDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return true;
+    }
+    const nav = navigator as Navigator & {
+      deviceMemory?: number;
+      connection?: { saveData?: boolean };
+    };
+    if (nav.connection?.saveData) return true;
+    if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency > 0 && nav.hardwareConcurrency <= 4) {
+      return true;
+    }
+    if (typeof nav.deviceMemory === 'number' && nav.deviceMemory > 0 && nav.deviceMemory <= 4) {
+      return true;
+    }
+  } catch {
+    // ignore capability probe errors
+  }
+  return false;
 }
 
 export function getPageTransitionLabel(effect: PageTransitionEffect): string {
@@ -265,38 +312,38 @@ export function getPageTransitionMotionVariants(
   switch (transition) {
     case 'from_top':
       return {
-        initial: { opacity: 0, y: -38, scale: 0.985 },
-        animate: { opacity: 1, y: 0, scale: 1 },
-        exit: { opacity: 0, y: 22, scale: 0.99 },
+        initial: { opacity: 0, y: -18 },
+        animate: { opacity: 1, y: 0 },
+        exit: { opacity: 0 },
         transition: { duration: durationSec, ease },
       };
     case 'from_bottom':
       return {
-        initial: { opacity: 0, y: 42, scale: 0.985 },
-        animate: { opacity: 1, y: 0, scale: 1 },
-        exit: { opacity: 0, y: -22, scale: 0.99 },
+        initial: { opacity: 0, y: 18 },
+        animate: { opacity: 1, y: 0 },
+        exit: { opacity: 0 },
         transition: { duration: durationSec, ease },
       };
     case 'from_right':
       return {
-        initial: { opacity: 0, x: 52, scale: 0.985 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: { opacity: 0, x: -34, scale: 0.99 },
+        initial: { opacity: 0, x: 22 },
+        animate: { opacity: 1, x: 0 },
+        exit: { opacity: 0 },
         transition: { duration: durationSec, ease },
       };
     case 'from_left':
       return {
-        initial: { opacity: 0, x: -52, scale: 0.985 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: { opacity: 0, x: 34, scale: 0.99 },
+        initial: { opacity: 0, x: -22 },
+        animate: { opacity: 1, x: 0 },
+        exit: { opacity: 0 },
         transition: { duration: durationSec, ease },
       };
     case 'circle_reveal':
       return {
         initial: {
-          opacity: 0.25,
-          scale: 0.96,
-          clipPath: 'circle(4% at 50% 42%)',
+          opacity: 0.4,
+          scale: 0.97,
+          clipPath: 'circle(12% at 50% 42%)',
         },
         animate: {
           opacity: 1,
@@ -305,22 +352,15 @@ export function getPageTransitionMotionVariants(
         },
         exit: {
           opacity: 0,
-          scale: 0.97,
-          clipPath: 'circle(2% at 50% 42%)',
         },
-        transition: { duration: Math.min(0.68, durationSec * 1.18), ease },
+        transition: { duration: Math.min(0.42, durationSec * 1.15), ease },
       };
     case 'zoom_pop':
       return {
-        initial: { opacity: 0, scale: 0.91 },
+        initial: { opacity: 0, scale: 0.96 },
         animate: { opacity: 1, scale: 1 },
-        exit: { opacity: 0, scale: 1.03 },
-        transition: {
-          type: 'spring',
-          stiffness: durationSec <= 0.26 ? 380 : durationSec <= 0.4 ? 280 : 210,
-          damping: 24,
-          mass: 0.85,
-        },
+        exit: { opacity: 0 },
+        transition: { duration: durationSec, ease },
       };
     case 'none':
     default:

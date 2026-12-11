@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useState, type CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -22,8 +21,8 @@ import {
   MOTION_STYLE_PRESETS,
   PAGE_TRANSITION_OPTIONS,
   getMotionDurationSec,
+  getPageTransitionClassName,
   getPageTransitionLabel,
-  getPageTransitionMotionVariants,
   resolveTransitionForStep,
   type ConcretePageTransition,
   type MotionPreferences,
@@ -96,8 +95,8 @@ export function MotionEffectsStudio({
       ? resolveTransitionForStep(prefs.pageTransition, previewStep)
       : 'none');
 
-  const durationSec = getMotionDurationSec(prefs.speed);
-  const stageMotion = getPageTransitionMotionVariants(activePreviewTransition, durationSec);
+  const durationMs = Math.round(getMotionDurationSec(prefs.speed) * 1000);
+  const stageEnterClass = getPageTransitionClassName(activePreviewTransition);
 
   const handleQuickDemo = (mode: ConcretePageTransition) => {
     setPreviewModeOverride(mode);
@@ -246,42 +245,37 @@ export function MotionEffectsStudio({
               <span key={`stage-halo-${stageHaloKey}`} className="motion-stage-halo" />
             )}
 
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={`preview-card-${previewStep}-${activePreviewTransition}`}
-                initial={stageMotion.initial}
-                animate={stageMotion.animate}
-                exit={stageMotion.exit}
-                transition={stageMotion.transition}
-                className="relative z-10 w-full max-w-[300px] rounded-2xl bg-gradient-to-l from-[#064E3B] to-[#04664A] text-white p-4 shadow-[0_18px_36px_-14px_rgba(4,47,36,0.48)] border border-[#F3DC9B]/45"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="relative shrink-0">
-                    <InstituteCrest size={38} />
-                    {prefs.enabled && (
-                      <span className="notif-fx-pulse-ring" aria-hidden="true" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[11px] font-bold text-[#F3DC9B]">
-                      {getPageTransitionLabel(activePreviewTransition)}
-                    </p>
-                    <h4 className="text-sm font-extrabold text-white mt-0.5 truncate">
-                      وحدة ضمان الجودة — معهد الجيزة
-                    </h4>
-                  </div>
+            <div
+              key={`preview-card-${previewStep}-${activePreviewTransition}`}
+              style={{ '--page-motion-duration': `${durationMs}ms` } as CSSProperties}
+              className={`relative z-10 w-full max-w-[300px] rounded-2xl bg-gradient-to-l from-[#064E3B] to-[#04664A] text-white p-4 shadow-[0_18px_36px_-14px_rgba(4,47,36,0.48)] border border-[#F3DC9B]/45 ${stageEnterClass}`}
+            >
+              <div className="flex items-center gap-3">
+                <div className="relative shrink-0">
+                  <InstituteCrest size={38} />
+                  {prefs.enabled && (
+                    <span className="notif-fx-pulse-ring" aria-hidden="true" />
+                  )}
                 </div>
-                <p className="text-[11px] text-white/85 mt-3 leading-relaxed">
-                  هكذا تتحرك الصفحات والبطاقات والإشعارات بسلاسة فائقة على هاتفك والكمبيوتر.
-                </p>
-                <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-[10px] text-[#F3DC9B]">
-                  <span>السرعة: {MOTION_SPEED_OPTIONS.find((s) => s.id === prefs.speed)?.label}</span>
-                  <span>
-                    {prefs.floatingCircles ? 'الدوائر مفعّلة' : 'بدون دوائر'}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-[#F3DC9B]">
+                    {getPageTransitionLabel(activePreviewTransition)}
+                  </p>
+                  <h4 className="text-sm font-extrabold text-white mt-0.5 truncate">
+                    وحدة ضمان الجودة — معهد الجيزة
+                  </h4>
                 </div>
-              </motion.div>
-            </AnimatePresence>
+              </div>
+              <p className="text-[11px] text-white/85 mt-3 leading-relaxed">
+                هكذا تتحرك الصفحات والبطاقات والإشعارات بخفة وسلاسة فائقة على كل الأجهزة.
+              </p>
+              <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-[10px] text-[#F3DC9B]">
+                <span>السرعة: {MOTION_SPEED_OPTIONS.find((s) => s.id === prefs.speed)?.label}</span>
+                <span>
+                  {prefs.floatingCircles ? 'الدوائر مفعّلة' : 'بدون دوائر'}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Quick Live Direction Buttons */}

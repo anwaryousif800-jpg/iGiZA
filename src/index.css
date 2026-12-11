@@ -384,35 +384,35 @@
 }
 
 .notif-anim-slide {
-  animation: notifSlideIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifSlideIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-slide-bottom {
-  animation: notifSlideBottomIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifSlideBottomIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-slide-right {
-  animation: notifSlideRightIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifSlideRightIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-slide-left {
-  animation: notifSlideLeftIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifSlideLeftIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-circle-reveal {
-  animation: notifCircleRevealIn 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifCircleRevealIn 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-pop {
-  animation: notifPopIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifPopIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-anim-fade {
-  animation: notifFadeIn 240ms ease-out both;
+  animation: notifFadeIn 180ms ease-out both;
 }
 
 .notif-anim-bounce {
-  animation: notifBounceIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: notifBounceIn 290ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notif-progress-bar {
@@ -426,93 +426,214 @@
   position: absolute;
   inset: -4px;
   border-radius: 9999px;
-  border: 2px solid rgba(243, 220, 155, 0.78);
+  border: 2px solid rgba(243, 220, 155, 0.72);
   pointer-events: none;
-  animation: notifPulseCircle 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: notifPulseCircle 1.6s cubic-bezier(0.22, 1, 0.36, 1) 3;
 }
 
 .notif-fx-ripple-wave {
   position: absolute;
   top: 50%;
   right: 26px;
-  width: 56px;
-  height: 56px;
-  margin-top: -28px;
+  width: 52px;
+  height: 52px;
+  margin-top: -26px;
   border-radius: 9999px;
   border: 2px solid currentColor;
   opacity: 0;
   pointer-events: none;
-  animation: notifPulseCircle 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: notifPulseCircle 1.8s cubic-bezier(0.22, 1, 0.36, 1) 3;
 }
 
 .notif-fx-ripple-wave-delayed {
-  animation-delay: 0.75s;
+  animation-delay: 0.55s;
 }
 
 .notif-fx-shimmer-bar {
   position: absolute;
   inset: 0;
-  width: 42%;
+  width: 38%;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.38) 50%,
     transparent 100%
   );
   pointer-events: none;
-  animation: notifShimmerSweep 2.4s ease-in-out infinite;
+  animation: notifShimmerSweep 1.8s ease-in-out 2;
 }
 
 /* ============================================================================
-   App-Wide Ambient Breathing Circles, Tap Ripple Circle & Page Switch Halo
-   GPU-composited (transform + opacity only) for 60/120fps on Android & Desktop
+   Ultra-Light Pure-CSS GPU Page Transitions & KPI Entrance (Zero JS RAF Loop)
+   Runs directly on GPU compositor thread at 60/120fps on ALL devices
+   ============================================================================ */
+@keyframes pageEnterFromTop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pageEnterFromBottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pageEnterFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pageEnterFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pageEnterCircleReveal {
+  from {
+    opacity: 0.35;
+    clip-path: circle(14% at 50% 42%);
+    transform: scale3d(0.98, 0.98, 1);
+  }
+  to {
+    opacity: 1;
+    clip-path: circle(135% at 50% 42%);
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes pageEnterCircleLite {
+  from {
+    opacity: 0;
+    transform: scale3d(0.955, 0.955, 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+@keyframes pageEnterZoomPop {
+  from {
+    opacity: 0;
+    transform: scale3d(0.965, 0.965, 1);
+  }
+  to {
+    opacity: 1;
+    transform: scale3d(1, 1, 1);
+  }
+}
+
+.page-enter-from-top {
+  animation: pageEnterFromTop var(--page-motion-duration, 180ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-from-bottom {
+  animation: pageEnterFromBottom var(--page-motion-duration, 180ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-from-right {
+  animation: pageEnterFromRight var(--page-motion-duration, 180ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-from-left {
+  animation: pageEnterFromLeft var(--page-motion-duration, 180ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-circle-reveal {
+  animation: pageEnterCircleReveal calc(var(--page-motion-duration, 180ms) * 1.25) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-zoom-pop {
+  animation: pageEnterZoomPop var(--page-motion-duration, 180ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* On touch/mobile GPUs, avoid full-page clip-path rasterization while keeping silky circle zoom feel */
+@media (hover: none), (max-width: 768px) {
+  .page-enter-circle-reveal {
+    animation-name: pageEnterCircleLite;
+  }
+}
+
+.motion-kpi-enter {
+  animation: pageEnterFromBottom 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.motion-kpi-delay-1 {
+  animation-delay: 25ms;
+}
+
+.motion-kpi-delay-2 {
+  animation-delay: 55ms;
+}
+
+.motion-kpi-delay-3 {
+  animation-delay: 85ms;
+}
+
+/* ============================================================================
+   Lightweight Ambient Circles, Tap Ripple Circle & Page Switch Halo
    ============================================================================ */
 @keyframes motionAmbientOrb {
   0% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.72);
+    transform: translate3d(0, 6px, 0) scale3d(0.82, 0.82, 1);
   }
-  35% {
-    opacity: 0.52;
-    transform: translate3d(8px, -10px, 0) scale(1.06);
-  }
-  70% {
-    opacity: 0.28;
-    transform: translate3d(-6px, -18px, 0) scale(1.18);
+  45% {
+    opacity: 0.42;
+    transform: translate3d(4px, -6px, 0) scale3d(1.04, 1.04, 1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.72);
+    transform: translate3d(0, 6px, 0) scale3d(0.82, 0.82, 1);
   }
 }
 
 @keyframes motionTapRipple {
   0% {
-    opacity: 0.75;
-    transform: translate(-50%, -50%) scale(0.18);
-  }
-  70% {
-    opacity: 0.32;
-    transform: translate(-50%, -50%) scale(1.05);
+    opacity: 0.7;
+    transform: translate3d(var(--tap-x, 0px), var(--tap-y, 0px), 0) scale3d(0.25, 0.25, 1);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1.42);
+    transform: translate3d(var(--tap-x, 0px), var(--tap-y, 0px), 0) scale3d(1.32, 1.32, 1);
   }
 }
 
 @keyframes motionHaloBloom {
   0% {
     opacity: 0;
-    transform: scale(0.18);
+    transform: scale3d(0.28, 0.28, 1);
   }
-  38% {
-    opacity: 0.62;
-    transform: scale(1.05);
+  40% {
+    opacity: 0.48;
+    transform: scale3d(1, 1, 1);
   }
   100% {
     opacity: 0;
-    transform: scale(2.15);
+    transform: scale3d(1.75, 1.75, 1);
   }
 }
 
@@ -520,132 +641,112 @@
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  will-change: transform, opacity;
-  animation: motionAmbientOrb 9.5s ease-in-out infinite;
+  contain: strict;
+  animation: motionAmbientOrb 13s ease-in-out infinite;
 }
 
 .motion-circle-1 {
-  top: 7%;
-  left: 6%;
-  width: 240px;
-  height: 240px;
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.16) 0%, rgba(16, 185, 129, 0.04) 55%, transparent 72%);
-  border: 1px solid rgba(16, 185, 129, 0.16);
-  animation-duration: 9.2s;
+  top: 6%;
+  left: 4%;
+  width: 150px;
+  height: 150px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.14) 0%, transparent 70%);
+  border: 1px solid rgba(16, 185, 129, 0.14);
 }
 
 .motion-circle-2 {
-  top: 18%;
-  right: 12%;
-  width: 190px;
-  height: 190px;
-  background: radial-gradient(circle, rgba(212, 175, 74, 0.18) 0%, rgba(212, 175, 74, 0.04) 55%, transparent 72%);
-  border: 1px solid rgba(212, 175, 74, 0.22);
-  animation-duration: 11.4s;
-  animation-delay: 2.2s;
-}
-
-.motion-circle-3 {
-  bottom: 12%;
-  left: 20%;
-  width: 210px;
-  height: 210px;
-  background: radial-gradient(circle, rgba(6, 95, 70, 0.12) 0%, rgba(6, 95, 70, 0.03) 56%, transparent 72%);
-  border: 1px solid rgba(6, 95, 70, 0.14);
-  animation-duration: 10.6s;
-  animation-delay: 4.5s;
-}
-
-.motion-circle-4 {
-  bottom: 16%;
-  right: 8%;
-  width: 160px;
-  height: 160px;
-  background: radial-gradient(circle, rgba(243, 220, 155, 0.24) 0%, rgba(212, 175, 74, 0.05) 56%, transparent 72%);
-  border: 1px solid rgba(212, 175, 74, 0.2);
-  animation-duration: 8.6s;
-  animation-delay: 1.1s;
+  bottom: 10%;
+  right: 6%;
+  width: 130px;
+  height: 130px;
+  background: radial-gradient(circle, rgba(212, 175, 74, 0.16) 0%, transparent 70%);
+  border: 1px solid rgba(212, 175, 74, 0.18);
+  animation-duration: 15s;
+  animation-delay: 3.5s;
 }
 
 .motion-tap-circle {
   position: fixed;
-  width: 78px;
-  height: 78px;
+  top: -29px;
+  left: -29px;
+  width: 58px;
+  height: 58px;
   border-radius: 9999px;
   pointer-events: none;
-  will-change: transform, opacity;
-  animation: motionTapRipple 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  contain: strict;
+  animation: motionTapRipple 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .motion-tap-circle-emerald {
-  border: 2px solid rgba(6, 95, 70, 0.52);
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%);
+  border: 2px solid rgba(6, 95, 70, 0.46);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.18) 0%, transparent 70%);
 }
 
 .motion-tap-circle-gold {
-  border: 2px solid rgba(212, 175, 74, 0.65);
-  background: radial-gradient(circle, rgba(243, 220, 155, 0.26) 0%, transparent 70%);
+  border: 2px solid rgba(212, 175, 74, 0.58);
+  background: radial-gradient(circle, rgba(243, 220, 155, 0.22) 0%, transparent 70%);
 }
 
 .motion-transition-halo {
-  width: 220px;
-  height: 220px;
+  width: 165px;
+  height: 165px;
   border-radius: 9999px;
-  border: 2px solid rgba(16, 185, 129, 0.36);
+  border: 2px solid rgba(16, 185, 129, 0.34);
   background: radial-gradient(
     circle,
-    rgba(243, 220, 155, 0.22) 0%,
-    rgba(16, 185, 129, 0.12) 48%,
-    transparent 74%
+    rgba(243, 220, 155, 0.18) 0%,
+    rgba(16, 185, 129, 0.08) 50%,
+    transparent 72%
   );
-  will-change: transform, opacity;
-  animation: motionHaloBloom 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  contain: strict;
+  animation: motionHaloBloom 400ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .motion-stage-orb {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  animation: motionAmbientOrb 5.5s ease-in-out infinite;
+  animation: motionAmbientOrb 7s ease-in-out infinite;
 }
 
 .motion-stage-orb-1 {
   top: 12px;
   left: 16px;
-  width: 92px;
-  height: 92px;
-  border: 1.5px solid rgba(16, 185, 129, 0.32);
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.22) 0%, transparent 72%);
+  width: 78px;
+  height: 78px;
+  border: 1.5px solid rgba(16, 185, 129, 0.28);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.18) 0%, transparent 72%);
 }
 
 .motion-stage-orb-2 {
   bottom: 12px;
   right: 16px;
-  width: 84px;
-  height: 84px;
-  border: 1.5px solid rgba(212, 175, 74, 0.38);
-  background: radial-gradient(circle, rgba(243, 220, 155, 0.32) 0%, transparent 72%);
-  animation-delay: 1.8s;
+  width: 72px;
+  height: 72px;
+  border: 1.5px solid rgba(212, 175, 74, 0.34);
+  background: radial-gradient(circle, rgba(243, 220, 155, 0.26) 0%, transparent 72%);
+  animation-delay: 2.2s;
 }
 
 .motion-stage-halo {
   position: absolute;
-  width: 140px;
-  height: 140px;
+  width: 120px;
+  height: 120px;
   border-radius: 9999px;
-  border: 2px solid rgba(212, 175, 74, 0.55);
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.22) 0%, transparent 72%);
+  border: 2px solid rgba(212, 175, 74, 0.5);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.18) 0%, transparent 72%);
   pointer-events: none;
-  animation: motionHaloBloom 580ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: motionHaloBloom 390ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .motion-card-interactive {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.motion-card-interactive:hover {
-  transform: translateY(-3px);
+@media (hover: hover) {
+  .motion-card-interactive:hover {
+    transform: translate3d(0, -2px, 0);
+  }
 }
 
 /* Respect reduced motion preferences */
