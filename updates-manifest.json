@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-12T09:00:55.462Z",
+  "repo": "anwaryousif800-jpg/iGiZA",
+  "production": {
+    "latest": {
+      "tag": "v1.0.41",
+      "version": "1.0.41",
+      "versionCode": 41,
+      "publishedAt": "2026-12-10T16:51:50Z",
+      "releaseNotes": "✅ **الإصدار الرسمي المعتمد** لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية.\n\n### ملفات التحميل المباشر (v1.0.41):\n- **للأندرويد (APK):** `giza-quality-v1.0.41.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-setup-v1.0.41.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-portable-v1.0.41.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-v1.0.41.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+      "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-quality-v1.0.41.apk",
+      "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-quality-setup-v1.0.41.exe",
+      "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-web-bundle-v1.0.41.zip",
+      "releasePageUrl": ""
+    },
+    "history": [
+      {
+        "tag": "v1.0.41",
+        "version": "1.0.41",
+        "versionCode": 41,
+        "publishedAt": "2026-12-10T16:51:50Z",
+        "releaseNotes": "✅ **الإصدار الرسمي المعتمد** لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية.\n\n### ملفات التحميل المباشر (v1.0.41):\n- **للأندرويد (APK):** `giza-quality-v1.0.41.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-setup-v1.0.41.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-portable-v1.0.41.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-v1.0.41.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-quality-v1.0.41.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-quality-setup-v1.0.41.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.41/giza-web-bundle-v1.0.41.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.29",
+        "version": "1.0.29",
+        "versionCode": 29,
+        "publishedAt": "2026-12-08T09:01:57Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.29).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.29.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.29.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.29/giza-quality-v1.0.29.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.29/giza-quality-setup-v1.0.29.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.28",
+        "version": "1.0.28",
+        "versionCode": 28,
+        "publishedAt": "2026-12-07T18:06:41Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.28).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.28.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.28.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.28/giza-quality-v1.0.28.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.28/giza-quality-setup-v1.0.28.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.27",
+        "version": "1.0.27",
+        "versionCode": 27,
+        "publishedAt": "2026-12-07T17:16:37Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.27).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.27.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.27.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.27/giza-quality-v1.0.27.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.27/giza-quality-setup-v1.0.27.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.26",
+        "version": "1.0.26",
+        "versionCode": 26,
+        "publishedAt": "2026-12-07T09:37:56Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.26).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.26.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.26.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.26/giza-quality-v1.0.26.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.26/giza-quality-setup-v1.0.26.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.25",
+        "version": "1.0.25",
+        "versionCode": 25,
+        "publishedAt": "2026-12-06T18:20:06Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.25).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.25.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.25.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.25/giza-quality-v1.0.25.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.25/giza-quality-setup-v1.0.25.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.24",
+        "version": "1.0.24",
+        "versionCode": 24,
+        "publishedAt": "2026-12-06T11:11:36Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.24).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.24.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.24.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.24/giza-quality-v1.0.24.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.24/giza-quality-setup-v1.0.24.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.23",
+        "version": "1.0.23",
+        "versionCode": 23,
+        "publishedAt": "2026-12-06T09:02:56Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.23).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.23.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.23.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.23/giza-quality-v1.0.23.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.23/giza-quality-setup-v1.0.23.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.22",
+        "version": "1.0.22",
+        "versionCode": 22,
+        "publishedAt": "2026-12-05T21:54:52Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.22).\n\n### ملفات التحميل المباشر (أسرع بكثير من تحميل Actions ZIP):\n- **للأندرويد:** `giza-quality-v1.0.22.apk` (تثبيت مباشر فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (نسخة مضغوطة ومخففة):** `giza-quality-setup-v1.0.22.exe` (مثبّت رسمي بأيقونة على سطح المكتب وقائمة ابدأ وإشعارات ويندوز في الخلفية).\n- **ملاحظة لويندوز 11 (Smart App Control):** إذا كان جهازك مفعّل عليه حماية Smart App Control ومنع تشغيل الملفات غير الموقعة بشهادة مدفوعة، يمكنك تثبيت التطبيق مباشرةً من داخل المتصفح (Chrome / Edge) عبر زر **«تثبيت كتطبيق ويندوز»** بحجم ~2 ميجا فقط وبدون أي حظر.",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.22/giza-quality-v1.0.22.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.22/giza-quality-setup-v1.0.22.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "v1.0.21",
+        "version": "1.0.21",
+        "versionCode": 21,
+        "publishedAt": "2026-12-05T19:58:13Z",
+        "releaseNotes": "إصدار محدث لتطبيق وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (v1.0.21).\n\n### ملفات التحميل:\n- **للأندرويد:** `giza-quality-v1.0.21.apk` (يمكن تثبيته مباشرةً فوق النسخة السابقة بدون حذف البيانات).\n- **للويندوز (تثبيت كامل):** `giza-quality-setup-v1.0.21.exe` (مثبّت رسمي بإنشاء أيقونة على سطح المكتب وقائمة ابدأ + إشعارات ويندوز في الخلفية).\n- **للويندوز (نسخة محمولة بدون تثبيت):** `giza-quality-portable-v1.0.21.exe` (تعمل مباشرةً بنقرة مزدوجة).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.21/giza-quality-v1.0.21.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/v1.0.21/giza-quality-setup-v1.0.21.exe",
+        "liveBundleUrl": "",
+        "releasePageUrl": ""
+      }
+    ]
+  },
+  "beta": {
+    "latest": {
+      "tag": "beta-v1.0.47",
+      "version": "1.0.47",
+      "versionCode": 47,
+      "publishedAt": "2026-12-12T09:00:49Z",
+      "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.47):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.47.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.47.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.47.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.47.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+      "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-quality-beta-v1.0.47.apk",
+      "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-quality-beta-setup-v1.0.47.exe",
+      "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-web-bundle-beta-v1.0.47.zip",
+      "releasePageUrl": ""
+    },
+    "history": [
+      {
+        "tag": "beta-v1.0.47",
+        "version": "1.0.47",
+        "versionCode": 47,
+        "publishedAt": "2026-12-12T09:00:49Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.47):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.47.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.47.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.47.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.47.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-quality-beta-v1.0.47.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-quality-beta-setup-v1.0.47.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.47/giza-web-bundle-beta-v1.0.47.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.46",
+        "version": "1.0.46",
+        "versionCode": 46,
+        "publishedAt": "2026-12-11T12:23:49Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.46):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.46.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.46.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.46.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.46.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.46/giza-quality-beta-v1.0.46.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.46/giza-quality-beta-setup-v1.0.46.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.46/giza-web-bundle-beta-v1.0.46.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.45",
+        "version": "1.0.45",
+        "versionCode": 45,
+        "publishedAt": "2026-12-11T10:38:52Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.45):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.45.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.45.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.45.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.45.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.45/giza-quality-beta-v1.0.45.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.45/giza-quality-beta-setup-v1.0.45.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.45/giza-web-bundle-beta-v1.0.45.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.44",
+        "version": "1.0.44",
+        "versionCode": 44,
+        "publishedAt": "2026-12-11T10:07:56Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.44):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.44.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.44.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.44.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.44.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.44/giza-quality-beta-v1.0.44.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.44/giza-quality-beta-setup-v1.0.44.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.44/giza-web-bundle-beta-v1.0.44.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.43",
+        "version": "1.0.43",
+        "versionCode": 43,
+        "publishedAt": "2026-12-11T09:31:15Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.43):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.43.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.43.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.43.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.43.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.43/giza-quality-beta-v1.0.43.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.43/giza-quality-beta-setup-v1.0.43.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.43/giza-web-bundle-beta-v1.0.43.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.42",
+        "version": "1.0.42",
+        "versionCode": 42,
+        "publishedAt": "2026-12-11T08:45:41Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.42):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.42.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.42.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.42.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.42.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.42/giza-quality-beta-setup-v1.0.42.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.42/giza-web-bundle-beta-v1.0.42.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.40",
+        "version": "1.0.40",
+        "versionCode": 40,
+        "publishedAt": "2026-12-10T15:24:42Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.40):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.40.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.40.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.40.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.40.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.40/giza-quality-beta-v1.0.40.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.40/giza-quality-beta-setup-v1.0.40.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.40/giza-web-bundle-beta-v1.0.40.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.39",
+        "version": "1.0.39",
+        "versionCode": 39,
+        "publishedAt": "2026-12-10T14:58:17Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.39):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.39.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.39.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.39.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.39.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.39/giza-quality-beta-setup-v1.0.39.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.39/giza-web-bundle-beta-v1.0.39.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.38",
+        "version": "1.0.38",
+        "versionCode": 38,
+        "publishedAt": "2026-12-10T12:31:11Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.38):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.38.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.38.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.38.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.38.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.38/giza-quality-beta-v1.0.38.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.38/giza-quality-beta-setup-v1.0.38.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.38/giza-web-bundle-beta-v1.0.38.zip",
+        "releasePageUrl": ""
+      },
+      {
+        "tag": "beta-v1.0.37",
+        "version": "1.0.37",
+        "versionCode": 37,
+        "publishedAt": "2026-12-10T11:34:49Z",
+        "releaseNotes": "🧪 **إصدار بروفا (تجريبي)** — يصل لنسخ البروفا على الأندرويد والويندوز أولاً للتجربة دون التأثير على النسخة الأصلية.\n\n### ملفات التحميل المباشر (v1.0.37):\n- **للأندرويد (APK):** `giza-quality-beta-v1.0.37.apk`\n- **للويندوز (مثبّت رسمي EXE):** `giza-quality-beta-setup-v1.0.37.exe`\n- **للويندوز (نسخة محمولة Portable ZIP بدون مثبّت NSIS):** `giza-quality-beta-portable-v1.0.37.zip`\n- **حزمة التحديث التلقائي الداخلي للويندوز:** `giza-web-bundle-beta-v1.0.37.zip` (يحمّلها برنامج الويندوز تلقائياً من الداخل بدون تنزيل ملف EXE جديد وبدون حظر Smart App Control).",
+        "apkDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.37/giza-quality-beta-v1.0.37.apk",
+        "exeDownloadUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.37/giza-quality-beta-setup-v1.0.37.exe",
+        "liveBundleUrl": "https://github.com/anwaryousif800-jpg/iGiZA/releases/download/beta-v1.0.37/giza-web-bundle-beta-v1.0.37.zip",
+        "releasePageUrl": ""
+      }
+    ]
+  }
+}
