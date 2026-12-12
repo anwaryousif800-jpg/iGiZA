@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   ClipboardList,
   Download,
@@ -11,6 +11,7 @@ import {
   Plus,
   Printer,
   Search,
+  SlidersHorizontal,
   Star,
   TableProperties,
   Trash2,
@@ -33,7 +34,14 @@ import {
   exportGeneralTopicsWordDoc,
 } from '../lib/excelExport';
 import { extractGeneralTopicRatingOutOfFive } from '../lib/surveyCallEngine';
+import {
+  loadTableColumnsPreferences,
+  TABLE_COLUMNS_CHANGED_EVENT,
+  type ReportTableScope,
+  type TableColumnsPreferences,
+} from '../lib/tableColumnsConfig';
 import { GlassIcon } from './GlassIcon';
+import { TableColumnsCustomizerModal } from './TableColumnsCustomizerModal';
 
 interface GeneralTopicsTableViewProps {
   evaluations: PerformanceEvaluation[];
@@ -44,7 +52,11 @@ interface GeneralTopicsTableViewProps {
   onEditRecord: (record: PerformanceEvaluation) => void;
   onArchiveRecord: (id: string) => Promise<void>;
   onDeleteRecord: (id: string) => Promise<void>;
-  onPrintReport: (records: PerformanceEvaluation[], filterDesc: string) => void;
+  onPrintReport: (
+    records: PerformanceEvaluation[],
+    filterDesc: string,
+    scope?: ReportTableScope
+  ) => void;
   onNotify: (message: string) => void;
 }
 
@@ -65,6 +77,21 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [gradeFilter, setGradeFilter] = useState<'all' | PerformanceGrade>('all');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [columnsPrefs, setColumnsPrefs] = useState<TableColumnsPreferences>(() =>
+    loadTableColumnsPreferences()
+  );
+
+  useEffect(() => {
+    const onChanged = () => setColumnsPrefs(loadTableColumnsPreferences());
+    window.addEventListener(TABLE_COLUMNS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(TABLE_COLUMNS_CHANGED_EVENT, onChanged);
+  }, []);
+
+  const generalVisibleColumns = useMemo(
+    () => columnsPrefs.general.columns.filter((c) => c.visible),
+    [columnsPrefs.general.columns]
+  );
 
   const generalEvaluations = useMemo(
     () => evaluations.filter((ev) => ev.academicCategory === GENERAL_TOPIC_CATEGORY),
@@ -190,7 +217,12 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
       onNotify('لا توجد تقييمات أخرى لتصديرها حالياً.');
       return;
     }
-    exportGeneralTopicsWordDoc(filteredEvaluations, viewMode, filterDescription);
+    exportGeneralTopicsWordDoc(
+      filteredEvaluations,
+      viewMode,
+      filterDescription,
+      columnsPrefs.general
+    );
     onNotify('تم تحميل تقرير التقييمات الأخرى بصيغة وورد (Word .doc) بنجاح.');
   };
 
@@ -352,12 +384,21 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
 
             <button
               type="button"
-              onClick={() => onPrintReport(filteredEvaluations, filterDescription)}
+              onClick={() => setCustomizerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold bg-[#FCF8EC] border border-[#D4AF4A]/45 text-[#78530E] hover:bg-[#FEF3C7] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>تخصيص خانات الجدول</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onPrintReport(filteredEvaluations, filterDescription, 'general')}
               disabled={filteredEvaluations.length === 0}
               className="btn-frost-glass inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-4 h-4 text-[#065F46]" />
-              <span>طباعة / PDF</span>
+              <span>طباعة التقييمات الأخرى</span>
             </button>
 
             <button
@@ -599,22 +640,28 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
             </table>
           </div>
         ) : (
-          /* DETAILED LEDGER TABLE FOR GENERAL TOPICS */
+          /* DETAILED LEDGER TABLE FOR GENERAL TOPICS (User-Customizable Columns) */
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-[#064E3B] text-white">
                   <th className="px-3 py-3 text-center font-bold w-10">#</th>
-                  <th className="px-3.5 py-3 text-right font-bold min-w-[160px]">
-                    البند / المحور المقيّم
-                  </th>
-                  <th className="px-3 py-3 text-right font-bold min-w-[120px]">المجموعة</th>
-                  <th className="px-3 py-3 text-right font-bold min-w-[180px]">السؤال / الجلسة</th>
-                  <th className="px-3 py-3 text-center font-bold whitespace-nowrap">التاريخ</th>
-                  <th className="px-3 py-3 text-center font-bold whitespace-nowrap">التقييم من 5</th>
-                  <th className="px-3 py-3 text-center font-bold whitespace-nowrap">النسبة %</th>
-                  <th className="px-3 py-3 text-center font-bold whitespace-nowrap">التقدير</th>
-                  <th className="px-3 py-3 text-right font-bold min-w-[200px]">الملاحظات</th>
+                  {generalVisibleColumns.map((col) => (
+                    <th
+                      key={col.key}
+                      className={`px-3 py-3 font-bold ${
+                        col.align === 'right' ? 'text-right' : 'text-center whitespace-nowrap'
+                      } ${
+                        col.key === 'topic'
+                          ? 'min-w-[160px]'
+                          : col.key === 'notes'
+                            ? 'min-w-[190px]'
+                            : ''
+                      }`}
+                    >
+                      {col.label}
+                    </th>
+                  ))}
                   <th className="px-3 py-3 text-center font-bold whitespace-nowrap">إجراءات</th>
                 </tr>
               </thead>
@@ -631,43 +678,89 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
                       <td className="px-3 py-3 text-center font-tabular text-[#547166] font-bold">
                         {idx + 1}
                       </td>
-                      <td className="px-3.5 py-3">
-                        <div className="font-extrabold text-[#064E3B]">{ev.facultyName}</div>
-                        <div className="text-[10px] text-[#5F7B70] mt-0.5">
-                          {getSourceLabel(ev.source)}
-                          {isArchived ? ' · معتمد ومؤرشف' : ''}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 text-[#4C6A5F] font-semibold">
-                        {ev.department || 'تقييمات عامة'}
-                      </td>
-                      <td className="px-3 py-3 text-[#183A2F] leading-relaxed">
-                        {ev.courseName || '—'}
-                      </td>
-                      <td className="px-3 py-3 text-center font-tabular text-[#3E5C51] whitespace-nowrap">
-                        {ev.evaluationDate}
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FCF8EC] border border-[#C8A24A]/45 font-tabular font-extrabold text-[#856114]">
-                          {stars} / 5
-                          <Star className="w-3 h-3 fill-[#D4AF4A] text-[#D4AF4A]" />
-                        </span>
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-center font-tabular font-extrabold ${getScoreColor(ev.performanceScore)}`}
-                      >
-                        {ev.performanceScore}%
-                      </td>
-                      <td className="px-3 py-3 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-1 rounded-xl border text-[11px] font-extrabold whitespace-nowrap ${getGradeBadgeClass(ev.performanceGrade)}`}
-                        >
-                          {ev.performanceGrade}
-                        </span>
-                      </td>
-                      <td className="px-3 py-3 text-[#3E5C51] leading-relaxed max-w-xs">
-                        {ev.notes || '—'}
-                      </td>
+                      {generalVisibleColumns.map((col) => {
+                        if (col.key === 'topic') {
+                          return (
+                            <td key={col.key} className="px-3.5 py-3">
+                              <div className="font-extrabold text-[#064E3B]">{ev.facultyName}</div>
+                              <div className="text-[10px] text-[#5F7B70] mt-0.5">
+                                {getSourceLabel(ev.source)}
+                                {isArchived ? ' · معتمد ومؤرشف' : ''}
+                              </div>
+                            </td>
+                          );
+                        }
+                        if (col.key === 'group') {
+                          return (
+                            <td key={col.key} className="px-3 py-3 text-[#4C6A5F] font-semibold">
+                              {ev.department || 'تقييمات عامة'}
+                            </td>
+                          );
+                        }
+                        if (col.key === 'session') {
+                          return (
+                            <td key={col.key} className="px-3 py-3 text-[#183A2F] leading-relaxed">
+                              {ev.courseName || '—'}
+                            </td>
+                          );
+                        }
+                        if (col.key === 'date') {
+                          return (
+                            <td
+                              key={col.key}
+                              className="px-3 py-3 text-center font-tabular text-[#3E5C51] whitespace-nowrap"
+                            >
+                              {ev.evaluationDate}
+                            </td>
+                          );
+                        }
+                        if (col.key === 'rating5') {
+                          return (
+                            <td key={col.key} className="px-3 py-3 text-center">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FCF8EC] border border-[#C8A24A]/45 font-tabular font-extrabold text-[#856114]">
+                                {stars} / 5
+                                <Star className="w-3 h-3 fill-[#D4AF4A] text-[#D4AF4A]" />
+                              </span>
+                            </td>
+                          );
+                        }
+                        if (col.key === 'percent') {
+                          return (
+                            <td
+                              key={col.key}
+                              className={`px-3 py-3 text-center font-tabular font-extrabold ${getScoreColor(ev.performanceScore)}`}
+                            >
+                              {ev.performanceScore}%
+                            </td>
+                          );
+                        }
+                        if (col.key === 'grade') {
+                          return (
+                            <td key={col.key} className="px-3 py-3 text-center">
+                              <span
+                                className={`inline-block px-2.5 py-1 rounded-xl border text-[11px] font-extrabold whitespace-nowrap ${getGradeBadgeClass(ev.performanceGrade)}`}
+                              >
+                                {ev.performanceGrade}
+                              </span>
+                            </td>
+                          );
+                        }
+                        if (col.key === 'notes') {
+                          return (
+                            <td
+                              key={col.key}
+                              className="px-3 py-3 text-[#3E5C51] leading-relaxed max-w-xs"
+                            >
+                              {ev.notes || '—'}
+                            </td>
+                          );
+                        }
+                        return (
+                          <td key={col.key} className="px-3 py-3 text-center text-[#94A3B8]">
+                            —
+                          </td>
+                        );
+                      })}
                       <td className="px-3 py-3 text-center">
                         {confirmingDelete ? (
                           <div className="inline-flex items-center gap-1">
@@ -731,6 +824,17 @@ export const GeneralTopicsTableView = memo(function GeneralTopicsTableView({
           </div>
         )}
       </div>
+
+      <TableColumnsCustomizerModal
+        open={customizerOpen}
+        initialScope="general"
+        surveyCriteria={[]}
+        onClose={() => setCustomizerOpen(false)}
+        onSaved={(next) => {
+          setColumnsPrefs(next);
+          onNotify('تم حفظ وتطبيق خانات جدول التقييمات الأخرى بنجاح.');
+        }}
+      />
     </div>
   );
 });

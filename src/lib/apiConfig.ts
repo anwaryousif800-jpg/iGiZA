@@ -2,10 +2,13 @@ import { Capacitor } from '@capacitor/core';
 
 /**
  * Central API base URL resolver.
- * - On web / AI Studio preview: VITE_API_BASE_URL is empty -> uses same-origin relative paths (/api/...).
- * - Inside native Android APK / iOS IPA (Capacitor): set VITE_API_BASE_URL in GitHub Actions / Codemagic
- *   to point to your deployed Express backend (e.g. https://your-service.run.app or https://your-app.onrender.com).
+ * - On web / AI Studio preview: uses same-origin relative paths (/api/...).
+ * - Inside native Android APK / Windows Desktop EXE / GitHub Pages PWA: uses VITE_API_BASE_URL
+ *   when provided, or automatically falls back to the deployed Cloud Run backend so real
+ *   human Gemini 3.8 Flash TTS voices (أحمد، نور، سارة، كريم) work everywhere.
  */
+export const DEFAULT_DEPLOYED_API_BASE =
+  'https://ais-pre-232b7grkvg7oiqs4tqte74-18020495883.europe-west1.run.app';
 const RAW_API_BASE = (import.meta.env?.VITE_API_BASE_URL ?? '').trim();
 export const API_BASE_URL = RAW_API_BASE.replace(/\/+$/, '');
 
@@ -158,11 +161,24 @@ export function isStaticHostedSite(): boolean {
   }
 }
 
+export function resolveEffectiveApiBaseUrl(options?: {
+  explicitBase?: string;
+  isNativeOrStatic?: boolean;
+}): string {
+  const explicit = (options?.explicitBase ?? API_BASE_URL).trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  const externalRuntime =
+    options?.isNativeOrStatic ?? (isNativeMobileApp() || isDesktopApp() || isStaticHostedSite());
+  return externalRuntime ? DEFAULT_DEPLOYED_API_BASE : '';
+}
+
 export function isNativeApiMissing(): boolean {
-  return (isNativeMobileApp() || isDesktopApp() || isStaticHostedSite()) && !API_BASE_URL;
+  const externalRuntime = isNativeMobileApp() || isDesktopApp() || isStaticHostedSite();
+  return externalRuntime && !resolveEffectiveApiBaseUrl();
 }
 
 export function buildApiUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+  const base = resolveEffectiveApiBaseUrl();
+  return base ? `${base}${normalizedPath}` : normalizedPath;
 }

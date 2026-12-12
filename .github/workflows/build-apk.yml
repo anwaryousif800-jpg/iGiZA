@@ -138,7 +138,7 @@ jobs:
 
       - name: Build web bundle with version & channel metadata
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || 'https://ais-pre-232b7grkvg7oiqs4tqte74-18020495883.europe-west1.run.app' }}
           VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
           VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
           VITE_APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
@@ -269,7 +269,7 @@ jobs:
       - name: Build web bundle with version & channel metadata
         shell: pwsh
         env:
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || 'https://ais-pre-232b7grkvg7oiqs4tqte74-18020495883.europe-west1.run.app' }}
           VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
           VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
           VITE_APP_CHANNEL: ${{ needs.resolve-channel.outputs.channel }}
@@ -489,7 +489,7 @@ jobs:
       - name: Build permanent Windows Desktop App (GitHub Pages PWA)
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
-          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || '' }}
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.VITE_API_BASE_URL || secrets.VITE_API_BASE_URL || 'https://ais-pre-232b7grkvg7oiqs4tqte74-18020495883.europe-west1.run.app' }}
           VITE_APP_VERSION: ${{ needs.resolve-channel.outputs.name }}
           VITE_APP_VERSION_CODE: ${{ needs.resolve-channel.outputs.code }}
           VITE_APP_CHANNEL: production

@@ -14,6 +14,11 @@ import {
 } from './surveyCallEngine';
 import { saveExportFile } from './deviceActions';
 import { buildSafeXlsxBlob, neutralizeSpreadsheetFormula } from './safeXlsxWriter';
+import {
+  filterAcademicCriteriaColumns,
+  resolveCellDisplayValue,
+  type TableScopeConfig,
+} from './tableColumnsConfig';
 
 async function triggerDownload(blob: Blob, filename: string, mime?: string): Promise<boolean> {
   const res = await saveExportFile(blob, filename, mime);
@@ -38,7 +43,7 @@ export function exportExcelWorkbookXlsx(
   surveyCriteria: SurveyCriterionItem[] = []
 ): void {
   const today = getTodayIsoDate();
-  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const criteriaCols = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria));
   const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
 
   // Sheet 1: Detailed Register
@@ -48,7 +53,6 @@ export function exportExcelWorkbookXlsx(
     'الفئة الأكاديمية',
     'الدرجة العلمية',
     'القسم العلمي',
-    'المقرر الدراسي',
     'تاريخ التقييم',
     ...criteriaCols.map((c) => `${c.label} (%)`),
     'التقدير العام',
@@ -63,7 +67,6 @@ export function exportExcelWorkbookXlsx(
     getCategoryLabel(ev.academicCategory),
     ev.academicTitle,
     ev.department,
-    ev.courseName || '—',
     ev.evaluationDate,
     ...criteriaCols.map((col) => {
       const resolved = resolveCriterionScoreForEvaluation(ev, col);
@@ -128,7 +131,7 @@ export function exportExcelWorkbookXlsx(
       name: 'سجل التقييم التفصيلي',
       rows: sheet1AoA,
       rtl: true,
-      colWidths: [6, 28, 20, 16, 24, 24, 14, ...criteriaCols.map(() => 18), 14, 14, 14, 44],
+      colWidths: [6, 28, 20, 16, 24, 14, ...criteriaCols.map(() => 18), 14, 14, 14, 44],
     },
     {
       name: 'مصفوفة الأداء بالأيام',
@@ -164,7 +167,7 @@ export function exportExcelCsvUtf8(
   surveyCriteria: SurveyCriterionItem[] = []
 ): void {
   const today = getTodayIsoDate();
-  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const criteriaCols = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria));
   const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
   let lines: string[] = [];
 
@@ -214,7 +217,6 @@ export function exportExcelCsvUtf8(
       'الفئة الأكاديمية',
       'الدرجة العلمية',
       'القسم العلمي',
-      'المقرر الدراسي',
       'التاريخ',
       ...criteriaCols.map((c) => `${c.label} (%)`),
       'التقدير العام',
@@ -229,7 +231,6 @@ export function exportExcelCsvUtf8(
           getCategoryLabel(ev.academicCategory),
           ev.academicTitle,
           ev.department,
-          ev.courseName || '-',
           ev.evaluationDate,
           ...criteriaCols.map((col) => {
             const resolved = resolveCriterionScoreForEvaluation(ev, col);
@@ -266,10 +267,12 @@ export function exportWordDocumentDoc(
   evaluations: PerformanceEvaluation[],
   mode: 'detailed' | 'matrix',
   filterDescription = 'جميع أعضاء هيئة التدريس والهيئة المعاونة',
-  surveyCriteria: SurveyCriterionItem[] = []
+  surveyCriteria: SurveyCriterionItem[] = [],
+  scopeConfig?: TableScopeConfig,
+  evaluationCategories: Array<{ id: string; name: string }> = []
 ): void {
   const today = getTodayIsoDate();
-  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const criteriaCols = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria));
   const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
   const featuredCol = studentsCol ?? criteriaCols[0] ?? null;
 
@@ -308,7 +311,31 @@ export function exportWordDocumentDoc(
           })
           .join('');
         const studentsTd = studentsCol ? `<td>${r.avgSatisfaction}%</td>` : '';
-        return `<tr><td>${idx + 1}</td><td>${escapeWordHtml(r.facultyName)}</td><td>${escapeWordHtml(getCategoryLabel(r.academicCategory))}</td><td>${escapeWordHtml(r.department)}</td>${dateCells}<td><strong>${r.avgPerformance}%</strong></td>${studentsTd}<td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
+        return `<tr><td>${idx + 1}</td><td>${escapeWordHtml(r.facultyName)}</td><td>${escapeWordHtml(getCategoryLabel(r.academicCategory, evaluationCategories as never))}</td><td>${escapeWordHtml(r.department)}</td>${dateCells}<td><strong>${r.avgPerformance}%</strong></td>${studentsTd}<td>${escapeWordHtml(r.overallGrade)}</td></tr>`;
+      })
+      .join('');
+    tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  } else if (scopeConfig) {
+    const visibleCols = scopeConfig.columns.filter((c) => c.visible);
+    const headerCells = [
+      '<th>م</th>',
+      ...visibleCols.map((c) => `<th>${escapeWordHtml(c.label)}</th>`),
+    ].join('');
+    const bodyRows = evaluations
+      .map((ev, idx) => {
+        const tds = visibleCols
+          .map((col) => {
+            const val = resolveCellDisplayValue(
+              ev,
+              col,
+              'academic',
+              criteriaCols,
+              evaluationCategories
+            );
+            return `<td>${val.isEmphasis ? `<strong>${escapeWordHtml(val.text)}</strong>` : escapeWordHtml(val.text)}</td>`;
+          })
+          .join('');
+        return `<tr><td>${idx + 1}</td>${tds}</tr>`;
       })
       .join('');
     tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
@@ -330,9 +357,8 @@ export function exportWordDocumentDoc(
         return `<tr>
           <td>${idx + 1}</td>
           <td>${escapeWordHtml(ev.facultyName)}</td>
-          <td>${escapeWordHtml(getCategoryLabel(ev.academicCategory))}</td>
+          <td>${escapeWordHtml(getCategoryLabel(ev.academicCategory, evaluationCategories as never))}</td>
           <td>${escapeWordHtml(ev.department)}</td>
-          <td>${escapeWordHtml(ev.courseName || '—')}</td>
           <td>${escapeWordHtml(ev.evaluationDate)}</td>
           ${criteriaTds}
           <td>${escapeWordHtml(ev.performanceGrade)}</td>
@@ -343,7 +369,7 @@ export function exportWordDocumentDoc(
     tableHtml = `<table>
       <thead>
         <tr>
-          <th>م</th><th>الاسم</th><th>الفئة</th><th>القسم</th><th>المقرر</th><th>التاريخ</th>${criteriaHeaderCells}<th>التقدير</th><th>الملاحظات</th>
+          <th>م</th><th>الاسم</th><th>الفئة</th><th>القسم</th><th>التاريخ</th>${criteriaHeaderCells}<th>التقدير</th><th>الملاحظات</th>
         </tr>
       </thead>
       <tbody>${bodyRows}</tbody>
@@ -354,12 +380,13 @@ export function exportWordDocumentDoc(
     featuredCol && featuredStats.count > 0
       ? ` · <strong>متوسط ${escapeWordHtml(featuredCol.label)}:</strong> ${featuredStats.average}%`
       : '';
+  const docHeading = scopeConfig?.reportTitle || 'تقرير تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة';
 
   const wordHtml = `\uFEFF<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>تقرير وحدة ضمان الجودة — معهد الجيزة العالي للعلوم الإدارية</title>
+  <title>${escapeWordHtml(docHeading)} — معهد الجيزة العالي للعلوم الإدارية</title>
   <style>
     body { font-family: 'Cairo', 'Arial', sans-serif; direction: rtl; color: #06281F; padding: 24px; }
     h1 { color: #064E3B; font-size: 18pt; margin: 0 0 6px; }
@@ -372,7 +399,7 @@ export function exportWordDocumentDoc(
 </head>
 <body>
   <p style="color:#9A7520;font-weight:bold;">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة</p>
-  <h1>تقرير تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة</h1>
+  <h1>${escapeWordHtml(docHeading)}</h1>
   <div class="summary">
     <p><strong>نطاق التقرير:</strong> ${escapeWordHtml(filterDescription)} · <strong>تاريخ الإصدار:</strong> ${today}</p>
     <p><strong>عدد السجلات:</strong> ${evaluations.length} · <strong>متوسط الأداء العام:</strong> ${avgPerf}%${featuredSummarySnippet}</p>
@@ -614,7 +641,8 @@ export function exportGeneralTopicsCsvUtf8(
 export function exportGeneralTopicsWordDoc(
   evaluations: PerformanceEvaluation[],
   mode: 'detailed' | 'matrix',
-  filterDescription = 'التقييمات الأخرى (غير الدكاترة)'
+  filterDescription = 'التقييمات الأخرى (غير الدكاترة)',
+  scopeConfig?: TableScopeConfig
 ): void {
   const today = getTodayIsoDate();
   const avgPct =
@@ -673,6 +701,24 @@ export function exportGeneralTopicsWordDoc(
       })
       .join('');
     tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+  } else if (scopeConfig) {
+    const visibleCols = scopeConfig.columns.filter((c) => c.visible);
+    const headerCells = [
+      '<th>م</th>',
+      ...visibleCols.map((c) => `<th>${escapeWordHtml(c.label)}</th>`),
+    ].join('');
+    const bodyRows = evaluations
+      .map((ev, idx) => {
+        const tds = visibleCols
+          .map((col) => {
+            const val = resolveCellDisplayValue(ev, col, 'general', []);
+            return `<td>${val.isEmphasis ? `<strong>${escapeWordHtml(val.text)}</strong>` : escapeWordHtml(val.text)}</td>`;
+          })
+          .join('');
+        return `<tr><td>${idx + 1}</td>${tds}</tr>`;
+      })
+      .join('');
+    tableHtml = `<table><thead><tr>${headerCells}</tr></thead><tbody>${bodyRows}</tbody></table>`;
   } else {
     const bodyRows = evaluations
       .map((ev, idx) => {
@@ -681,7 +727,6 @@ export function exportGeneralTopicsWordDoc(
           <td>${idx + 1}</td>
           <td><strong>${escapeWordHtml(ev.facultyName)}</strong></td>
           <td>${escapeWordHtml(ev.department || 'تقييمات عامة')}</td>
-          <td>${escapeWordHtml(ev.courseName || '—')}</td>
           <td>${escapeWordHtml(ev.evaluationDate)}</td>
           <td><strong>${stars} / 5</strong></td>
           <td><strong>${ev.performanceScore}%</strong></td>
@@ -693,18 +738,20 @@ export function exportGeneralTopicsWordDoc(
     tableHtml = `<table>
       <thead>
         <tr>
-          <th>م</th><th>البند / المحور</th><th>المجموعة</th><th>السؤال / الجلسة</th><th>التاريخ</th><th>من 5</th><th>النسبة %</th><th>التقدير</th><th>الملاحظات</th>
+          <th>م</th><th>البند / المحور</th><th>المجموعة</th><th>التاريخ</th><th>من 5</th><th>النسبة %</th><th>التقدير</th><th>الملاحظات</th>
         </tr>
       </thead>
       <tbody>${bodyRows}</tbody>
     </table>`;
   }
 
+  const docHeading = scopeConfig?.reportTitle || 'تقرير التقييمات الأخرى (غير الدكاترة والمعيدين)';
+
   const wordHtml = `\uFEFF<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <title>تقرير التقييمات الأخرى — معهد الجيزة العالي للعلوم الإدارية</title>
+  <title>${escapeWordHtml(docHeading)} — معهد الجيزة العالي للعلوم الإدارية</title>
   <style>
     body { font-family: 'Cairo', 'Arial', sans-serif; direction: rtl; color: #06281F; padding: 24px; }
     h1 { color: #064E3B; font-size: 18pt; margin: 0 0 6px; }
@@ -717,7 +764,7 @@ export function exportGeneralTopicsWordDoc(
 </head>
 <body>
   <p style="color:#9A7520;font-weight:bold;">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية — وحدة ضمان الجودة</p>
-  <h1>تقرير التقييمات الأخرى (غير الدكاترة والمعيدين)</h1>
+  <h1>${escapeWordHtml(docHeading)}</h1>
   <div class="summary">
     <p><strong>نطاق التقرير:</strong> ${escapeWordHtml(filterDescription)} · <strong>تاريخ الإصدار:</strong> ${today}</p>
     <p><strong>عدد التقييمات:</strong> ${evaluations.length} · <strong>متوسط التقييم:</strong> ${avgStars} من 5 (${avgPct}%)</p>

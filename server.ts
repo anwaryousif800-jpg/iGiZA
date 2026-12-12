@@ -904,6 +904,7 @@ async function startServer() {
     'http://localhost',
     'http://localhost:3000',
     'http://localhost:5173',
+    'https://anwaryousif800-jpg.github.io',
   ]);
   if (process.env.APP_URL) {
     allowedOrigins.add(process.env.APP_URL.replace(/\/+$/, ''));

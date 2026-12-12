@@ -54,8 +54,10 @@ import {
 import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
 import {
   ASSISTANT_VOICE_PROFILES,
+  createWavPlaybackUrl,
   getAssistantVoiceProfile,
   loadAssistantVoicePrefs,
+  revokeWavPlaybackUrl,
   saveAssistantVoicePrefs,
   type AssistantVoiceProfileId,
 } from '../lib/assistantVoicePrefs';
@@ -203,6 +205,7 @@ export function VoiceAssistantStudio({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string | null>(null);
   const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const speechTranscriptRef = useRef<string>('');
   const visualizerBarRefs = useRef<Array<HTMLSpanElement | null>>([]);
@@ -235,6 +238,8 @@ export function VoiceAssistantStudio({
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
       }
+      revokeWavPlaybackUrl(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = null;
       stopDeviceSpeech();
     };
   }, []);
@@ -282,19 +287,50 @@ export function VoiceAssistantStudio({
     };
   };
 
-  const playBase64Wav = (base64Audio: string) => {
+  const playBase64Wav = (base64Audio: string, fallbackText?: string, fallbackProfile?: AssistantVoiceProfileId) => {
     try {
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
       }
-      const audio = new Audio(`data:audio/wav;base64,${base64Audio}`);
+      revokeWavPlaybackUrl(activeAudioUrlRef.current);
+      const { url } = createWavPlaybackUrl(base64Audio);
+      activeAudioUrlRef.current = url;
+      const audio = new Audio(url);
       activeAudioRef.current = audio;
       setIsPlayingAudio(true);
-      audio.onended = () => setIsPlayingAudio(false);
-      audio.onerror = () => setIsPlayingAudio(false);
-      void audio.play().catch(() => setIsPlayingAudio(false));
+      const cleanupUrl = () => {
+        if (activeAudioUrlRef.current === url) {
+          revokeWavPlaybackUrl(url);
+          activeAudioUrlRef.current = null;
+        }
+      };
+      audio.onended = () => {
+        cleanupUrl();
+        setIsPlayingAudio(false);
+        setTestingVoice(false);
+      };
+      audio.onerror = () => {
+        cleanupUrl();
+        setIsPlayingAudio(false);
+        setTestingVoice(false);
+        if (fallbackText) {
+          speakWithDeviceTts(fallbackText, fallbackProfile);
+        }
+      };
+      void audio.play().catch(() => {
+        cleanupUrl();
+        setIsPlayingAudio(false);
+        setTestingVoice(false);
+        if (fallbackText) {
+          speakWithDeviceTts(fallbackText, fallbackProfile);
+        }
+      });
     } catch {
       setIsPlayingAudio(false);
+      setTestingVoice(false);
+      if (fallbackText) {
+        speakWithDeviceTts(fallbackText, fallbackProfile);
+      }
     }
   };
 
@@ -308,6 +344,8 @@ export function VoiceAssistantStudio({
       }
       activeAudioRef.current = null;
     }
+    revokeWavPlaybackUrl(activeAudioUrlRef.current);
+    activeAudioUrlRef.current = null;
     stopDeviceSpeech();
     setIsPlayingAudio(false);
   };
@@ -343,33 +381,36 @@ export function VoiceAssistantStudio({
       stopAllPlayback();
       return;
     }
+    const chosenProfile = overrideProfile ?? voicePrefs.voiceProfile;
     if (cachedBase64) {
-      playBase64Wav(cachedBase64);
+      playBase64Wav(cachedBase64, text, chosenProfile);
       return;
     }
-    const chosenProfile = overrideProfile ?? voicePrefs.voiceProfile;
-    // Prefer instant on-device neural Arabic TTS when native API URL is not configured (Android APK / GitHub Pages PWA)
     if (isNativeApiMissing()) {
       speakWithDeviceTts(text, chosenProfile);
       return;
     }
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 14000);
     try {
       setIsPlayingAudio(true);
       const headers = await buildAuthJsonHeaders();
       const res = await fetch(buildApiUrl('/api/assistant/tts'), {
         method: 'POST',
         headers,
+        signal: controller.signal,
         body: JSON.stringify({ text, voiceProfile: chosenProfile }),
       });
       const data = await res.json();
       if (res.ok && data.audioBase64) {
-        playBase64Wav(data.audioBase64);
+        playBase64Wav(data.audioBase64, text, chosenProfile);
       } else {
         speakWithDeviceTts(text, chosenProfile);
       }
     } catch {
       speakWithDeviceTts(text, chosenProfile);
     } finally {
+      window.clearTimeout(timeoutId);
       setTestingVoice(false);
     }
   };

@@ -7,31 +7,49 @@ import {
   TableProperties,
   Grid3X3,
   CheckCircle2,
+  SlidersHorizontal,
+  Users,
+  ClipboardList,
 } from 'lucide-react';
 import {
   buildPerformanceMatrix,
+  GENERAL_TOPIC_CATEGORY,
   getCategoryLabel,
   getQualitativePresetForScore,
   getTodayIsoDate,
+  type EvaluationCategoryItem,
   type PerformanceEvaluation,
   type SurveyCriterionItem,
 } from '../types/quality';
 import {
   computeAverageForCriterion,
-  resolveCriterionScoreForEvaluation,
+  extractGeneralTopicRatingOutOfFive,
   resolveTableCriteriaColumns,
   type EditableSurveyCriterionOption,
 } from '../lib/surveyCallEngine';
-import { exportWordDocumentDoc } from '../lib/excelExport';
+import {
+  filterAcademicCriteriaColumns,
+  loadTableColumnsPreferences,
+  resolveCellDisplayValue,
+  TABLE_COLUMNS_CHANGED_EVENT,
+  type ReportTableScope,
+  type TableColumnSetting,
+  type TableColumnsPreferences,
+} from '../lib/tableColumnsConfig';
+import { exportGeneralTopicsWordDoc, exportWordDocumentDoc } from '../lib/excelExport';
 import { printHtmlDocument, saveExportFile } from '../lib/deviceActions';
 import { InstituteCrest } from './GlassIcon';
+import { TableColumnsCustomizerModal } from './TableColumnsCustomizerModal';
 
 interface PrintableReportProps {
   open: boolean;
   evaluations: PerformanceEvaluation[];
+  allEvaluations?: PerformanceEvaluation[];
   surveyCriteria?: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
   evaluatorName: string;
   initialViewMode: 'detailed' | 'matrix';
+  reportScope?: ReportTableScope;
   filterDescription: string;
   onClose: () => void;
   onNotify?: (msg: string) => void;
@@ -46,7 +64,7 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function pickFeaturedCriterion(
+function pickFeaturedAcademicCriterion(
   criteriaCols: EditableSurveyCriterionOption[]
 ): EditableSurveyCriterionOption | null {
   if (criteriaCols.length === 0) return null;
@@ -57,20 +75,44 @@ function pickFeaturedCriterion(
   return criteriaCols[1] ?? criteriaCols[0];
 }
 
-function buildStandaloneReportHtml(params: {
+export function buildStandaloneReportHtml(params: {
   evaluations: PerformanceEvaluation[];
   surveyCriteria: SurveyCriterionItem[];
+  evaluationCategories?: EvaluationCategoryItem[];
   evaluatorName: string;
   viewMode: 'detailed' | 'matrix';
+  reportScope: ReportTableScope;
   filterDescription: string;
   logoSrc: string;
+  columnsPrefs?: TableColumnsPreferences;
 }): string {
-  const { evaluations, surveyCriteria, evaluatorName, viewMode, filterDescription, logoSrc } = params;
+  const {
+    evaluations: rawEvaluations,
+    surveyCriteria,
+    evaluationCategories = [],
+    evaluatorName,
+    viewMode,
+    reportScope,
+    filterDescription,
+    logoSrc,
+    columnsPrefs,
+  } = params;
+
+  const isGeneral = reportScope === 'general';
+  // Enforce strict separation so General/Other topics NEVER mix with Doctors & Assistants
+  const evaluations = isGeneral
+    ? rawEvaluations.filter((e) => e.academicCategory === GENERAL_TOPIC_CATEGORY)
+    : rawEvaluations.filter((e) => e.academicCategory !== GENERAL_TOPIC_CATEGORY);
+
   const today = getTodayIsoDate();
   const { dates, rows: matrixRows } = buildPerformanceMatrix(evaluations);
-  const criteriaCols = resolveTableCriteriaColumns(surveyCriteria);
+  const criteriaCols = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria));
   const studentsCol = criteriaCols.find((c) => c.scoreBucket === 'students') ?? null;
-  const featuredCol = pickFeaturedCriterion(criteriaCols);
+  const featuredCol = pickFeaturedAcademicCriterion(criteriaCols);
+
+  const activePrefs = columnsPrefs ?? loadTableColumnsPreferences(surveyCriteria);
+  const scopeConfig = activePrefs[reportScope];
+  const visibleColumns = scopeConfig.columns.filter((c) => c.visible);
 
   const avgPerf =
     evaluations.length > 0
@@ -78,6 +120,18 @@ function buildStandaloneReportHtml(params: {
           evaluations.reduce((sum, e) => sum + e.performanceScore, 0) / evaluations.length
         )
       : 0;
+  const avgStars =
+    evaluations.length > 0
+      ? Number(
+          (
+            evaluations.reduce(
+              (sum, e) => sum + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+              0
+            ) / evaluations.length
+          ).toFixed(1)
+        )
+      : 0;
+
   const featuredStats = featuredCol
     ? computeAverageForCriterion(evaluations, featuredCol)
     : { average: 0, count: 0 };
@@ -86,15 +140,110 @@ function buildStandaloneReportHtml(params: {
   const featuredQual =
     featuredStats.count > 0 ? getQualitativePresetForScore(featuredStats.average).label : '—';
 
-  const tableHtml =
-    viewMode === 'matrix'
-      ? `
-        <h2 class="section-title">مصفوفة تقييم الأداء بالأيام (صيغة إكسيل)</h2>
+  const kpiCardsHtml = isGeneral
+    ? `
+      <div class="kpi">
+        <div class="kpi-label">إجمالي التقييمات</div>
+        <div class="kpi-value num">${evaluations.length}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">متوسط التقييم (من 5)</div>
+        <div class="kpi-value gold-text num">${evaluations.length > 0 ? `${avgStars} / 5` : '—'}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">متوسط النسبة المئوية</div>
+        <div class="kpi-value">${escapeHtml(perfQual)} <span class="num">(${avgPerf}%)</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">البنود المقيّمة</div>
+        <div class="kpi-value num">${matrixRows.length}</div>
+      </div>`
+    : `
+      <div class="kpi">
+        <div class="kpi-label">إجمالي التقييمات</div>
+        <div class="kpi-value num">${evaluations.length}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">متوسط الأداء العام</div>
+        <div class="kpi-value">${escapeHtml(perfQual)} <span class="num">(${avgPerf}%)</span></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">متوسط ${escapeHtml(featuredCol?.label ?? 'الأداء الأكاديمي')}</div>
+        <div class="kpi-value gold-text">${escapeHtml(featuredQual)}${
+          featuredStats.count > 0 ? ` <span class="num">(${featuredStats.average}%)</span>` : ''
+        }</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">أعضاء مقيّمون</div>
+        <div class="kpi-value num">${matrixRows.length}</div>
+      </div>`;
+
+  let tableHtml = '';
+  if (viewMode === 'matrix') {
+    if (isGeneral) {
+      tableHtml = `
+        <h2 class="section-title">${escapeHtml(scopeConfig.tableTitle)} — مصفوفة بالأيام</h2>
         <table>
           <thead>
             <tr>
               <th style="width:36px;">م</th>
-              <th class="text-right">الاسم والدرجة</th>
+              <th class="text-right">البند / المحور المقيّم</th>
+              <th class="text-right">التصنيف / المجموعة</th>
+              ${dates.map((d) => `<th class="num">${escapeHtml(d)}</th>`).join('')}
+              <th class="gold-head">متوسط من 5</th>
+              <th>متوسط النسبة %</th>
+              <th>التقدير العام</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${matrixRows
+              .map((row, idx) => {
+                const topicRecs = evaluations.filter(
+                  (e) => e.facultyName === row.facultyName && e.department === row.department
+                );
+                const rowAvgStars =
+                  topicRecs.length > 0
+                    ? (
+                        topicRecs.reduce(
+                          (s, e) =>
+                            s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                          0
+                        ) / topicRecs.length
+                      ).toFixed(1)
+                    : '0';
+                return `
+              <tr>
+                <td class="num">${idx + 1}</td>
+                <td class="text-right strong">${escapeHtml(row.facultyName)}</td>
+                <td class="text-right">${escapeHtml(row.department || 'تقييمات عامة')}</td>
+                ${dates
+                  .map((d) => {
+                    const cell = row.scoresByDate[d];
+                    if (!cell) return '<td class="num">—</td>';
+                    const dayRec = topicRecs.find((e) => e.evaluationDate === d);
+                    const dayStars = extractGeneralTopicRatingOutOfFive(
+                      dayRec?.notes ?? '',
+                      cell.performanceScore
+                    );
+                    return `<td class="num">${dayStars}/5 (${cell.performanceScore}%)</td>`;
+                  })
+                  .join('')}
+                <td class="num gold-text">${rowAvgStars} / 5</td>
+                <td class="num strong">${escapeHtml(getQualitativePresetForScore(row.avgPerformance).label)} (${row.avgPerformance}%)</td>
+                <td class="strong">${escapeHtml(row.overallGrade)}</td>
+              </tr>`;
+              })
+              .join('')}
+          </tbody>
+        </table>`;
+    } else {
+      tableHtml = `
+        <h2 class="section-title">${escapeHtml(scopeConfig.tableTitle)} — مصفوفة بالأيام</h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:36px;">م</th>
+              <th class="text-right">الاسم</th>
               <th class="text-right">الفئة</th>
               <th class="text-right">القسم العلمي</th>
               ${dates.map((d) => `<th class="num">${escapeHtml(d)}</th>`).join('')}
@@ -110,7 +259,9 @@ function buildStandaloneReportHtml(params: {
               <tr>
                 <td class="num">${idx + 1}</td>
                 <td class="text-right strong">${escapeHtml(row.facultyName)}</td>
-                <td class="text-right">${escapeHtml(getCategoryLabel(row.academicCategory))}</td>
+                <td class="text-right">${escapeHtml(
+                  getCategoryLabel(row.academicCategory, evaluationCategories)
+                )}</td>
                 <td class="text-right">${escapeHtml(row.department)}</td>
                 ${dates
                   .map((d) => {
@@ -134,72 +285,67 @@ function buildStandaloneReportHtml(params: {
               )
               .join('')}
           </tbody>
-        </table>`
-      : `
-        <h2 class="section-title">جدول سجل تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة</h2>
-        <table>
-          <thead>
-            <tr>
-              <th style="width:36px;">م</th>
-              <th class="text-right">الاسم</th>
-              <th class="text-right">الفئة</th>
-              <th class="text-right">القسم العلمي</th>
-              <th class="text-right">المقرر</th>
-              <th>التاريخ</th>
-              ${criteriaCols
-                .map(
-                  (col, colIdx) =>
-                    `<th${
-                      col.scoreBucket === 'students' || colIdx % 2 === 1 ? ' class="gold-head"' : ''
-                    }>${escapeHtml(col.label)}</th>`
-                )
-                .join('')}
-              <th>التقدير</th>
-              <th class="text-right">ملاحظات الجودة</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${evaluations
-              .map(
-                (ev, idx) => `
-              <tr>
-                <td class="num">${idx + 1}</td>
-                <td class="text-right strong">${escapeHtml(ev.facultyName)}</td>
-                <td class="text-right">${escapeHtml(getCategoryLabel(ev.academicCategory))}</td>
-                <td class="text-right">${escapeHtml(ev.department)}</td>
-                <td class="text-right">${escapeHtml(ev.courseName || '—')}</td>
-                <td class="num">${escapeHtml(ev.evaluationDate)}</td>
-                ${criteriaCols
-                  .map((col, colIdx) => {
-                    const resolved = resolveCriterionScoreForEvaluation(ev, col);
-                    if (resolved === null) return '<td class="num">—</td>';
-                    const cls =
-                      col.scoreBucket === 'students' || colIdx % 2 === 1
-                        ? 'num gold-text'
-                        : 'num strong';
-                    const ratingPart =
-                      resolved.ratingOutOfFive !== undefined
-                        ? ` · ${resolved.ratingOutOfFive}/5`
-                        : '';
-                    return `<td class="${cls}">${escapeHtml(
-                      getQualitativePresetForScore(resolved.score).label
-                    )} (${resolved.score}%${escapeHtml(ratingPart)})</td>`;
-                  })
-                  .join('')}
-                <td class="strong">${escapeHtml(ev.performanceGrade)}</td>
-                <td class="text-right">${escapeHtml(ev.notes || '—')}</td>
-              </tr>`
-              )
-              .join('')}
-          </tbody>
         </table>`;
+    }
+  } else {
+    // Detailed table strictly obeying user-customized visibleColumns (order, visibility, custom labels)
+    tableHtml = `
+      <h2 class="section-title">${escapeHtml(scopeConfig.tableTitle)}</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:36px;">م</th>
+            ${visibleColumns
+              .map((col, idx) => {
+                const classes: string[] = [];
+                if (col.align === 'right') classes.push('text-right');
+                if (col.isCriterion && idx % 2 === 1) classes.push('gold-head');
+                if (col.key === 'rating5') classes.push('gold-head');
+                return `<th${classes.length ? ` class="${classes.join(' ')}"` : ''}>${escapeHtml(
+                  col.label
+                )}</th>`;
+              })
+              .join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${evaluations
+            .map(
+              (ev, idx) => `
+            <tr>
+              <td class="num">${idx + 1}</td>
+              ${visibleColumns
+                .map((col) => {
+                  const cell = resolveCellDisplayValue(
+                    ev,
+                    col,
+                    reportScope,
+                    criteriaCols,
+                    evaluationCategories
+                  );
+                  const classes: string[] = [];
+                  if (col.align === 'right') classes.push('text-right');
+                  if (cell.isTabular) classes.push('num');
+                  if (cell.isGold) classes.push('gold-text');
+                  else if (cell.isEmphasis) classes.push('strong');
+                  return `<td${classes.length ? ` class="${classes.join(' ')}"` : ''}>${escapeHtml(
+                    cell.text
+                  )}</td>`;
+                })
+                .join('')}
+            </tr>`
+            )
+            .join('')}
+        </tbody>
+      </table>`;
+  }
 
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>تقرير وحدة ضمان الجودة - معهد الجيزة العالي للعلوم الإدارية (${escapeHtml(today)})</title>
+  <title>${escapeHtml(scopeConfig.reportTitle)} (${escapeHtml(today)})</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet" />
@@ -228,110 +374,127 @@ function buildStandaloneReportHtml(params: {
       border-radius: 12px;
     }
     .toolbar button {
-      background: linear-gradient(135deg, #F1D78C, #C69834);
-      color: #042F24;
+      background: #064E3B;
+      color: #ffffff;
       border: none;
+      padding: 9px 18px;
       border-radius: 10px;
-      padding: 10px 20px;
       font-family: 'Cairo', sans-serif;
-      font-weight: 800;
+      font-weight: 700;
       font-size: 13px;
       cursor: pointer;
     }
-    .header {
+    .toolbar span {
+      font-size: 13px;
+      color: #365248;
+      font-weight: 600;
+    }
+    header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 16px;
       padding-bottom: 14px;
       margin-bottom: 18px;
-      border-bottom: 3px solid #064E3B;
+      border-bottom: 2.5px solid #064E3B;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
     }
-    .brand h1 {
-      margin: 2px 0 4px;
-      font-family: 'Cairo', sans-serif;
-      font-size: 20px;
-      color: #064E3B;
+    .brand img {
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      border: 2px solid #D4AF4A;
+      background: #fff;
+      object-fit: contain;
     }
-    .brand .sub {
-      margin: 0;
+    .ministry {
       font-size: 12px;
       font-weight: 700;
       color: #9A7520;
+      margin: 0 0 2px;
     }
-    .brand .scope {
+    h1 {
+      font-family: 'Cairo', sans-serif;
+      font-size: 20px;
+      font-weight: 800;
+      color: #064E3B;
       margin: 0;
+    }
+    .scope {
       font-size: 12px;
       color: #446156;
+      margin: 3px 0 0;
     }
     .meta {
       text-align: left;
       font-size: 12px;
-      line-height: 1.8;
       color: #3F5950;
+      line-height: 1.7;
     }
+    .meta strong { color: #064E3B; }
     .kpis {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
+      gap: 10px;
       margin-bottom: 18px;
     }
     .kpi {
-      border: 1px solid #C9DDD4;
+      border: 1px solid #C8DDD3;
+      background: #F8FAF9;
       border-radius: 10px;
-      padding: 10px 14px;
-      background: #F9FCFA;
+      padding: 10px 12px;
     }
-    .kpi .label { font-size: 11px; color: #4C6A5F; margin: 0 0 4px; }
-    .kpi .val { font-family: 'Cairo', sans-serif; font-size: 17px; font-weight: 800; color: #064E3B; margin: 0; }
-    .kpi .val.gold { color: #9A7520; }
+    .kpi-label { font-size: 11px; color: #446156; margin-bottom: 4px; }
+    .kpi-value { font-family: 'Cairo', sans-serif; font-size: 17px; font-weight: 800; color: #064E3B; }
     .section-title {
       font-family: 'Cairo', sans-serif;
       font-size: 14px;
+      font-weight: 800;
       color: #064E3B;
-      margin: 0 0 10px;
+      margin: 0 0 8px;
     }
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 11.5px;
     }
-    thead { display: table-header-group; }
-    tr { page-break-inside: avoid; }
-    th, td {
-      border: 1px solid #B7CFC4;
-      padding: 7px 8px;
-      text-align: center;
-    }
     th {
       background: #064E3B;
       color: #ffffff;
+      border: 1px solid #064E3B;
+      padding: 7px 6px;
       font-family: 'Cairo', sans-serif;
       font-weight: 700;
+      text-align: center;
     }
     th.gold-head { color: #F3DC9B; }
-    tbody tr:nth-child(even) { background: #F7FBF9; }
+    td {
+      border: 1px solid #C8DDD3;
+      padding: 6px 7px;
+      text-align: center;
+      vertical-align: middle;
+    }
+    tbody tr:nth-child(even) { background: #F8FAF9; }
     .text-right { text-align: right; }
+    .num { font-variant-numeric: tabular-nums; }
     .strong { font-weight: 700; color: #064E3B; }
     .gold-text { font-weight: 700; color: #9A7520; }
-    .num { font-variant-numeric: tabular-nums; }
-    .signatures {
-      margin-top: 34px;
-      padding-top: 18px;
-      border-top: 1px solid #C9DDD4;
+    footer {
+      margin-top: 30px;
+      padding-top: 16px;
+      border-top: 1px solid #C8DDD3;
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 24px;
+      gap: 20px;
       text-align: center;
       font-size: 12px;
     }
-    .sig-title { font-family: 'Cairo', sans-serif; font-weight: 800; color: #064E3B; margin: 0 0 34px; }
-    .sig-line { border-top: 1px dashed #6B8F80; padding-top: 6px; margin: 0 22px; color: #446156; }
+    .sig-title { font-weight: 700; color: #064E3B; margin-bottom: 34px; }
+    .sig-line { border-top: 1px dashed #6B8B7E; padding-top: 6px; color: #446156; margin: 0 14px; }
     @media print {
       body { padding: 0; }
       .toolbar { display: none !important; }
@@ -340,47 +503,44 @@ function buildStandaloneReportHtml(params: {
 </head>
 <body>
   <div class="toolbar">
-    <span style="font-size:13px;font-weight:700;color:#064E3B;">تقرير وحدة ضمان الجودة الرسمي — جاهز للطباعة أو الحفظ بصيغة PDF</span>
+    <span>نسخة الطباعة الرسمية المعتمدة — معهد الجيزة العالي للعلوم الإدارية</span>
     <button type="button" onclick="window.print()">طباعة / حفظ كملف PDF</button>
   </div>
 
-  <header class="header">
+  <header>
     <div class="brand">
-      <img src="${escapeHtml(logoSrc)}" alt="شعار معهد الجيزة العالي للعلوم الإدارية" style="width:68px;height:68px;object-fit:contain;border-radius:50%;border:2px solid #D4AF4A;background:#fff;padding:2px;" />
+      <img src="${escapeHtml(logoSrc)}" alt="شعار معهد الجيزة العالي للعلوم الإدارية" />
       <div>
-        <p class="sub">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية</p>
-        <h1>تقرير وحدة ضمان الجودة لتقييم الأداء الأكاديمي</h1>
+        <p class="ministry">وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية</p>
+        <h1>${escapeHtml(scopeConfig.reportTitle)}</h1>
         <p class="scope">نطاق التقرير: ${escapeHtml(filterDescription)}</p>
       </div>
     </div>
     <div class="meta">
-      <div>تاريخ الإصدار: <strong>${escapeHtml(today)}</strong></div>
+      <div>تاريخ الإصدار: <strong class="num">${escapeHtml(today)}</strong></div>
       <div>مسؤول الإعداد: <strong>${escapeHtml(evaluatorName)}</strong></div>
-      <div>عدد السجلات: <strong>${evaluations.length}</strong></div>
+      <div>عدد السجلات: <strong class="num">${evaluations.length}</strong></div>
     </div>
   </header>
 
-  <section class="kpis">
-    <div class="kpi"><p class="label">إجمالي التقييمات</p><p class="val num">${evaluations.length}</p></div>
-    <div class="kpi"><p class="label">متوسط الأداء العام</p><p class="val">${escapeHtml(perfQual)} (${avgPerf}%)</p></div>
-    <div class="kpi"><p class="label">متوسط ${escapeHtml(featuredCol?.label ?? 'التقييم')}</p><p class="val gold">${escapeHtml(featuredQual)}${featuredStats.count > 0 ? ` (${featuredStats.average}%)` : ''}</p></div>
-    <div class="kpi"><p class="label">أعضاء مقيّمون</p><p class="val num">${matrixRows.length}</p></div>
-  </section>
+  <div class="kpis">
+    ${kpiCardsHtml}
+  </div>
 
   ${tableHtml}
 
-  <footer class="signatures">
+  <footer>
     <div>
-      <p class="sig-title">مسؤول التقييم والمتابعة</p>
-      <p class="sig-line">${escapeHtml(evaluatorName)}</p>
+      <div class="sig-title">مسؤول التقييم والمتابعة</div>
+      <div class="sig-line">${escapeHtml(evaluatorName)}</div>
     </div>
     <div>
-      <p class="sig-title">مدير وحدة ضمان الجودة</p>
-      <p class="sig-line">التوقيع والختم</p>
+      <div class="sig-title">مدير وحدة ضمان الجودة</div>
+      <div class="sig-line">التوقيع والختم</div>
     </div>
     <div>
-      <p class="sig-title">عميد المعهد</p>
-      <p class="sig-line">يُعتمد / أ.د. عميد المعهد</p>
+      <div class="sig-title">عميد المعهد</div>
+      <div class="sig-line">يُعتمد / أ.د. عميد المعهد</div>
     </div>
   </footer>
 </body>
@@ -390,127 +550,238 @@ function buildStandaloneReportHtml(params: {
 export function PrintableReport({
   open,
   evaluations,
+  allEvaluations,
   surveyCriteria = [],
+  evaluationCategories = [],
   evaluatorName,
   initialViewMode,
+  reportScope: propReportScope,
   filterDescription,
   onClose,
   onNotify,
 }: PrintableReportProps) {
+  const inferredScope: ReportTableScope = useMemo(() => {
+    if (propReportScope) return propReportScope;
+    if (
+      evaluations.length > 0 &&
+      evaluations.every((e) => e.academicCategory === GENERAL_TOPIC_CATEGORY)
+    ) {
+      return 'general';
+    }
+    return 'academic';
+  }, [propReportScope, evaluations]);
+
+  const [activeScope, setActiveScope] = useState<ReportTableScope>(inferredScope);
   const [reportMode, setReportMode] = useState<'detailed' | 'matrix'>(initialViewMode);
   const [printHintVisible, setPrintHintVisible] = useState(false);
-  const defaultLogoUrl = `${import.meta.env.BASE_URL}giza-logo.png`;
-  const [embeddedLogoSrc, setEmbeddedLogoSrc] = useState<string>(defaultLogoUrl);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [columnsPrefs, setColumnsPrefs] = useState<TableColumnsPreferences>(() =>
+    loadTableColumnsPreferences(surveyCriteria)
+  );
+
+  useEffect(() => {
+    setReportMode(initialViewMode);
+  }, [initialViewMode]);
 
   useEffect(() => {
     if (open) {
-      setReportMode(initialViewMode);
+      setActiveScope(inferredScope);
       setPrintHintVisible(false);
-      // Preload official institute logo as inline Data URL so downloaded standalone HTML works offline
-      let active = true;
-      fetch(defaultLogoUrl)
-        .then((r) => (r.ok ? r.blob() : null))
-        .then((blob) => {
-          if (!blob || !active) return;
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            if (active && typeof reader.result === 'string') {
-              setEmbeddedLogoSrc(reader.result);
-            }
-          };
-          reader.readAsDataURL(blob);
-        })
-        .catch(() => {
-          // keep /giza-logo.png fallback
-        });
-      return () => {
-        active = false;
-      };
+      setColumnsPrefs(loadTableColumnsPreferences(surveyCriteria));
     }
-  }, [open, initialViewMode]);
+  }, [open, inferredScope, surveyCriteria]);
+
+  useEffect(() => {
+    const syncPrefs = () => setColumnsPrefs(loadTableColumnsPreferences(surveyCriteria));
+    window.addEventListener(TABLE_COLUMNS_CHANGED_EVENT, syncPrefs);
+    return () => window.removeEventListener(TABLE_COLUMNS_CHANGED_EVENT, syncPrefs);
+  }, [surveyCriteria]);
 
   const today = getTodayIsoDate();
+
+  // Separate academic and general pools so each table ALWAYS prints independently
+  const sourcePool = allEvaluations && allEvaluations.length > 0 ? allEvaluations : evaluations;
+  const academicPool = useMemo(() => {
+    const fromPassed = evaluations.filter((e) => e.academicCategory !== GENERAL_TOPIC_CATEGORY);
+    if (fromPassed.length > 0) return fromPassed;
+    return sourcePool.filter((e) => e.academicCategory !== GENERAL_TOPIC_CATEGORY);
+  }, [evaluations, sourcePool]);
+
+  const generalPool = useMemo(() => {
+    const fromPassed = evaluations.filter((e) => e.academicCategory === GENERAL_TOPIC_CATEGORY);
+    if (fromPassed.length > 0) return fromPassed;
+    return sourcePool.filter((e) => e.academicCategory === GENERAL_TOPIC_CATEGORY);
+  }, [evaluations, sourcePool]);
+
+  const scopedEvaluations = activeScope === 'general' ? generalPool : academicPool;
+  const effectiveFilterDesc =
+    activeScope === inferredScope
+      ? filterDescription
+      : activeScope === 'general'
+        ? 'التقييمات الأخرى (غير الدكاترة والمعيدين)'
+        : 'أعضاء هيئة التدريس والهيئة المعاونة';
+
   const { dates, rows: matrixRows } = useMemo(
-    () => buildPerformanceMatrix(evaluations),
-    [evaluations]
+    () => buildPerformanceMatrix(scopedEvaluations),
+    [scopedEvaluations]
   );
+
   const criteriaCols = useMemo(
-    () => resolveTableCriteriaColumns(surveyCriteria),
+    () => filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria)),
     [surveyCriteria]
   );
   const studentsCol = useMemo(
     () => criteriaCols.find((c) => c.scoreBucket === 'students') ?? null,
     [criteriaCols]
   );
-  const featuredCol = useMemo(() => pickFeaturedCriterion(criteriaCols), [criteriaCols]);
+  const featuredCol = useMemo(() => pickFeaturedAcademicCriterion(criteriaCols), [criteriaCols]);
 
-  const avgPerf =
-    evaluations.length > 0
-      ? Math.round(
-          evaluations.reduce((sum, e) => sum + e.performanceScore, 0) / evaluations.length
-        )
-      : 0;
+  const avgPerf = useMemo(
+    () =>
+      scopedEvaluations.length > 0
+        ? Math.round(
+            scopedEvaluations.reduce((sum, e) => sum + e.performanceScore, 0) /
+              scopedEvaluations.length
+          )
+        : 0,
+    [scopedEvaluations]
+  );
+
+  const avgStars = useMemo(
+    () =>
+      scopedEvaluations.length > 0
+        ? Number(
+            (
+              scopedEvaluations.reduce(
+                (sum, e) => sum + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                0
+              ) / scopedEvaluations.length
+            ).toFixed(1)
+          )
+        : 0,
+    [scopedEvaluations]
+  );
+
   const featuredStats = useMemo(
     () =>
       featuredCol
-        ? computeAverageForCriterion(evaluations, featuredCol)
+        ? computeAverageForCriterion(scopedEvaluations, featuredCol)
         : { average: 0, count: 0 },
-    [evaluations, featuredCol]
+    [scopedEvaluations, featuredCol]
   );
 
-  const triggerDirectPrint = () => {
-    const html = buildStandaloneReportHtml({
-      evaluations,
-      surveyCriteria,
-      evaluatorName,
-      viewMode: reportMode,
-      filterDescription,
-      logoSrc: embeddedLogoSrc,
-    });
+  const scopeConfig = columnsPrefs[activeScope];
+  const visibleColumns = useMemo(
+    () => scopeConfig.columns.filter((c) => c.visible),
+    [scopeConfig.columns]
+  );
 
-    const ok = printHtmlDocument(
-      html,
-      `تقرير وحدة ضمان الجودة - معهد الجيزة (${today})`
-    );
-    if (!ok) {
-      setPrintHintVisible(true);
-    } else {
-      onNotify?.('تم فتح نافذة الطباعة / الحفظ بصيغة PDF بنجاح.');
+  const getAbsoluteLogoUrl = () => {
+    try {
+      return new URL('giza-logo.png', window.location.href).href;
+    } catch {
+      return '/giza-logo.png';
     }
   };
 
-  const handleDownloadPrintableFile = async () => {
+  const triggerDirectPrint = async () => {
     const html = buildStandaloneReportHtml({
-      evaluations,
+      evaluations: scopedEvaluations,
       surveyCriteria,
+      evaluationCategories,
       evaluatorName,
       viewMode: reportMode,
-      filterDescription,
-      logoSrc: embeddedLogoSrc,
+      reportScope: activeScope,
+      filterDescription: effectiveFilterDesc,
+      logoSrc: getAbsoluteLogoUrl(),
+      columnsPrefs,
     });
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const res = await saveExportFile(
-      blob,
-      `تقرير-وحدة-الجودة-معهد-الجيزة-${today}.html`,
-      'text/html'
-    );
-    if (res.ok) {
-      onNotify?.(
-        res.savedNative
-          ? 'تم حفظ ملف التقرير في مجلد التنزيلات (Downloads/GizaQuality). افتحه لطباعته أو حفظه كـ PDF.'
-          : 'تم تنزيل ملف التقرير الرسمي للطباعة. افتحه واضغط طباعة أو حفظ كـ PDF.'
-      );
+
+    const jobPrefix =
+      activeScope === 'general' ? 'تقرير التقييمات الأخرى' : 'تقرير أعضاء هيئة التدريس والمعيدين';
+    const printedDirectly = await printHtmlDocument(html, `${jobPrefix} - معهد الجيزة (${today})`);
+    if (printedDirectly) {
+      onNotify?.('تم فتح نافذة الطباعة وحفظ PDF الرسمية على جهازك بنجاح.');
+      return;
+    }
+
+    setPrintHintVisible(true);
+    try {
+      window.print();
+    } catch {
+      onNotify?.('تعذر فتح نافذة الطابعة مباشرة — اضغط «تنزيل نسخة للطباعة» بالأسفل.');
     }
   };
 
   const handleDownloadWordFile = () => {
-    exportWordDocumentDoc(evaluations, reportMode, filterDescription, surveyCriteria);
-    onNotify?.('تم تنزيل التقرير بصيغة Word (.doc) بنجاح.');
+    if (activeScope === 'general') {
+      exportGeneralTopicsWordDoc(
+        scopedEvaluations,
+        reportMode,
+        effectiveFilterDesc,
+        scopeConfig
+      );
+      onNotify?.('تم تنزيل تقرير التقييمات الأخرى بصيغة وورد (.doc) بنجاح.');
+    } else {
+      exportWordDocumentDoc(
+        scopedEvaluations,
+        reportMode,
+        effectiveFilterDesc,
+        surveyCriteria,
+        scopeConfig,
+        evaluationCategories
+      );
+      onNotify?.('تم تنزيل تقرير الدكاترة والمعيدين بصيغة وورد (.doc) بنجاح.');
+    }
   };
+
+  const handleDownloadPrintableFile = async () => {
+    let logoSrc = getAbsoluteLogoUrl();
+    try {
+      const resp = await fetch('giza-logo.png');
+      if (resp.ok) {
+        const blob = await resp.blob();
+        logoSrc = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : logoSrc);
+          reader.onerror = () => resolve(logoSrc);
+          reader.readAsDataURL(blob);
+        });
+      }
+    } catch {
+      // Keep relative logo URL fallback
+    }
+
+    const html = buildStandaloneReportHtml({
+      evaluations: scopedEvaluations,
+      surveyCriteria,
+      evaluationCategories,
+      evaluatorName,
+      viewMode: reportMode,
+      reportScope: activeScope,
+      filterDescription: effectiveFilterDesc,
+      logoSrc,
+      columnsPrefs,
+    });
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const filePrefix =
+      activeScope === 'general'
+        ? 'تقرير_التقييمات_الأخرى_معهد_الجيزة'
+        : 'تقرير_أعضاء_هيئة_التدريس_معهد_الجيزة';
+    const saved = await saveExportFile(blob, `${filePrefix}_${today}.html`, 'text/html');
+    if (saved.ok) {
+      onNotify?.(
+        saved.savedNative
+          ? 'تم تجهيز التقرير للطباعة أو المشاركة أو الحفظ كـ PDF على جهازك.'
+          : 'تم تنزيل التقرير الرسمي الجاهز للطباعة — افتحه في المتصفح ثم اضغط طباعة أو حفظ كـ PDF.'
+      );
+    }
+  };
+
+  const hasBothScopes = academicPool.length > 0 && generalPool.length > 0;
 
   return (
     <>
-      {/* Interactive Official Print Preview Modal (Works reliably inside iframes & mobile browsers) */}
       {open && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/48 backdrop-blur-md p-3 sm:p-6 no-print"
@@ -520,16 +791,49 @@ export function PrintableReport({
         >
           <div className="glass-panel bg-white/95 rounded-[26px] w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_30px_80px_-20px_rgba(4,47,36,0.45)]">
             {/* Modal Action Bar */}
-            <div className="px-5 py-4 border-b border-[#065F46]/12 bg-white/90 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <h2 className="text-base font-extrabold text-[#064E3B]">
-                  معاينة وطباعة التقرير الرسمي لوحدة الجودة
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[#065F46]/12 bg-white/90 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-sm sm:text-base font-extrabold text-[#064E3B]">
+                  {activeScope === 'general'
+                    ? 'طباعة جدول التقييمات الأخرى (مستقل)'
+                    : 'طباعة جدول الدكاترة والمعيدين (مستقل)'}
                 </h2>
+
+                {/* Independent Table Switcher — NEVER mixes the two tables */}
+                {hasBothScopes && (
+                  <div className="inline-flex items-center p-1 bg-[#ECFDF5] rounded-xl border border-[#065F46]/15">
+                    <button
+                      type="button"
+                      onClick={() => setActiveScope('academic')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                        activeScope === 'academic'
+                          ? 'bg-[#064E3B] text-white'
+                          : 'text-[#065F46] hover:bg-white/70'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>الدكاترة والمعيدين ({academicPool.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveScope('general')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                        activeScope === 'general'
+                          ? 'bg-[#064E3B] text-white'
+                          : 'text-[#065F46] hover:bg-white/70'
+                      }`}
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      <span>التقييمات الأخرى ({generalPool.length})</span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="inline-flex items-center p-1 bg-[#065F46]/6 rounded-xl border border-[#065F46]/10">
                   <button
                     type="button"
                     onClick={() => setReportMode('detailed')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                       reportMode === 'detailed'
                         ? 'bg-white text-[#064E3B] shadow-xs'
                         : 'text-[#4C6A5F]'
@@ -541,7 +845,7 @@ export function PrintableReport({
                   <button
                     type="button"
                     onClick={() => setReportMode('matrix')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                       reportMode === 'matrix'
                         ? 'bg-white text-[#064E3B] shadow-xs'
                         : 'text-[#4C6A5F]'
@@ -556,8 +860,17 @@ export function PrintableReport({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={triggerDirectPrint}
-                  className="btn-gold-glass inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                  onClick={() => setCustomizerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold bg-[#FCF8EC] border border-[#D4AF4A]/45 text-[#78530E] hover:bg-[#FEF3C7] whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>تخصيص خانات الجدول</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void triggerDirectPrint()}
+                  disabled={scopedEvaluations.length === 0}
+                  className="btn-gold-glass inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer disabled:opacity-45"
                 >
                   <Printer className="w-4 h-4 text-[#042F24]" />
                   <span>طباعة مباشرة / PDF</span>
@@ -565,15 +878,17 @@ export function PrintableReport({
                 <button
                   type="button"
                   onClick={handleDownloadWordFile}
-                  className="btn-frost-glass inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-[#064E3B] whitespace-nowrap cursor-pointer"
+                  disabled={scopedEvaluations.length === 0}
+                  className="btn-frost-glass inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[#064E3B] whitespace-nowrap cursor-pointer disabled:opacity-45"
                 >
                   <FileText className="w-4 h-4 text-[#047857]" />
-                  <span>تنزيل وورد (.doc)</span>
+                  <span>وورد (.doc)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleDownloadPrintableFile()}
-                  className="btn-emerald-glass inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer"
+                  disabled={scopedEvaluations.length === 0}
+                  className="btn-emerald-glass inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-45"
                 >
                   <Download className="w-4 h-4 text-[#F3DC9B]" />
                   <span>تنزيل نسخة للطباعة</span>
@@ -589,60 +904,97 @@ export function PrintableReport({
               </div>
             </div>
 
-            {/* Helpful Mobile / Iframe Print Notice */}
             {printHintVisible && (
               <div className="px-5 py-2.5 bg-[#FCF8EC] border-b border-[#D4AF4A]/35 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E4F0E]">
                 <span className="flex items-center gap-2 font-semibold">
                   <CheckCircle2 className="w-4 h-4 text-[#9A7520] shrink-0" />
                   <span>
-                    إذا لم تظهر نافذة الطابعة بسبب قيود متصفح الهاتف أو إطار المعاينة، اضغط «تنزيل
-                    نسخة للطباعة (للهاتف)» ثم افتح الملف المحمّل للطباعة أو الحفظ كـ PDF بوضوح تام.
+                    إذا لم تظهر نافذة الطابعة بسبب قيود متصفح الهاتف، اضغط «تنزيل نسخة للطباعة» ثم
+                    افتح الملف المحمّل للطباعة أو الحفظ كـ PDF بوضوح تام.
                   </span>
                 </span>
               </div>
             )}
 
             {/* Official A4 Sheet Live Preview */}
-            <div className="flex-1 overflow-auto p-5 sm:p-8 bg-[#F2F6F4]">
+            <div className="flex-1 overflow-auto p-4 sm:p-8 bg-[#F2F6F4]">
               <div
-                className="bg-white text-[#06281F] rounded-2xl border border-[#065F46]/15 shadow-lg p-6 sm:p-8 max-w-[1060px] mx-auto"
+                className="bg-white text-[#06281F] rounded-2xl border border-[#065F46]/15 shadow-lg p-5 sm:p-8 max-w-[1060px] mx-auto"
                 dir="rtl"
               >
-                <ReportDocumentBody
-                  evaluations={evaluations}
-                  criteriaCols={criteriaCols}
-                  studentsCol={studentsCol}
-                  featuredCol={featuredCol}
-                  featuredStats={featuredStats}
-                  evaluatorName={evaluatorName}
-                  viewMode={reportMode}
-                  filterDescription={filterDescription}
-                  today={today}
-                  dates={dates}
-                  matrixRows={matrixRows}
-                  avgPerf={avgPerf}
-                />
+                {scopedEvaluations.length === 0 ? (
+                  <div className="py-12 text-center space-y-2">
+                    <p className="text-base font-extrabold text-[#064E3B]">
+                      لا توجد سجلات حالياً في{' '}
+                      {activeScope === 'general'
+                        ? 'جدول التقييمات الأخرى'
+                        : 'جدول الدكاترة والمعيدين'}
+                    </p>
+                    <p className="text-xs text-[#4C6A5F]">
+                      سجّل تقييماً أولاً أو بدّل إلى الجدول الآخر من الشريط العلوي.
+                    </p>
+                  </div>
+                ) : (
+                  <ReportDocumentBody
+                    evaluations={scopedEvaluations}
+                    reportScope={activeScope}
+                    reportTitle={scopeConfig.reportTitle}
+                    tableTitle={scopeConfig.tableTitle}
+                    visibleColumns={visibleColumns}
+                    criteriaCols={criteriaCols}
+                    evaluationCategories={evaluationCategories}
+                    studentsCol={studentsCol}
+                    featuredCol={featuredCol}
+                    featuredStats={featuredStats}
+                    evaluatorName={evaluatorName}
+                    viewMode={reportMode}
+                    filterDescription={effectiveFilterDesc}
+                    today={today}
+                    dates={dates}
+                    matrixRows={matrixRows}
+                    avgPerf={avgPerf}
+                    avgStars={avgStars}
+                  />
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Native @media print Sheet (fallback for Ctrl+P / direct browser Print) */}
+      {/* Columns Customizer Modal */}
+      <TableColumnsCustomizerModal
+        open={customizerOpen}
+        initialScope={activeScope}
+        surveyCriteria={surveyCriteria}
+        onClose={() => setCustomizerOpen(false)}
+        onSaved={(next) => {
+          setColumnsPrefs(next);
+          onNotify?.('تم تحديث خانات الجدول والورقة المطبوعة فوراً.');
+        }}
+      />
+
+      {/* Native @media print Sheet */}
       <section className="hidden print:block bg-white text-[#06281F]" dir="rtl">
         <ReportDocumentBody
-          evaluations={evaluations}
+          evaluations={scopedEvaluations}
+          reportScope={activeScope}
+          reportTitle={scopeConfig.reportTitle}
+          tableTitle={scopeConfig.tableTitle}
+          visibleColumns={visibleColumns}
           criteriaCols={criteriaCols}
+          evaluationCategories={evaluationCategories}
           studentsCol={studentsCol}
           featuredCol={featuredCol}
           featuredStats={featuredStats}
           evaluatorName={evaluatorName}
           viewMode={reportMode}
-          filterDescription={filterDescription}
+          filterDescription={effectiveFilterDesc}
           today={today}
           dates={dates}
           matrixRows={matrixRows}
           avgPerf={avgPerf}
+          avgStars={avgStars}
         />
       </section>
     </>
@@ -651,7 +1003,12 @@ export function PrintableReport({
 
 function ReportDocumentBody({
   evaluations,
+  reportScope,
+  reportTitle,
+  tableTitle,
+  visibleColumns,
   criteriaCols,
+  evaluationCategories,
   studentsCol,
   featuredCol,
   featuredStats,
@@ -662,9 +1019,15 @@ function ReportDocumentBody({
   dates,
   matrixRows,
   avgPerf,
+  avgStars,
 }: {
   evaluations: PerformanceEvaluation[];
+  reportScope: ReportTableScope;
+  reportTitle: string;
+  tableTitle: string;
+  visibleColumns: TableColumnSetting[];
   criteriaCols: EditableSurveyCriterionOption[];
+  evaluationCategories: EvaluationCategoryItem[];
   studentsCol: EditableSurveyCriterionOption | null;
   featuredCol: EditableSurveyCriterionOption | null;
   featuredStats: { average: number; count: number };
@@ -675,7 +1038,10 @@ function ReportDocumentBody({
   dates: string[];
   matrixRows: ReturnType<typeof buildPerformanceMatrix>['rows'];
   avgPerf: number;
+  avgStars: number;
 }) {
+  const isGeneral = reportScope === 'general';
+
   return (
     <>
       {/* Official Institutional Letterhead */}
@@ -686,9 +1052,7 @@ function ReportDocumentBody({
             <p className="text-xs font-bold text-[#9A7520]">
               وزارة التعليم العالي · معهد الجيزة العالي للعلوم الإدارية
             </p>
-            <h1 className="text-xl font-extrabold text-[#064E3B]">
-              تقرير وحدة ضمان الجودة لتقييم الأداء الأكاديمي
-            </h1>
+            <h1 className="text-xl font-extrabold text-[#064E3B]">{reportTitle}</h1>
             <p className="text-xs text-[#446156] mt-0.5">نطاق التقرير: {filterDescription}</p>
           </div>
         </div>
@@ -707,138 +1071,266 @@ function ReportDocumentBody({
       </header>
 
       {/* Executive KPI Summary Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-        <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
-          <p className="text-[11px] text-[#446156]">إجمالي التقييمات</p>
-          <p className="text-lg font-extrabold font-tabular text-[#064E3B]">{evaluations.length}</p>
+      {isGeneral ? (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">إجمالي التقييمات</p>
+            <p className="text-lg font-extrabold font-tabular text-[#064E3B]">
+              {evaluations.length}
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">متوسط التقييم (من 5)</p>
+            <p className="text-lg font-extrabold font-tabular text-[#9A7520]">
+              {evaluations.length > 0 ? `${avgStars} / 5` : '—'}
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">متوسط النسبة المئوية</p>
+            <p className="text-base font-extrabold text-[#064E3B]">
+              {evaluations.length > 0 ? getQualitativePresetForScore(avgPerf).label : '—'}{' '}
+              <span className="font-tabular text-xs">({avgPerf}%)</span>
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">البنود المقيّمة</p>
+            <p className="text-lg font-extrabold font-tabular text-[#064E3B]">
+              {matrixRows.length}
+            </p>
+          </div>
         </div>
-        <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
-          <p className="text-[11px] text-[#446156]">متوسط الأداء العام</p>
-          <p className="text-base font-extrabold text-[#064E3B]">
-            {evaluations.length > 0 ? getQualitativePresetForScore(avgPerf).label : '—'}{' '}
-            <span className="font-tabular text-xs">({avgPerf}%)</span>
-          </p>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">إجمالي التقييمات</p>
+            <p className="text-lg font-extrabold font-tabular text-[#064E3B]">
+              {evaluations.length}
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">متوسط الأداء العام</p>
+            <p className="text-base font-extrabold text-[#064E3B]">
+              {evaluations.length > 0 ? getQualitativePresetForScore(avgPerf).label : '—'}{' '}
+              <span className="font-tabular text-xs">({avgPerf}%)</span>
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">
+              متوسط {featuredCol?.label ?? 'الأداء الأكاديمي'}
+            </p>
+            <p className="text-base font-extrabold text-[#9A7520]">
+              {featuredStats.count > 0
+                ? getQualitativePresetForScore(featuredStats.average).label
+                : '—'}{' '}
+              {featuredStats.count > 0 && (
+                <span className="font-tabular text-xs">({featuredStats.average}%)</span>
+              )}
+            </p>
+          </div>
+          <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
+            <p className="text-[11px] text-[#446156]">أعضاء مقيّمون</p>
+            <p className="text-lg font-extrabold font-tabular text-[#064E3B]">
+              {matrixRows.length}
+            </p>
+          </div>
         </div>
-        <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
-          <p className="text-[11px] text-[#446156]">
-            متوسط {featuredCol?.label ?? 'التقييم'}
-          </p>
-          <p className="text-base font-extrabold text-[#9A7520]">
-            {featuredStats.count > 0
-              ? getQualitativePresetForScore(featuredStats.average).label
-              : '—'}{' '}
-            {featuredStats.count > 0 && (
-              <span className="font-tabular text-xs">({featuredStats.average}%)</span>
-            )}
-          </p>
-        </div>
-        <div className="border border-[#064E3B]/20 rounded-xl p-3 bg-[#F8FAF9]">
-          <p className="text-[11px] text-[#446156]">أعضاء مقيّمون</p>
-          <p className="text-lg font-extrabold font-tabular text-[#064E3B]">{matrixRows.length}</p>
-        </div>
-      </div>
+      )}
 
       {/* Excel-Style Bordered Print Table */}
       <div className="overflow-x-auto">
         {viewMode === 'matrix' ? (
           <div>
             <h2 className="text-sm font-bold text-[#064E3B] mb-2">
-              مصفوفة تقييم الأداء بالأيام (صيغة إكسيل)
+              {tableTitle} — مصفوفة بالأيام
             </h2>
-            <table className="w-full text-xs border border-[#064E3B]/35 border-collapse">
-              <thead>
-                <tr className="bg-[#064E3B] text-white">
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center w-8">م</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الاسم</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الفئة</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">القسم</th>
-                  {dates.map((d) => (
-                    <th
-                      key={d}
-                      className="border border-[#064E3B]/35 px-2 py-2 text-center font-tabular"
-                    >
-                      {d}
+            {isGeneral ? (
+              <table className="w-full text-xs border border-[#064E3B]/35 border-collapse">
+                <thead>
+                  <tr className="bg-[#064E3B] text-white">
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center w-8">م</th>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-right">
+                      البند / المحور المقيّم
                     </th>
-                  ))}
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">متوسط الأداء</th>
-                  {studentsCol && (
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-right">
+                      التصنيف / المجموعة
+                    </th>
+                    {dates.map((d) => (
+                      <th
+                        key={d}
+                        className="border border-[#064E3B]/35 px-2 py-2 text-center font-tabular"
+                      >
+                        {d}
+                      </th>
+                    ))}
                     <th className="border border-[#064E3B]/35 px-2 py-2 text-center text-[#F3DC9B]">
-                      {studentsCol.label}
+                      متوسط من 5
                     </th>
-                  )}
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matrixRows.map((row, idx) => (
-                  <tr key={row.facultyKey} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAF9]'}>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
-                      {idx + 1}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 font-bold text-[#064E3B]">
-                      {row.facultyName}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">
-                      {getCategoryLabel(row.academicCategory)}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">{row.department}</td>
-                    {dates.map((d) => {
-                      const cell = row.scoresByDate[d];
-                      return (
-                        <td
-                          key={d}
-                          className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular"
-                        >
-                          {cell
-                            ? studentsCol
-                              ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%`
-                              : `${cell.performanceScore}%`
-                            : '—'}
-                        </td>
-                      );
-                    })}
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#064E3B]">
-                      {getQualitativePresetForScore(row.avgPerformance).label} ({row.avgPerformance}%)
-                    </td>
-                    {studentsCol && (
-                      <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
-                        {getQualitativePresetForScore(row.avgSatisfaction).label} ({row.avgSatisfaction}%)
-                      </td>
-                    )}
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
-                      {row.overallGrade}
-                    </td>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center">
+                      متوسط النسبة %
+                    </th>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {matrixRows.map((row, idx) => {
+                    const topicRecs = evaluations.filter(
+                      (e) => e.facultyName === row.facultyName && e.department === row.department
+                    );
+                    const rowAvgStars =
+                      topicRecs.length > 0
+                        ? (
+                            topicRecs.reduce(
+                              (s, e) =>
+                                s + extractGeneralTopicRatingOutOfFive(e.notes, e.performanceScore),
+                              0
+                            ) / topicRecs.length
+                          ).toFixed(1)
+                        : '0';
+                    return (
+                      <tr key={row.facultyKey} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAF9]'}>
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
+                          {idx + 1}
+                        </td>
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 font-bold text-[#064E3B]">
+                          {row.facultyName}
+                        </td>
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5">
+                          {row.department || 'تقييمات عامة'}
+                        </td>
+                        {dates.map((d) => {
+                          const cell = row.scoresByDate[d];
+                          if (!cell) {
+                            return (
+                              <td
+                                key={d}
+                                className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular"
+                              >
+                                —
+                              </td>
+                            );
+                          }
+                          const dayRec = topicRecs.find((e) => e.evaluationDate === d);
+                          const dayStars = extractGeneralTopicRatingOutOfFive(
+                            dayRec?.notes ?? '',
+                            cell.performanceScore
+                          );
+                          return (
+                            <td
+                              key={d}
+                              className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular"
+                            >
+                              {dayStars}/5 ({cell.performanceScore}%)
+                            </td>
+                          );
+                        })}
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
+                          {rowAvgStars} / 5
+                        </td>
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#064E3B]">
+                          {getQualitativePresetForScore(row.avgPerformance).label} ({row.avgPerformance}
+                          %)
+                        </td>
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
+                          {row.overallGrade}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <table className="w-full text-xs border border-[#064E3B]/35 border-collapse">
+                <thead>
+                  <tr className="bg-[#064E3B] text-white">
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center w-8">م</th>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الاسم</th>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الفئة</th>
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-right">القسم</th>
+                    {dates.map((d) => (
+                      <th
+                        key={d}
+                        className="border border-[#064E3B]/35 px-2 py-2 text-center font-tabular"
+                      >
+                        {d}
+                      </th>
+                    ))}
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center">متوسط الأداء</th>
+                    {studentsCol && (
+                      <th className="border border-[#064E3B]/35 px-2 py-2 text-center text-[#F3DC9B]">
+                        {studentsCol.label}
+                      </th>
+                    )}
+                    <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrixRows.map((row, idx) => (
+                    <tr key={row.facultyKey} className={idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAF9]'}>
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5 font-bold text-[#064E3B]">
+                        {row.facultyName}
+                      </td>
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5">
+                        {getCategoryLabel(row.academicCategory, evaluationCategories)}
+                      </td>
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5">{row.department}</td>
+                      {dates.map((d) => {
+                        const cell = row.scoresByDate[d];
+                        return (
+                          <td
+                            key={d}
+                            className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular"
+                          >
+                            {cell
+                              ? studentsCol
+                                ? `${cell.performanceScore}% / ${cell.studentSatisfaction}%`
+                                : `${cell.performanceScore}%`
+                              : '—'}
+                          </td>
+                        );
+                      })}
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#064E3B]">
+                        {getQualitativePresetForScore(row.avgPerformance).label} ({row.avgPerformance}
+                        %)
+                      </td>
+                      {studentsCol && (
+                        <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular text-[#9A7520]">
+                          {getQualitativePresetForScore(row.avgSatisfaction).label} (
+                          {row.avgSatisfaction}%)
+                        </td>
+                      )}
+                      <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
+                        {row.overallGrade}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         ) : (
           <div>
-            <h2 className="text-sm font-bold text-[#064E3B] mb-2">
-              جدول سجل تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة
-            </h2>
+            <h2 className="text-sm font-bold text-[#064E3B] mb-2">{tableTitle}</h2>
             <table className="w-full text-xs border border-[#064E3B]/35 border-collapse">
               <thead>
                 <tr className="bg-[#064E3B] text-white">
                   <th className="border border-[#064E3B]/35 px-2 py-2 text-center w-8">م</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الاسم</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">الفئة</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">القسم</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">المقرر</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التاريخ</th>
-                  {criteriaCols.map((col, colIdx) => (
+                  {visibleColumns.map((col, idx) => (
                     <th
-                      key={col.id}
-                      className={`border border-[#064E3B]/35 px-2 py-2 text-center ${
-                        col.scoreBucket === 'students' || colIdx % 2 === 1 ? 'text-[#F3DC9B]' : ''
+                      key={col.key}
+                      className={`border border-[#064E3B]/35 px-2 py-2 ${
+                        col.align === 'right' ? 'text-right' : 'text-center'
+                      } ${
+                        col.key === 'rating5' || (col.isCriterion && idx % 2 === 1)
+                          ? 'text-[#F3DC9B]'
+                          : ''
                       }`}
                     >
                       {col.label}
                     </th>
                   ))}
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-center">التقدير</th>
-                  <th className="border border-[#064E3B]/35 px-2 py-2 text-right">ملاحظات الجودة</th>
                 </tr>
               </thead>
               <tbody>
@@ -847,51 +1339,33 @@ function ReportDocumentBody({
                     <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
                       {idx + 1}
                     </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 font-bold text-[#064E3B]">
-                      {ev.facultyName}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">
-                      {getCategoryLabel(ev.academicCategory)}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">{ev.department}</td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">
-                      {ev.courseName || '—'}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-tabular">
-                      {ev.evaluationDate}
-                    </td>
-                    {criteriaCols.map((col, colIdx) => {
-                      const resolved = resolveCriterionScoreForEvaluation(ev, col);
-                      if (resolved === null) {
-                        return (
-                          <td
-                            key={col.id}
-                            className="border border-[#064E3B]/25 px-2 py-1.5 text-center text-[#94A3B8]"
-                          >
-                            —
-                          </td>
-                        );
-                      }
-                      const isGold = col.scoreBucket === 'students' || colIdx % 2 === 1;
+                    {visibleColumns.map((col) => {
+                      const cell = resolveCellDisplayValue(
+                        ev,
+                        col,
+                        reportScope,
+                        criteriaCols,
+                        evaluationCategories
+                      );
                       return (
                         <td
-                          key={col.id}
-                          className={`border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold font-tabular ${
-                            isGold ? 'text-[#9A7520]' : 'text-[#064E3B]'
+                          key={col.key}
+                          className={`border border-[#064E3B]/25 px-2 py-1.5 ${
+                            col.align === 'right' ? 'text-right' : 'text-center'
+                          } ${cell.isTabular ? 'font-tabular' : ''} ${
+                            cell.isGold
+                              ? 'font-bold text-[#9A7520]'
+                              : cell.isEmphasis
+                                ? 'font-bold text-[#064E3B]'
+                                : cell.isMuted
+                                  ? 'text-[#94A3B8]'
+                                  : ''
                           }`}
                         >
-                          {getQualitativePresetForScore(resolved.score).label} ({resolved.score}%
-                          {resolved.ratingOutOfFive !== undefined
-                            ? ` · ${resolved.ratingOutOfFive}/5`
-                            : ''}
-                          )
+                          {cell.text}
                         </td>
                       );
                     })}
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5 text-center font-bold">
-                      {ev.performanceGrade}
-                    </td>
-                    <td className="border border-[#064E3B]/25 px-2 py-1.5">{ev.notes || '—'}</td>
                   </tr>
                 ))}
               </tbody>

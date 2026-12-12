@@ -131,3 +131,39 @@ export function normalizeArabicForHumanSpeech(rawText: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
+
+/**
+ * Decodes base64 WAV audio into a Blob Object URL for fast, reliable playback
+ * inside Android System WebView (avoids large data: URI stalls on mobile devices).
+ */
+export function createWavPlaybackUrl(base64Audio: string): { url: string; isObjectUrl: boolean } {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.atob === 'function' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      const binary = window.atob(base64Audio);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: 'audio/wav' });
+      return { url: URL.createObjectURL(blob), isObjectUrl: true };
+    }
+  } catch {
+    // Fall back to standard data URI
+  }
+  return { url: `data:audio/wav;base64,${base64Audio}`, isObjectUrl: false };
+}
+
+export function revokeWavPlaybackUrl(url: string | null | undefined): void {
+  if (!url || !url.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore cleanup errors
+  }
+}

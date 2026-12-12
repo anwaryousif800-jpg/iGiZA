@@ -20,6 +20,17 @@ import {
   sanitizeAssistantVoicePrefs,
 } from '../src/lib/assistantVoicePrefs';
 import {
+  DEFAULT_DEPLOYED_API_BASE,
+  resolveEffectiveApiBaseUrl,
+} from '../src/lib/apiConfig';
+import {
+  createDefaultTableColumnsPreferences,
+  filterAcademicCriteriaColumns,
+  isExcludedCourseCriterionLabel,
+  sanitizeTableColumnsPreferences,
+} from '../src/lib/tableColumnsConfig';
+import { buildStandaloneReportHtml } from '../src/components/PrintableReport';
+import {
   GENERAL_TOPIC_CATEGORY,
   getCategoryItemLabel,
   getCategoryLabel,
@@ -1070,6 +1081,151 @@ runTest('Human assistant voice uses Gemini 3.8 Flash TTS profiles, clean Arabic 
   assert.ok(androidScript.includes('applyHumanArabicVoice'));
   assert.ok(androidScript.includes('Voice.QUALITY_VERY_HIGH'));
   assert.ok(androidScript.includes('speakArabicWithProfile'));
+});
+
+runTest('Table columns config excludes المقرر الدراسي from academic reports and supports custom labels/ordering/visibility', () => {
+  assert.equal(isExcludedCourseCriterionLabel('المقرر الدراسي'), true);
+  assert.equal(isExcludedCourseCriterionLabel('المقرر'), true);
+  assert.equal(isExcludedCourseCriterionLabel('  مقرر دراسي '), true);
+  assert.equal(isExcludedCourseCriterionLabel('جودة الشرح والأداء'), false);
+
+  const customCriteria = [
+    {
+      id: 'crit_course',
+      ownerId: 'u1',
+      label: 'المقرر الدراسي',
+      description: 'لا يخص الدكاترة',
+      scoreBucket: 'students' as const,
+      active: true,
+      sortOrder: 1,
+    },
+    {
+      id: 'crit_explain',
+      ownerId: 'u1',
+      label: 'الشرح والتفاعل',
+      description: 'تقييم شرح الدكتور',
+      scoreBucket: 'lectures' as const,
+      active: true,
+      sortOrder: 2,
+    },
+  ];
+  const filtered = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(customCriteria));
+  assert.equal(filtered.some((c) => c.label.includes('المقرر')), false);
+  assert.equal(filtered.some((c) => c.label === 'الشرح والتفاعل'), true);
+
+  const defaults = createDefaultTableColumnsPreferences(customCriteria);
+  assert.equal(defaults.academic.columns.some((c) => c.label.includes('المقرر')), false);
+  assert.equal(defaults.general.columns.some((c) => c.label.includes('المقرر')), false);
+
+  // Sanitize renamed/reordered/custom columns & reject hiding all columns
+  const customized = sanitizeTableColumnsPreferences(
+    {
+      academic: {
+        reportTitle: 'تقرير مخصص <script>alert(1)</script>',
+        tableTitle: 'جدول دكاترة المعهد',
+        columns: [
+          { key: 'department', label: 'الشعبة الدراسية', visible: true },
+          { key: 'name', label: 'اسم عضو هيئة التدريس', visible: true },
+          { key: 'course', label: 'المقرر', visible: true }, // legacy course key must be stripped
+          { key: 'custom:sig1', label: 'توقيع العميد', visible: true, isCustomBlank: true },
+        ],
+      },
+      general: {
+        columns: [{ key: 'topic', label: 'البند العام', visible: false }],
+      },
+    },
+    customCriteria
+  );
+  assert.equal(customized.academic.columns[0].key, 'department');
+  assert.equal(customized.academic.columns[0].label, 'الشعبة الدراسية');
+  assert.equal(customized.academic.columns.some((c) => c.key === 'course'), false);
+  assert.equal(customized.academic.columns.some((c) => c.key === 'custom:sig1'), true);
+  // At least one column must stay visible
+  assert.equal(customized.general.columns.some((c) => c.visible), true);
+});
+
+runTest('PrintableReport strictly separates Academic vs General tables, omits المقرر الدراسي, and escapes custom headers', () => {
+  const generalEval: PerformanceEvaluation = {
+    ...sampleHistory[0],
+    id: 'gen_1',
+    facultyName: 'الكافيتريا والخدمات المقدمة للطلاب',
+    academicCategory: GENERAL_TOPIC_CATEGORY,
+    academicTitle: 'تقييم عام',
+    department: 'الخدمات والمرافق',
+    courseName: 'ما رأيك في الكافيتريا؟',
+    performanceScore: 80,
+    performanceGrade: 'جيد جداً',
+    notes: 'التقييم العام: 4 من 5',
+  };
+  const mixed = [...sampleHistory, generalEval];
+  const criteriaWithCourse = [
+    {
+      id: 'crit_course',
+      ownerId: 'u1',
+      label: 'المقرر الدراسي',
+      description: '',
+      scoreBucket: 'students' as const,
+      active: true,
+      sortOrder: 1,
+    },
+  ];
+
+  const prefs = createDefaultTableColumnsPreferences(criteriaWithCourse);
+  prefs.academic.columns[0].label = 'اسم الدكتور <img src=x onerror=alert(1)>';
+
+  const academicHtml = buildStandaloneReportHtml({
+    evaluations: mixed,
+    surveyCriteria: criteriaWithCourse,
+    evaluatorName: 'مسؤول الجودة',
+    viewMode: 'detailed',
+    reportScope: 'academic',
+    filterDescription: 'أعضاء هيئة التدريس والمعيدين',
+    logoSrc: '/giza-logo.png',
+    columnsPrefs: prefs,
+  });
+  assert.ok(academicHtml.includes('أ.د. طارق محمود الشافعي'));
+  assert.equal(academicHtml.includes('الكافيتريا والخدمات المقدمة للطلاب'), false);
+  assert.equal(academicHtml.includes('المقرر الدراسي'), false);
+  assert.equal(academicHtml.includes('<th class="text-right">المقرر</th>'), false);
+  assert.equal(academicHtml.includes('<img src=x'), false);
+  assert.ok(academicHtml.includes('&lt;img src=x onerror=alert(1)&gt;'));
+
+  const generalHtml = buildStandaloneReportHtml({
+    evaluations: mixed,
+    surveyCriteria: criteriaWithCourse,
+    evaluatorName: 'مسؤول الجودة',
+    viewMode: 'detailed',
+    reportScope: 'general',
+    filterDescription: 'التقييمات الأخرى',
+    logoSrc: '/giza-logo.png',
+    columnsPrefs: prefs,
+  });
+  assert.ok(generalHtml.includes('الكافيتريا والخدمات المقدمة للطلاب'));
+  assert.equal(generalHtml.includes('أ.د. طارق محمود الشافعي'), false);
+  assert.equal(generalHtml.includes('المقرر الدراسي'), false);
+  assert.equal(generalHtml.includes('أعضاء مقيّمون'), false);
+  assert.ok(generalHtml.includes('البنود المقيّمة'));
+});
+
+runTest('Native APK, Windows Desktop, and GitHub Pages PWA resolve live Cloud Run API for Gemini 3.8 human voices', () => {
+  assert.equal(
+    resolveEffectiveApiBaseUrl({ explicitBase: '', isNativeOrStatic: true }),
+    DEFAULT_DEPLOYED_API_BASE
+  );
+  assert.equal(
+    resolveEffectiveApiBaseUrl({ explicitBase: '', isNativeOrStatic: false }),
+    ''
+  );
+  assert.equal(
+    resolveEffectiveApiBaseUrl({ explicitBase: 'https://custom.example.com/', isNativeOrStatic: true }),
+    'https://custom.example.com'
+  );
+
+  const workflow = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/build-apk.yml'),
+    'utf8'
+  );
+  assert.ok(workflow.includes(DEFAULT_DEPLOYED_API_BASE));
 });
 
 async function runAsyncTests() {

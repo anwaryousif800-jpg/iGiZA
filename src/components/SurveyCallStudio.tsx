@@ -54,7 +54,11 @@ import {
   type SurveyQuestionDef,
 } from '../lib/surveyCallEngine';
 import { speakArabicOnDevice, stopDeviceSpeech } from '../lib/deviceActions';
-import { loadAssistantVoicePrefs } from '../lib/assistantVoicePrefs';
+import {
+  createWavPlaybackUrl,
+  loadAssistantVoicePrefs,
+  revokeWavPlaybackUrl,
+} from '../lib/assistantVoicePrefs';
 import { buildApiUrl, isNativeApiMissing } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import { SurveyQuestionsTable, SurveyRosterTable } from './SurveyTablesManager';
@@ -205,6 +209,7 @@ export function SurveyCallStudio({
 
   const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeAudioUrlRef = useRef<string | null>(null);
   const callTimerRef = useRef<number | null>(null);
   const callActiveRef = useRef(false);
   const activeCallModeRef = useRef<SurveyCallMode>(initialCallMode);
@@ -296,6 +301,8 @@ export function SurveyCallStudio({
       }
       activeAudioRef.current = null;
     }
+    revokeWavPlaybackUrl(activeAudioUrlRef.current);
+    activeAudioUrlRef.current = null;
     stopDeviceSpeech();
   };
 
@@ -322,6 +329,8 @@ export function SurveyCallStudio({
 
     // Try lifelike human Gemini 3.8 Flash TTS first when server backend is available
     if (!isNativeApiMissing()) {
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 14000);
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
@@ -330,6 +339,7 @@ export function SurveyCallStudio({
         const res = await fetch(buildApiUrl('/api/assistant/tts'), {
           method: 'POST',
           headers,
+          signal: controller.signal,
           body: JSON.stringify({
             text,
             persona: 'survey_friend',
@@ -339,13 +349,24 @@ export function SurveyCallStudio({
         if (res.ok) {
           const data = (await res.json()) as { audioBase64?: string };
           if (data.audioBase64 && callActiveRef.current) {
-            const audio = new Audio(`data:audio/wav;base64,${data.audioBase64}`);
+            revokeWavPlaybackUrl(activeAudioUrlRef.current);
+            const { url } = createWavPlaybackUrl(data.audioBase64);
+            activeAudioUrlRef.current = url;
+            const audio = new Audio(url);
             activeAudioRef.current = audio;
+            const cleanupUrl = () => {
+              if (activeAudioUrlRef.current === url) {
+                revokeWavPlaybackUrl(url);
+                activeAudioUrlRef.current = null;
+              }
+            };
             audio.onended = () => {
+              cleanupUrl();
               activeAudioRef.current = null;
               if (callActiveRef.current) onFinished?.();
             };
             audio.onerror = () => {
+              cleanupUrl();
               activeAudioRef.current = null;
               speakArabicOnDevice(text, {
                 voiceProfile: activeVoiceProfile,
@@ -363,6 +384,8 @@ export function SurveyCallStudio({
         }
       } catch {
         // Gracefully fall back to on-device neural Arabic voice
+      } finally {
+        window.clearTimeout(timeoutId);
       }
     }
 

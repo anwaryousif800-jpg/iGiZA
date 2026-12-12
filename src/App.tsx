@@ -63,6 +63,10 @@ import {
   computeAverageForCriterion,
   resolveTableCriteriaColumns,
 } from './lib/surveyCallEngine';
+import {
+  filterAcademicCriteriaColumns,
+  type ReportTableScope,
+} from './lib/tableColumnsConfig';
 import { isNativeMobileApp, notifyDesktop } from './lib/apiConfig';
 import { resolveChannelStorageKey } from './lib/appUpdater';
 import { clearNativeDeviceUser } from './lib/localStore';
@@ -233,6 +237,7 @@ function QualityPortalApp() {
   const [printState, setPrintState] = useState<{
     records: PerformanceEvaluation[];
     filterDesc: string;
+    scope: ReportTableScope;
   } | null>(null);
 
   // Throw Firestore permission errors cleanly into React ErrorBoundary
@@ -551,15 +556,21 @@ function QualityPortalApp() {
         ? Math.round(evaluations.reduce((s, e) => s + e.performanceScore, 0) / total)
         : 0;
 
-    const activeCols = resolveTableCriteriaColumns(surveyCriteria);
+    const activeCols = filterAcademicCriteriaColumns(resolveTableCriteriaColumns(surveyCriteria));
     const featuredCriterion =
       activeCols.find((c) => c.scoreBucket === 'students') ??
       activeCols.find((c) => !c.isDefaultFallback) ??
       activeCols[1] ??
       activeCols[0] ??
       null;
+    const academicOnlyEvals = evaluations.filter(
+      (e) => e.academicCategory !== GENERAL_TOPIC_CATEGORY
+    );
     const featuredStats = featuredCriterion
-      ? computeAverageForCriterion(evaluations, featuredCriterion)
+      ? computeAverageForCriterion(
+          academicOnlyEvals.length > 0 ? academicOnlyEvals : evaluations,
+          featuredCriterion
+        )
       : { average: 0, count: 0 };
 
     const uniqueFaculty = new Set(
@@ -736,8 +747,17 @@ function QualityPortalApp() {
     showToast('تمت إضافة 5 نماذج تقييم تجريبية لمعهد الجيزة في قاعدة بيانات Firebase.');
   };
 
-  const handlePrintReport = (records: PerformanceEvaluation[], filterDesc: string) => {
-    setPrintState({ records, filterDesc });
+  const handlePrintReport = (
+    records: PerformanceEvaluation[],
+    filterDesc: string,
+    scope?: ReportTableScope
+  ) => {
+    const resolvedScope: ReportTableScope =
+      scope ??
+      (records.length > 0 && records.every((r) => r.academicCategory === GENERAL_TOPIC_CATEGORY)
+        ? 'general'
+        : 'academic');
+    setPrintState({ records, filterDesc, scope: resolvedScope });
   };
 
   const handleExportBackup = () => {
@@ -1146,12 +1166,27 @@ function QualityPortalApp() {
 
               <button
                 type="button"
-                onClick={() =>
-                  handlePrintReport(
-                    evaluations,
-                    'التقرير الشامل لتقييم أعضاء هيئة التدريس والهيئة المعاونة'
-                  )
-                }
+                onClick={() => {
+                  if (activeTab === 'general_topics') {
+                    const generalOnly = evaluations.filter(
+                      (e) => e.academicCategory === GENERAL_TOPIC_CATEGORY
+                    );
+                    handlePrintReport(
+                      generalOnly,
+                      'جدول التقييمات الأخرى (غير الدكاترة والمعيدين)',
+                      'general'
+                    );
+                  } else {
+                    const academicOnly = evaluations.filter(
+                      (e) => e.academicCategory !== GENERAL_TOPIC_CATEGORY
+                    );
+                    handlePrintReport(
+                      academicOnly,
+                      'جدول تقييم أداء أعضاء هيئة التدريس والهيئة المعاونة',
+                      'academic'
+                    );
+                  }
+                }}
                 disabled={evaluations.length === 0}
                 className="btn-frost-glass hidden md:inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -1557,9 +1592,12 @@ function QualityPortalApp() {
       <PrintableReport
         open={printState !== null}
         evaluations={printState?.records ?? evaluations}
+        allEvaluations={evaluations}
         surveyCriteria={surveyCriteria}
+        evaluationCategories={evaluationCategories}
         evaluatorName={displayName}
         initialViewMode={matrixViewMode}
+        reportScope={printState?.scope ?? 'academic'}
         filterDescription={
           printState?.filterDesc ?? 'جميع أعضاء هيئة التدريس والهيئة المعاونة'
         }
