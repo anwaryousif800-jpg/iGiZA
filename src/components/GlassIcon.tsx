@@ -47,12 +47,12 @@ export function GlassIcon({
       {/* Top optical specular glaze */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[50%] bg-gradient-to-b from-white/55 via-white/10 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[52%] bg-gradient-to-b from-white/65 via-white/15 to-transparent"
       />
       {/* Pure gradient corner glint (zero blur filter overhead) */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute -top-2 -right-2 w-7 h-7 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.65)_0%,transparent_72%)]"
+        className="pointer-events-none absolute -top-2 -right-2 w-8 h-8 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.78)_0%,transparent_72%)]"
       />
       <span className="relative z-10 flex items-center justify-center">{children}</span>
     </span>
@@ -71,7 +71,7 @@ export function InstituteCrest({ size = 44, className = '' }: InstituteCrestProp
   return (
     <span
       style={{ width: size, height: size }}
-      className={`inline-flex items-center justify-center shrink-0 rounded-full bg-white p-0.5 ring-2 ring-[#D4AF4A]/70 shadow-[0_6px_16px_rgba(4,47,36,0.22)] overflow-hidden ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 rounded-full bg-white/95 p-0.5 ring-2 ring-[#D4AF4A]/75 shadow-[0_8px_20px_-4px_rgba(4,47,36,0.28),0_0_0_4px_rgba(255,255,255,0.45)] overflow-hidden ${className}`}
     >
       <img
         src={`${import.meta.env.BASE_URL}giza-logo.png`}

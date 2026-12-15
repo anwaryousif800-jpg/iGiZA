@@ -76,76 +76,89 @@ export function AuthGate() {
   };
 
   return (
-    <div className="min-h-screen glass-canvas grid grid-cols-1 lg:grid-cols-12 items-stretch p-0 lg:p-5 gap-5">
-      {/* Primary Frosted White Glass Sign-In Column */}
-      <div className="lg:col-span-5 glass-panel lg:rounded-[28px] flex flex-col justify-between px-7 pb-9 sm:px-11 lg:px-12 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.25rem))]">
+    <div className="min-h-screen glass-auth-canvas relative overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch p-0 lg:p-6 gap-6">
+      {/* Stationary Luminous Depth Fields Behind the Glass Panels (Zero Animation Overhead) */}
+      <div aria-hidden="true" className="pointer-events-none select-none absolute inset-0 overflow-hidden">
+        <div className="absolute -top-28 -right-20 w-[440px] h-[440px] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.28)_0%,rgba(4,120,87,0.08)_46%,transparent_72%)]" />
+        <div className="absolute top-[38%] right-[28%] w-[360px] h-[360px] rounded-full bg-[radial-gradient(circle,rgba(212,175,74,0.26)_0%,rgba(243,220,155,0.08)_48%,transparent_72%)]" />
+        <div className="absolute -bottom-24 right-[10%] w-[420px] h-[420px] rounded-full bg-[radial-gradient(circle,rgba(6,95,70,0.22)_0%,transparent_70%)]" />
+      </div>
+
+      {/* Primary Crystal Frosted Glass Sign-In Column */}
+      <div className="lg:col-span-5 relative z-10 glass-panel lg:rounded-[30px] overflow-hidden flex flex-col justify-between px-6 pb-8 sm:px-10 lg:px-11 pt-[max(2.25rem,calc(env(safe-area-inset-top)+1.25rem))]">
+        {/* Top Refractive Gold-Crystal Specular Rim */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-10 h-[2px] bg-gradient-to-l from-transparent via-[#D4AF4A]/75 to-transparent"
+        />
+
         {/* Top Institutional Identity */}
-        <div className="flex items-center gap-3.5">
-          <InstituteCrest size={52} />
+        <div className="flex items-center gap-3.5 relative z-10">
+          <InstituteCrest size={54} />
           <div>
-            <p className="text-xs font-bold text-[#9A7520]">
+            <p className="text-xs font-extrabold text-[#9A7520]">
               معهد الجيزة العالي للعلوم الإدارية
             </p>
-            <h1 className="text-lg font-extrabold text-[#064E3B] leading-snug">
+            <h1 className="text-lg font-extrabold text-[#042F24] leading-snug">
               وحدة ضمان الجودة والاعتماد
             </h1>
           </div>
         </div>
 
-        {/* Central Value Proposition & Featured Gold Google Auth Action */}
-        <div className="my-10 max-w-md">
-          <p className="text-xs font-bold text-[#047857] mb-3">
+        {/* Central Value Proposition & Featured Liquid-Gold Google Auth Action */}
+        <div className="my-8 sm:my-10 max-w-md relative z-10">
+          <p className="text-xs font-extrabold text-[#047857] mb-3">
             بوابة تقييم الأداء الأكاديمي · المساعد الصوتي الذكي
           </p>
-          <h2 className="text-3xl sm:text-[2.15rem] font-extrabold text-[#064E3B] leading-[1.32] mb-4">
+          <h2 className="text-[1.85rem] sm:text-[2.2rem] font-extrabold text-[#042F24] leading-[1.3] mb-4">
             تقييم أداء هيئة التدريس والهيئة المعاونة بصوتك في لحظات
           </h2>
-          <p className="text-sm sm:text-[15px] text-[#3E5C51] leading-relaxed mb-8">
+          <p className="text-sm sm:text-[15px] text-[#2F4E43] leading-relaxed mb-7">
             تحدث مباشرةً مع المساعد الذكي لوحدة الجودة لتوثيق التقييمات اليومية ومستوى رضا
             الطلاب، واستخرج مصفوفة إكسيل الرسمية وتقارير الطباعة المعتمدة بضغطة زر.
           </p>
 
-          {/* 3 Translucent Optical Glass Icon Highlights */}
-          <div className="space-y-4 mb-9">
-            <div className="flex items-start gap-3.5">
+          {/* 3 Translucent Frosted Glass Feature Strips */}
+          <div className="space-y-3 mb-8">
+            <div className="glass-strip rounded-2xl p-3.5 flex items-start gap-3.5 transition-transform duration-150 hover:-translate-y-0.5">
               <GlassIcon variant="emerald-mist" size="md">
                 <Mic className="w-5 h-5" />
               </GlassIcon>
-              <div>
-                <h3 className="text-sm font-bold text-[#06281F]">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-[#042F24]">
                   إملاء صوتي ذكي يفهم التقييم بالكامل
                 </h3>
-                <p className="text-xs text-[#4C6A5F] leading-relaxed mt-0.5">
+                <p className="text-xs text-[#3F5D52] leading-relaxed mt-0.5">
                   اذكر اسم الدكتور أو المعيد والتاريخ ونسبة الأداء ورضا الطلاب، وسيتولى النظام
                   التصنيف والحفظ الفوري.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-start gap-3.5">
+            <div className="glass-strip rounded-2xl p-3.5 flex items-start gap-3.5 transition-transform duration-150 hover:-translate-y-0.5">
               <GlassIcon variant="gold-mist" size="md">
                 <FileSpreadsheet className="w-5 h-5" />
               </GlassIcon>
-              <div>
-                <h3 className="text-sm font-bold text-[#06281F]">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-[#042F24]">
                   مصفوفة إكسيل وتصدير بنسختين + طباعة رسمية
                 </h3>
-                <p className="text-xs text-[#4C6A5F] leading-relaxed mt-0.5">
+                <p className="text-xs text-[#3F5D52] leading-relaxed mt-0.5">
                   تنزيل فوري بصيغة Excel منسّقة (.xlsx) وبصيغة CSV متوافقة مع إكسيل، مع قالب
                   طباعة معتمد لوحدة الجودة.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-start gap-3.5">
+            <div className="glass-strip rounded-2xl p-3.5 flex items-start gap-3.5 transition-transform duration-150 hover:-translate-y-0.5">
               <GlassIcon variant="crystal" size="md">
                 <ShieldCheck className="w-5 h-5" />
               </GlassIcon>
-              <div>
-                <h3 className="text-sm font-bold text-[#06281F]">
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-[#042F24]">
                   حفظ سحابي فوري ومؤمّن عبر Firebase
                 </h3>
-                <p className="text-xs text-[#4C6A5F] leading-relaxed mt-0.5">
+                <p className="text-xs text-[#3F5D52] leading-relaxed mt-0.5">
                   تسجيل دخول آمن بحساب Google مع عزل تام للسجلات ومزامنة لحظية لكل التقييمات
                   بين الهاتف والويب.
                 </p>
@@ -156,7 +169,7 @@ export function AuthGate() {
           {error && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/90 border border-[#DC2626]/20 text-xs font-medium text-[#991B1B] leading-relaxed"
+              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/85 backdrop-blur-md border border-[#DC2626]/25 text-xs font-semibold text-[#991B1B] leading-relaxed shadow-xs"
             >
               {error}
             </div>
@@ -166,7 +179,7 @@ export function AuthGate() {
             type="button"
             onClick={handleGoogleSignIn}
             disabled={loading}
-            className="btn-gold-glass w-full flex items-center justify-center gap-3 px-6 py-3.5 rounded-2xl font-extrabold text-sm disabled:opacity-60 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#065F46]"
+            className="btn-gold-glass w-full flex items-center justify-center gap-3 px-6 py-4 rounded-2xl font-extrabold text-sm sm:text-[15px] disabled:opacity-60 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#065F46]"
           >
             {loading ? (
               <>
@@ -175,7 +188,7 @@ export function AuthGate() {
               </>
             ) : (
               <>
-                <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shadow-xs shrink-0">
+                <span className="w-7 h-7 rounded-full bg-white/95 ring-1 ring-[#042F24]/10 flex items-center justify-center shadow-xs shrink-0">
                   <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                     <path
                       fill="#4285F4"
@@ -201,14 +214,14 @@ export function AuthGate() {
           </button>
         </div>
 
-        {/* Quiet Institutional Footer with Installed Version */}
-        <div className="pt-5 border-t border-[#065F46]/10 flex flex-wrap items-center justify-between gap-2 text-xs text-[#547166]">
+        {/* Quiet Institutional Footer with Frosted Version Tag */}
+        <div className="pt-5 border-t border-[#065F46]/12 flex flex-wrap items-center justify-between gap-2 text-xs text-[#436156] relative z-10">
           <span>وحدة ضمان الجودة · معهد الجيزة العالي للعلوم الإدارية</span>
           <span
-            className={`inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-lg border font-extrabold text-[11px] ${
+            className={`inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-xl border font-extrabold text-[11px] backdrop-blur-sm ${
               IS_BETA_CHANNEL
-                ? 'bg-[#FEF3C7] border-[#B45309]/35 text-[#78350F]'
-                : 'bg-[#ECFDF5] border-[#065F46]/15 text-[#064E3B]'
+                ? 'bg-[#FEF3C7]/80 border-[#B45309]/30 text-[#78350F]'
+                : 'bg-white/70 border-[#065F46]/18 text-[#064E3B]'
             }`}
           >
             <span>
@@ -221,8 +234,8 @@ export function AuthGate() {
         </div>
       </div>
 
-      {/* Architectural Visual Showcase Column with Floating Glass Editorial Panel */}
-      <div className="lg:col-span-7 relative min-h-[360px] lg:min-h-full overflow-hidden lg:rounded-[28px] bg-[#064E3B] shadow-[0_24px_60px_-24px_rgba(4,47,36,0.35)]">
+      {/* Architectural Visual Showcase Column with True Smoked-Emerald Frosted Glass */}
+      <div className="lg:col-span-7 relative z-10 min-h-[380px] lg:min-h-full overflow-hidden lg:rounded-[30px] bg-[#042F24] ring-1 ring-white/75 shadow-[0_28px_68px_-24px_rgba(4,47,36,0.44)]">
         {!imgFailed ? (
           <img
             src={HERO_ATRIUM_SRC}
@@ -237,31 +250,55 @@ export function AuthGate() {
           </div>
         )}
 
-        {/* Measured Emerald Scrim for Guaranteed Contrast */}
+        {/* Measured Emerald Scrim Preserving Daylight Glass Roof Luminosity */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-[#042F24]/88 via-[#064E3B]/32 to-[#064E3B]/14"
+          className="absolute inset-0 bg-gradient-to-t from-[#042F24]/82 via-[#064E3B]/20 to-[#042F24]/22"
         />
 
-        {/* Delicate Satin Gold Architectural Hairline */}
+        {/* Inner Architectural Crystal Frame Highlight */}
         <div
           aria-hidden="true"
-          className="absolute top-7 inset-x-8 h-px bg-gradient-to-l from-transparent via-[#F1D78C]/80 to-transparent"
+          className="pointer-events-none absolute inset-0 lg:rounded-[30px] ring-1 ring-inset ring-white/30"
         />
 
-        {/* Floating Frosted Glass Institutional Card */}
-        <div className="absolute bottom-6 inset-x-6 sm:bottom-8 sm:inset-x-8">
-          <div className="max-w-xl rounded-[24px] p-6 sm:p-8 bg-[#042F24]/86 border border-white/22 shadow-[0_14px_32px_-12px_rgba(4,47,36,0.45)] text-white">
-            <p className="text-xs font-bold text-[#F3DC9B] mb-2">
+        {/* Top Floating Smoked-Glass Accreditation Bar */}
+        <div className="hidden sm:block absolute top-6 inset-x-7">
+          <div className="glass-dark-sheet rounded-2xl px-5 py-3 flex items-center justify-between gap-4 text-xs">
+            <span className="font-extrabold text-white/95">
+              معهد الجيزة العالي للعلوم الإدارية
+            </span>
+            <span className="font-bold text-[#F3DC9B]">
+              منظومة الجودة والاعتماد الأكاديمي
+            </span>
+          </div>
+        </div>
+
+        {/* Bottom Floating Smoked-Emerald Frosted Glass Editorial Panel */}
+        <div className="absolute bottom-6 inset-x-5 sm:bottom-8 sm:inset-x-8">
+          <div className="glass-dark-sheet relative overflow-hidden max-w-xl rounded-[26px] p-6 sm:p-8 text-white">
+            {/* Specular Satin Gold Top Edge Glint */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 inset-x-8 h-px bg-gradient-to-l from-transparent via-[#F3DC9B]/85 to-transparent"
+            />
+            <p className="text-xs font-extrabold text-[#F3DC9B] mb-2">
               الجودة الشاملة · التحول الرقمي المؤسسي
             </p>
-            <h3 className="text-2xl sm:text-[1.75rem] font-extrabold leading-snug mb-3">
+            <h3 className="text-2xl sm:text-[1.8rem] font-extrabold leading-snug mb-3 text-white">
               منظومة ذكية لقياس وتوثيق جودة الأداء التدريسي بدقة وشفافية
             </h3>
-            <p className="text-sm text-white/85 leading-relaxed">
+            <p className="text-sm text-white/90 leading-relaxed">
               تجمع المنظومة بين سرعة المساعد الصوتي الشخصي ودقة مصفوفات إكسيل المعتمدة لدعم
               اتخاذ القرار الأكاديمي ورفع مستوى رضا الطلاب داخل المعهد.
             </p>
+            <div className="mt-5 pt-4 border-t border-white/18 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-bold text-[#F3DC9B]/95">
+              <span>إملاء صوتي فوري</span>
+              <span className="text-white/40">·</span>
+              <span>مصفوفات إكسيل معتمدة</span>
+              <span className="text-white/40">·</span>
+              <span>مزامنة سحابية مؤمّنة</span>
+            </div>
           </div>
         </div>
       </div>

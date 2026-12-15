@@ -933,18 +933,18 @@ export function VoiceAssistantStudio({
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start">
       {/* Main Frosted Glass Voice AI Command Studio */}
-      <div className="xl:col-span-8 glass-panel rounded-[22px] sm:rounded-[26px] overflow-hidden min-w-0">
+      <div className="xl:col-span-8 glass-panel rounded-[24px] sm:rounded-[28px] overflow-hidden min-w-0">
         {/* Studio Header */}
-        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-[#065F46]/10 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-l from-[#ECFDF5]/60 via-white/35 to-[#FCF8EC]/65">
+        <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-white/75 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-l from-[#ECFDF5]/52 via-white/32 to-[#FCF8EC]/56">
           <div className="flex items-center gap-3 min-w-0">
             <GlassIcon variant="emerald-mist" size="md">
               <AudioLines className="w-5 h-5" />
             </GlassIcon>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-extrabold text-[#064E3B] leading-snug">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#042F24] leading-snug">
                 المساعد الصوتي الشخصي لوحدة الجودة
               </h2>
-              <p className="text-xs text-[#4C6A5F] mt-0.5 leading-relaxed">
+              <p className="text-xs text-[#3F5D52] mt-0.5 leading-relaxed">
                 سجّل بالصوت، أو ارفع ملف PDF / Word / Excel، أو اذكر أسماء الأشخاص لاستخراج تقرير
                 مفصل لكل شخص على حدة
               </p>
@@ -956,18 +956,18 @@ export function VoiceAssistantStudio({
             onClick={() => setAutoSpeak((v) => !v)}
             className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
               autoSpeak
-                ? 'bg-[#ECFDF5]/85 border border-[#047857]/25 text-[#065F46] shadow-xs'
-                : 'btn-frost-glass text-[#4C6A5F]'
+                ? 'bg-[#ECFDF5]/78 backdrop-blur-sm border border-[#047857]/28 text-[#042F24] shadow-xs'
+                : 'btn-frost-glass text-[#3F5D52]'
             }`}
           >
-            {autoSpeak ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            {autoSpeak ? <Volume2 className="w-4 h-4 text-[#065F46]" /> : <VolumeX className="w-4 h-4" />}
             <span>{autoSpeak ? 'الرد الصوتي مفعّل' : 'الرد الصوتي صامت'}</span>
           </button>
         </div>
 
         {/* Natural Human Voice Selector Bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-[#065F46]/10 bg-white/55 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-[#064E3B] shrink-0">
+        <div className="px-4 sm:px-6 py-3 border-b border-[#065F46]/10 bg-white/38 backdrop-blur-sm flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-[#042F24] shrink-0">
             <UserRound className="w-4 h-4 text-[#9A7520]" />
             <span>نبرة الصوت البشري:</span>
           </div>
@@ -979,14 +979,14 @@ export function VoiceAssistantStudio({
                   key={profile.id}
                   type="button"
                   onClick={() => handleSelectHumanVoice(profile.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#064E3B] text-[#F5E1A4] border border-[#C8A24A]/50 shadow-xs'
-                      : 'bg-white/85 text-[#3E5C51] border border-[#065F46]/15 hover:bg-[#ECFDF5]'
+                      ? 'bg-[#042F24]/92 text-[#F5E1A4] border border-[#D4AF4A]/55 shadow-[0_6px_14px_-8px_rgba(4,47,36,0.55)]'
+                      : 'bg-white/68 text-[#2F4E43] border border-white/85 ring-1 ring-[#065F46]/10 hover:bg-white/90'
                   }`}
                 >
                   <span>{profile.name}</span>
-                  <span className={active ? 'text-[#F5E1A4]/80' : 'text-[#6A867B]'}>
+                  <span className={active ? 'text-[#F5E1A4]/80' : 'text-[#547166]'}>
                     · {profile.label}
                   </span>
                 </button>
@@ -997,7 +997,7 @@ export function VoiceAssistantStudio({
             type="button"
             disabled={testingVoice}
             onClick={() => void handlePreviewHumanVoice()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-[#FEF9E7] hover:bg-[#FDF0C4] text-[#78350F] border border-[#C8A24A]/45 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
+            className="btn-gold-glass inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold cursor-pointer disabled:opacity-60 shrink-0"
           >
             {testingVoice ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

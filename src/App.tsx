@@ -974,13 +974,20 @@ function QualityPortalApp() {
   return (
     <>
       <div className="min-h-screen glass-canvas flex no-print relative">
+        {/* Stationary Atmospheric Depth Pools so Frosted Panels Visibly Refract Emerald & Champagne Light */}
+        <div aria-hidden="true" className="pointer-events-none select-none fixed inset-0 overflow-hidden z-0">
+          <div className="absolute -top-32 right-[12%] w-[480px] h-[480px] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.20)_0%,rgba(4,120,87,0.06)_48%,transparent_72%)]" />
+          <div className="absolute top-[18%] -left-24 w-[440px] h-[440px] rounded-full bg-[radial-gradient(circle,rgba(212,175,74,0.20)_0%,rgba(243,220,155,0.06)_48%,transparent_72%)]" />
+          <div className="absolute -bottom-36 left-[28%] w-[460px] h-[460px] rounded-full bg-[radial-gradient(circle,rgba(6,95,70,0.14)_0%,transparent_72%)]" />
+        </div>
+
         {/* Global GPU-Composited Ambient Circles, Tap Ripple & Transition Halo */}
         <MotionEffectsLayer prefs={motionPrefs} transitionPulseKey={transitionStep} />
 
         {/* Mobile Backdrop */}
         {mobileMenuOpen && (
           <div
-            className="fixed inset-0 z-30 bg-[#042F24]/45 lg:hidden"
+            className="fixed inset-0 z-30 bg-[#042F24]/45 backdrop-blur-xs lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           />
         )}
@@ -1031,8 +1038,8 @@ function QualityPortalApp() {
                     }}
                     className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all duration-180 cursor-pointer ${
                       active
-                        ? 'bg-white/16 text-white ring-1 ring-[#F1D78C]/55 shadow-[0_10px_22px_-12px_rgba(4,47,36,0.5)]'
-                        : 'text-white/80 hover:bg-white/10 hover:text-white'
+                        ? 'bg-white/18 backdrop-blur-md text-white ring-1 ring-[#F3DC9B]/60 shadow-[0_12px_24px_-12px_rgba(4,47,36,0.55),inset_0_1px_0_rgba(255,255,255,0.34)]'
+                        : 'text-white/82 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <GlassIcon variant={active ? 'gold' : 'emerald'} size="sm">
@@ -1054,7 +1061,7 @@ function QualityPortalApp() {
             </nav>
 
             {/* Authenticated User Footer */}
-            <div className="p-3.5 pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] border-t border-white/14 bg-[#04392B]/90">
+            <div className="p-3.5 pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] border-t border-white/16 bg-[#032D22]/62 backdrop-blur-md">
               <div className="flex items-center gap-2.5 mb-3">
                 {user.photoURL ? (
                   <img
@@ -1154,11 +1161,11 @@ function QualityPortalApp() {
                 onClick={() => setAnnouncementsModalOpen(true)}
                 aria-label="عرض إشعارات الإدارة"
                 title="إشعارات ورسائل الإدارة"
-                className="relative min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 sm:p-2 rounded-xl bg-white border border-[#065F46]/16 text-[#064E3B] hover:bg-[#ECFDF5] transition-colors cursor-pointer shrink-0"
+                className="btn-frost-glass relative min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] flex items-center justify-center p-1.5 sm:p-2 rounded-xl cursor-pointer shrink-0"
               >
                 <Bell className="w-4 h-4" />
                 {unreadAnnouncementsCount > 0 && (
-                  <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold font-tabular flex items-center justify-center">
+                  <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-extrabold font-tabular flex items-center justify-center shadow-xs">
                     {unreadAnnouncementsCount}
                   </span>
                 )}
@@ -1233,20 +1240,20 @@ function QualityPortalApp() {
               className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-5 relative z-10"
             >
               <div
-                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                className={`glass-kpi-card rounded-[20px] sm:rounded-[24px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
                   motionPrefs.enabled && motionPrefs.cardEntrance
                     ? 'motion-kpi-enter motion-card-interactive'
                     : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                  <p className="text-[11px] sm:text-xs font-bold text-[#3F5D52] truncate">
                     إجمالي التقييمات
                   </p>
-                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#042F24] mt-1 leading-tight">
                     {kpis.total}
                   </p>
-                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 truncate">
+                  <p className="text-[10px] sm:text-[11px] text-[#527065] mt-1 truncate">
                     محفوظة سحابياً
                   </p>
                 </div>
@@ -1258,20 +1265,20 @@ function QualityPortalApp() {
               </div>
 
               <div
-                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                className={`glass-kpi-card rounded-[20px] sm:rounded-[24px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
                   motionPrefs.enabled && motionPrefs.cardEntrance
                     ? 'motion-kpi-enter motion-kpi-delay-1 motion-card-interactive'
                     : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                  <p className="text-[11px] sm:text-xs font-bold text-[#3F5D52] truncate">
                     متوسط الأداء
                   </p>
                   <p className="text-xl sm:text-[1.75rem] font-extrabold text-[#065F46] mt-1 leading-tight truncate">
                     {kpis.total > 0 ? getQualitativePresetForScore(kpis.avgPerformance).label : '—'}
                   </p>
-                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 font-tabular truncate">
+                  <p className="text-[10px] sm:text-[11px] text-[#527065] mt-1 font-tabular truncate">
                     {kpis.total > 0 ? `مؤشر ${kpis.avgPerformance}%` : 'بانتظار تقييم'}
                   </p>
                 </div>
@@ -1283,14 +1290,14 @@ function QualityPortalApp() {
               </div>
 
               <div
-                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                className={`glass-kpi-card rounded-[20px] sm:rounded-[24px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
                   motionPrefs.enabled && motionPrefs.cardEntrance
                     ? 'motion-kpi-enter motion-kpi-delay-2 motion-card-interactive'
                     : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                  <p className="text-[11px] sm:text-xs font-bold text-[#3F5D52] truncate">
                     متوسط {kpis.featuredCriterionLabel}
                   </p>
                   <p className="text-xl sm:text-[1.75rem] font-extrabold text-[#9A7520] mt-1 leading-tight truncate">
@@ -1298,7 +1305,7 @@ function QualityPortalApp() {
                       ? getQualitativePresetForScore(kpis.featuredCriterionAvg).label
                       : '—'}
                   </p>
-                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 font-tabular truncate">
+                  <p className="text-[10px] sm:text-[11px] text-[#527065] mt-1 font-tabular truncate">
                     {kpis.featuredCriterionCount > 0
                       ? `مؤشر ${kpis.featuredCriterionAvg}%`
                       : 'بانتظار تقييم'}
@@ -1312,20 +1319,20 @@ function QualityPortalApp() {
               </div>
 
               <div
-                className={`glass-panel rounded-[18px] sm:rounded-[22px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
+                className={`glass-kpi-card rounded-[20px] sm:rounded-[24px] p-3.5 sm:p-5 flex items-start sm:items-center justify-between gap-2 sm:gap-4 min-w-0 ${
                   motionPrefs.enabled && motionPrefs.cardEntrance
                     ? 'motion-kpi-enter motion-kpi-delay-3 motion-card-interactive'
                     : ''
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] sm:text-xs font-semibold text-[#4C6A5F] truncate">
+                  <p className="text-[11px] sm:text-xs font-bold text-[#3F5D52] truncate">
                     {kpis.uniqueCustom > 0 ? 'العناصر والأعضاء المقيّمون' : 'الأعضاء المقيّمون'}
                   </p>
-                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#064E3B] mt-1 leading-tight">
+                  <p className="text-xl sm:text-[1.75rem] font-extrabold font-tabular text-[#042F24] mt-1 leading-tight">
                     {kpis.uniqueTotal}
                   </p>
-                  <p className="text-[10px] sm:text-[11px] text-[#5F7B70] mt-1 truncate">
+                  <p className="text-[10px] sm:text-[11px] text-[#527065] mt-1 truncate">
                     {kpis.uniqueFaculty} تدريس · {kpis.uniqueAssistants} معاونة
                     {kpis.uniqueCustom > 0 ? ` · ${kpis.uniqueCustom} أخرى` : ''}
                   </p>
