@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Mic,
@@ -96,21 +96,13 @@ import { GlassIcon, InstituteCrest } from './components/GlassIcon';
 import { VoiceAssistantStudio } from './components/VoiceAssistantStudio';
 import { type SurveyCallMode } from './components/SurveyCallStudio';
 import { EvaluationMatrixView } from './components/EvaluationMatrixView';
-import { GeneralTopicsTableView } from './components/GeneralTopicsTableView';
-import { EvaluationFormModal } from './components/EvaluationFormModal';
-import { EvaluationCategoriesManager } from './components/EvaluationCategoriesManager';
-import { PrintableReport } from './components/PrintableReport';
 import {
   HeaderVersionBox,
   SidebarUpdateCheckButton,
   UpdateNotifier,
 } from './components/UpdateNotifier';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
-import {
-  AdminBroadcastPanel,
-  AnnouncementsBanner,
-  AnnouncementsModal,
-} from './components/AdminBroadcastCenter';
+import { AnnouncementsBanner } from './components/AdminBroadcastCenter';
 import {
   downloadEvaluationsBackupJson,
   parseAndValidateBackupJson,
@@ -129,9 +121,48 @@ import {
   CustomNotificationOverlay,
   type LiveNotificationPayload,
 } from './components/CustomNotificationOverlay';
-import { NotificationStudioView } from './components/NotificationStudioView';
 import { MotionEffectsLayer } from './components/MotionEffectsLayer';
-import { MotionEffectsStudio } from './components/MotionEffectsStudio';
+
+const GeneralTopicsTableView = lazy(() =>
+  import('./components/GeneralTopicsTableView').then((m) => ({
+    default: m.GeneralTopicsTableView,
+  }))
+);
+const EvaluationFormModal = lazy(() =>
+  import('./components/EvaluationFormModal').then((m) => ({
+    default: m.EvaluationFormModal,
+  }))
+);
+const EvaluationCategoriesManager = lazy(() =>
+  import('./components/EvaluationCategoriesManager').then((m) => ({
+    default: m.EvaluationCategoriesManager,
+  }))
+);
+const PrintableReport = lazy(() =>
+  import('./components/PrintableReport').then((m) => ({
+    default: m.PrintableReport,
+  }))
+);
+const AdminBroadcastPanel = lazy(() =>
+  import('./components/AdminBroadcastCenter').then((m) => ({
+    default: m.AdminBroadcastPanel,
+  }))
+);
+const AnnouncementsModal = lazy(() =>
+  import('./components/AdminBroadcastCenter').then((m) => ({
+    default: m.AnnouncementsModal,
+  }))
+);
+const NotificationStudioView = lazy(() =>
+  import('./components/NotificationStudioView').then((m) => ({
+    default: m.NotificationStudioView,
+  }))
+);
+const MotionEffectsStudio = lazy(() =>
+  import('./components/MotionEffectsStudio').then((m) => ({
+    default: m.MotionEffectsStudio,
+  }))
+);
 import {
   getMotionDurationSec,
   getPageTransitionClassName,
@@ -974,20 +1005,13 @@ function QualityPortalApp() {
   return (
     <>
       <div className="min-h-screen glass-canvas flex no-print relative">
-        {/* Stationary Atmospheric Depth Pools so Frosted Panels Visibly Refract Emerald & Champagne Light */}
-        <div aria-hidden="true" className="pointer-events-none select-none fixed inset-0 overflow-hidden z-0">
-          <div className="absolute -top-32 right-[12%] w-[480px] h-[480px] rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.20)_0%,rgba(4,120,87,0.06)_48%,transparent_72%)]" />
-          <div className="absolute top-[18%] -left-24 w-[440px] h-[440px] rounded-full bg-[radial-gradient(circle,rgba(212,175,74,0.20)_0%,rgba(243,220,155,0.06)_48%,transparent_72%)]" />
-          <div className="absolute -bottom-36 left-[28%] w-[460px] h-[460px] rounded-full bg-[radial-gradient(circle,rgba(6,95,70,0.14)_0%,transparent_72%)]" />
-        </div>
-
         {/* Global GPU-Composited Ambient Circles, Tap Ripple & Transition Halo */}
         <MotionEffectsLayer prefs={motionPrefs} transitionPulseKey={transitionStep} />
 
         {/* Mobile Backdrop */}
         {mobileMenuOpen && (
           <div
-            className="fixed inset-0 z-30 bg-[#042F24]/45 backdrop-blur-xs lg:hidden"
+            className="fixed inset-0 z-30 bg-[#042F24]/50 lg:hidden"
             onClick={() => setMobileMenuOpen(false)}
           />
         )}
@@ -1036,9 +1060,9 @@ function QualityPortalApp() {
                       switchTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-all duration-180 cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl text-right transition-colors duration-150 cursor-pointer ${
                       active
-                        ? 'bg-white/18 backdrop-blur-md text-white ring-1 ring-[#F3DC9B]/60 shadow-[0_12px_24px_-12px_rgba(4,47,36,0.55),inset_0_1px_0_rgba(255,255,255,0.34)]'
+                        ? 'bg-white/18 text-white ring-1 ring-[#F3DC9B]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.34)]'
                         : 'text-white/82 hover:bg-white/10 hover:text-white'
                     }`}
                   >
@@ -1061,7 +1085,7 @@ function QualityPortalApp() {
             </nav>
 
             {/* Authenticated User Footer */}
-            <div className="p-3.5 pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] border-t border-white/16 bg-[#032D22]/62 backdrop-blur-md">
+            <div className="p-3.5 pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+1rem))] border-t border-white/16 bg-[#032D22]/85">
               <div className="flex items-center gap-2.5 mb-3">
                 {user.photoURL ? (
                   <img
@@ -1472,6 +1496,13 @@ function QualityPortalApp() {
               />
             )}
 
+            <Suspense
+              fallback={
+                <div className="glass-panel rounded-[24px] p-10 text-center text-sm font-bold text-[#064E3B]">
+                  جارٍ تحميل القسم...
+                </div>
+              }
+            >
             {safeActiveTab === 'general_topics' && (
               <GeneralTopicsTableView
                 evaluations={evaluations}
@@ -1567,50 +1598,61 @@ function QualityPortalApp() {
                 onNotify={showToast}
               />
             )}
+            </Suspense>
             </div>
           </main>
         </div>
       </div>
 
-      {/* Official Announcements History Modal */}
-      <AnnouncementsModal
-        open={announcementsModalOpen}
-        announcements={announcements}
-        onClose={() => setAnnouncementsModalOpen(false)}
-        onMarkAllRead={markAllAnnouncementsRead}
-      />
+      {/* Official Announcements History Modal — mounted only when open */}
+      {announcementsModalOpen && (
+        <Suspense fallback={null}>
+          <AnnouncementsModal
+            open={announcementsModalOpen}
+            announcements={announcements}
+            onClose={() => setAnnouncementsModalOpen(false)}
+            onMarkAllRead={markAllAnnouncementsRead}
+          />
+        </Suspense>
+      )}
 
-      {/* Manual Add / Edit Modal */}
-      <EvaluationFormModal
-        open={modalOpen}
-        editingRecord={editingRecord}
-        surveyCriteria={surveyCriteria}
-        evaluationCategories={evaluationCategories}
-        defaultCategory={defaultModalCategory}
-        onQuickCreateCategory={handleAddEvaluationCategory}
-        onClose={() => {
-          setModalOpen(false);
-          setEditingRecord(null);
-        }}
-        onSubmit={handleManualSubmit}
-      />
+      {/* Manual Add / Edit Modal — mounted only when open */}
+      {modalOpen && (
+        <Suspense fallback={null}>
+          <EvaluationFormModal
+            open={modalOpen}
+            editingRecord={editingRecord}
+            surveyCriteria={surveyCriteria}
+            evaluationCategories={evaluationCategories}
+            defaultCategory={defaultModalCategory}
+            onQuickCreateCategory={handleAddEvaluationCategory}
+            onClose={() => {
+              setModalOpen(false);
+              setEditingRecord(null);
+            }}
+            onSubmit={handleManualSubmit}
+          />
+        </Suspense>
+      )}
 
-      {/* Official Print Preview & Print-Ready Report */}
-      <PrintableReport
-        open={printState !== null}
-        evaluations={printState?.records ?? evaluations}
-        allEvaluations={evaluations}
-        surveyCriteria={surveyCriteria}
-        evaluationCategories={evaluationCategories}
-        evaluatorName={displayName}
-        initialViewMode={matrixViewMode}
-        reportScope={printState?.scope ?? 'academic'}
-        filterDescription={
-          printState?.filterDesc ?? 'جميع أعضاء هيئة التدريس والهيئة المعاونة'
-        }
-        onClose={() => setPrintState(null)}
-        onNotify={showToast}
-      />
+      {/* Official Print Preview & Print-Ready Report — mounted only when open */}
+      {printState !== null && (
+        <Suspense fallback={null}>
+          <PrintableReport
+            open
+            evaluations={printState.records}
+            allEvaluations={evaluations}
+            surveyCriteria={surveyCriteria}
+            evaluationCategories={evaluationCategories}
+            evaluatorName={displayName}
+            initialViewMode={matrixViewMode}
+            reportScope={printState.scope}
+            filterDescription={printState.filterDesc}
+            onClose={() => setPrintState(null)}
+            onNotify={showToast}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

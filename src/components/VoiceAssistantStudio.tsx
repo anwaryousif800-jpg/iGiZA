@@ -954,9 +954,9 @@ export function VoiceAssistantStudio({
           <button
             type="button"
             onClick={() => setAutoSpeak((v) => !v)}
-            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               autoSpeak
-                ? 'bg-[#ECFDF5]/78 backdrop-blur-sm border border-[#047857]/28 text-[#042F24] shadow-xs'
+                ? 'bg-[#ECFDF5] border border-[#047857]/28 text-[#042F24] shadow-xs'
                 : 'btn-frost-glass text-[#3F5D52]'
             }`}
           >
@@ -966,7 +966,7 @@ export function VoiceAssistantStudio({
         </div>
 
         {/* Natural Human Voice Selector Bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-[#065F46]/10 bg-white/38 backdrop-blur-sm flex flex-wrap items-center justify-between gap-2.5">
+        <div className="px-4 sm:px-6 py-3 border-b border-[#065F46]/10 bg-white/55 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-xs font-extrabold text-[#042F24] shrink-0">
             <UserRound className="w-4 h-4 text-[#9A7520]" />
             <span>نبرة الصوت البشري:</span>

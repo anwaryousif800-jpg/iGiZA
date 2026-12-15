@@ -134,7 +134,7 @@ export function TableColumnsCustomizerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#042F24]/50 backdrop-blur-md p-3 sm:p-5 no-print"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#042F24]/56 p-3 sm:p-5 no-print"
       role="dialog"
       aria-modal="true"
       aria-label="تخصيص خانات الجدول والتقرير المطبوع"

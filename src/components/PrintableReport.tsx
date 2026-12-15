@@ -784,7 +784,7 @@ export function PrintableReport({
     <>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/48 backdrop-blur-md p-3 sm:p-6 no-print"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F24]/56 p-3 sm:p-6 no-print"
           role="dialog"
           aria-modal="true"
           aria-label="معاينة وطباعة التقرير الرسمي"

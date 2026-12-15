@@ -169,7 +169,7 @@ export function AuthGate() {
           {error && (
             <div
               role="alert"
-              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/85 backdrop-blur-md border border-[#DC2626]/25 text-xs font-semibold text-[#991B1B] leading-relaxed shadow-xs"
+              className="mb-5 p-3.5 rounded-2xl bg-[#FEF2F2]/95 border border-[#DC2626]/25 text-xs font-semibold text-[#991B1B] leading-relaxed shadow-xs"
             >
               {error}
             </div>
@@ -218,10 +218,10 @@ export function AuthGate() {
         <div className="pt-5 border-t border-[#065F46]/12 flex flex-wrap items-center justify-between gap-2 text-xs text-[#436156] relative z-10">
           <span>وحدة ضمان الجودة · معهد الجيزة العالي للعلوم الإدارية</span>
           <span
-            className={`inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-xl border font-extrabold text-[11px] backdrop-blur-sm ${
+            className={`inline-flex items-center gap-1.5 font-tabular px-2.5 py-1 rounded-xl border font-extrabold text-[11px] ${
               IS_BETA_CHANNEL
-                ? 'bg-[#FEF3C7]/80 border-[#B45309]/30 text-[#78350F]'
-                : 'bg-white/70 border-[#065F46]/18 text-[#064E3B]'
+                ? 'bg-[#FEF3C7]/90 border-[#B45309]/30 text-[#78350F]'
+                : 'bg-white/85 border-[#065F46]/18 text-[#064E3B]'
             }`}
           >
             <span>

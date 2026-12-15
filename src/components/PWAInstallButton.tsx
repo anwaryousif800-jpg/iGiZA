@@ -60,7 +60,7 @@ export function PWAInstallButton({ variant = 'sidebar', onNotify }: PWAInstallBu
       {buttonNode}
       {showGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#041E17]/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#041E17]/62 p-4"
           onClick={() => setShowGuide(false)}
         >
           <div
